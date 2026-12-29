@@ -30,3 +30,16 @@ client/.idea/
 
 # Gradle
 .gradle/
+
+# Pictures and sounds are not published: this repository is public
+client/Assets/Astra/Bundled/
+client/Assets/Astra/Bundled.meta
+client/Assets/Astra/Icon/
+client/Assets/Astra/Icon.meta
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.wav
+*.ogg
+*.mp3

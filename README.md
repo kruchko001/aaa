@@ -15,6 +15,8 @@ daily goals that never stop. In English, German, French and Spanish. Unity clien
 | `docs/PHONE_TRIAL.md` | How to measure Astra on real phones |
 | `docs/SECURITY_HANDOVER.md` | For the person who will protect the server |
 
+**The pictures and sounds of the game are not in this repository.** Without them the server runs and the code can be tested, but the complete app cannot be built.
+
 ## Start the server
 
 With Docker:
