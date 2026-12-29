@@ -711,7 +711,10 @@ MySQL had at most 4 cores and 9 GB, the server 3 cores and 3 GB. Database, serve
 | one battle on the disk, with 40 orders | 16.9 KB | 7.7 KB |
 
 When all 12,000 sign in within 20 seconds, the server is short of processor time, and some wait up to 24 seconds. That is no ordinary case: whoever plays keeps the session when the server starts again. Of the simulated players,
-4 to 32 in a run gave up, before and after. About half of the searches ended with "no army", because the simulated players do not train new troops, so real players will fight more battles than these did. Nobody has tried this with real phones.
+4 to 32 in a run gave up, before and after. Nobody has tried this with real phones.
+
+In this table most of the towns had hardly any troops, so there were few battles. **With a full army in every town**, measured again on the same day without old battles: about 20 battles began in a second, no search was refused for want of an army, and the server
+made no errors. MySQL used 0.59 cores and the server 1.70.
 
 **What is kept, and for how long.** Whatever is written down leaves again one day (`Sweeper`), so the database stops growing. It goes in portions, so that nobody waits for it:
 
@@ -743,8 +746,19 @@ The research does not say how long the game it describes keeps such things; thes
 - While a database is away or only reads, the server answers `BUSY` and not `SERVER_ERROR` (`Web.Failures.databaseAway`). After four `SERVER_ERROR`s in a row an app gives up the actions it has not sent yet; with `BUSY` it keeps them.
 
 **Tried** on 2026-12-29 with 1,500 towns and simulated players on one computer: the main database was killed during play. All 2,651 numbers a second program had written one after the other and got confirmed were on the standby, and 12 seconds after the
-crash the game ran again, with the commands typed by a script. A switch on purpose took 1.3 seconds, plus the start of the servers. Not tried: two real computers with a network between them, a standby of a million towns, and
-how much longer an action takes when every change has to travel to the other computer first.
+crash the game ran again, with the commands typed by a script. A switch on purpose took 1.3 seconds, plus the start of the servers.
+
+With **a million towns** and 12,000 players, over a line made slower on purpose (1 millisecond there and back):
+
+| | One database | With a standby |
+|---|---|---|
+| half of the actions answered in | 43 ms | 51 ms |
+| one commit | 5.3 ms | 10.7 ms |
+| MySQL / server, cores in use | 0.59 / 1.70 | 0.57 / 1.73 |
+| cores of the standby | | about 0.2 |
+
+Copying everything to the standby took 16 seconds, and after a crash the game ran again in 8. The standby was never more than a second behind while they played. A backup was started as a database of its own: every town was the same, and the game ran on it.
+Not tried: two real computers with a network between them, and a copy with a month of battles.
 
 ### Many units
 

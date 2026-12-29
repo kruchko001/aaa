@@ -3,11 +3,15 @@
 #   tools/standby.sh begin      copies everything from the main database to the standby and keeps it up to date from then on. The game goes on
 #   tools/standby.sh status     says whether the standby is up to date. Ends with 1 if it is not, for a watchdog
 #   tools/standby.sh takeover   makes the standby the main database: after a failure, or on purpose while the old one still runs
+#   tools/standby.sh backup     writes a whole copy of the standby into a folder of its own on that computer. The game does not notice
 # Settings, from .env or the environment:
 #   ASTRA_DB_MAIN, ASTRA_DB_STANDBY   address:port of both, as this computer and they themselves reach each other
 #   ASTRA_DB_ROOT_PASSWORD            the same for both
+#   ASTRA_DB_BACKUPS                  folder for backups as the standby sees it (/var/lib/mysql-files, in docker-compose.yml the volume "backups")
 #   ASTRA_DB_COPY_PASSWORD            for the account the standby copies with, 32 letters at most
 set -euo pipefail
+usage() { sed -n '2,12p' "$0"; exit 2; }
+[[ "${1:-}" =~ ^(begin|status|takeover|backup)$ ]] || usage
 cd "$(dirname "$0")/.."
 setting() { # the environment first, then .env, which is read and not run
   local v=${!1:-}
@@ -88,9 +92,18 @@ takeover() {
 2. In .env, exchange ASTRA_DB_MAIN and ASTRA_DB_STANDBY. When the old one is well again: tools/standby.sh begin --replace"
 }
 
+backup() {
+  status || { echo "no backup of a standby that is not up to date" >&2; exit 1; }
+  [ "$(sql "$STANDBY" 'SELECT @@super_read_only')" = 1 ] || { echo "$STANDBY is not a standby" >&2; exit 1; }
+  local folder; folder=${ASTRA_DB_BACKUPS:-/var/lib/mysql-files}/astra-$(date -u +%Y%m%d-%H%M%S)
+  [[ "$folder" =~ ^/[A-Za-z0-9/._-]+$ ]] || { echo "ASTRA_DB_BACKUPS: a path without blanks" >&2; exit 2; }
+  sql "$STANDBY" "CLONE LOCAL DATA DIRECTORY='$folder'"
+  echo "written: $folder, on the computer of $STANDBY. Take it to another place, and delete old ones by hand"
+}
+
 case "${1:-}" in
   begin) shift; begin "$@" ;;
   status) status ;;
   takeover) takeover ;;
-  *) sed -n '2,10p' "$0"; exit 2 ;;
+  backup) backup ;;
 esac

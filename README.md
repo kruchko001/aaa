@@ -106,7 +106,17 @@ After `takeover` start Astra's servers anew with the new address in `ASTRA_DB_UR
 
 A standby is no backup: what is deleted by mistake is deleted in both. Make backups from the standby, so that the game does not notice:
 
-    mysqldump -h 10.0.0.6 -P 3316 -u root -p --single-transaction --routines --triggers --set-gtid-purged=OFF astra | gzip > astra.sql.gz
+    tools/standby.sh backup
+
+writes everything into a folder of its own, in the volume `backups` of the standby (6 seconds for a million towns without old battles; with many battles as long as the disk needs to copy them). Take it to another
+place and delete old ones by hand. To play from such a folder:
+
+1. Let its files belong to the user `mysql` (999 in the image) and start a MySQL on it as its data folder, with the options in `docker-compose.yml` **and `--skip-replica-start`**.
+2. Before anything else: `RESET REPLICA ALL`. Otherwise it still thinks it is a standby and may look for the old main database.
+3. Start Astra's server with its address. Everything that happened after the backup is lost.
+
+`mysqldump --single-transaction --routines --triggers --set-gtid-purged=OFF astra | gzip` works too and fits other versions of MySQL, but takes much longer: 1.5 minutes to write and 4 to read for a million towns without
+old battles, and hours with a month of them.
 
 ### Many units
 
