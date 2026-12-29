@@ -162,22 +162,23 @@ building, technology, skill, general and law has a last level. The game goes on 
 
 | Age | Town Center to get there | Player level | Dearest Farm level of the age | Stores hold | Citizens |
 |---|---|---|---|---|---|
-| Iron (4) | 4,800 gold, at once | 7 | 4,000 gold, 24 minutes | 257,800 | 14 |
-| Classical (5) | 40,000 gold, at once | 18 | 35,000, 48 minutes | 1.1 million | 16 |
-| Gunpowder (7) | 910,000 gold, at once | 38 | 400,000, 4 hours | 6.8 million | 20 |
-| Global (10) | 7 million, at once | 130 | 2.2 million, 3.2 days | 12.6 million | 24 |
-| Space (13) | 15.5 million, at once | 220 | 6 million, 7.8 days | 23 million | 26 |
-| Automation (17) | 25 million, at once | 370 | 14 million, 15.5 days | 45 million | 30 |
-| Robotics (18) | 32 million and 100 Polycarbonate, at once | 370 | 6.3 million and 100 Polycarbonate, 5 days | 51 million | 30 |
+| Iron (4) | 4,800 gold, at once | 7 | 4,000 gold, 24 minutes | 257,800 | 12 |
+| Classical (5) | 40,000 gold, at once | 18 | 35,000, 48 minutes | 1.1 million | 14 |
+| Gunpowder (7) | 910,000 gold, at once | 38 | 400,000, 4 hours | 6.8 million | 18 |
+| Global (10) | 7 million, at once | 130 | 2.2 million, 3.2 days | 12.6 million | 22 |
+| Space (13) | 15.5 million, at once | 220 | 6 million, 7.8 days | 23 million | 24 |
+| Automation (17) | 25 million, at once | 370 | 14 million, 15.5 days | 45 million | 28 |
+| Robotics (18) | 32 million and 100 Polycarbonate, at once | 370 | 6.3 million and 100 Polycarbonate, 5 days | 51 million | 28 |
 
 - **An age brings as many levels as in the research**: a Farm has 39, a Barracks 25, a Library 27, the Council Chambers 5, a House just one. Each level says from which age on it can be built
   (`era`), so levels and ages are two different things everywhere. There is one picture for every age, not for every level (`ArtBook.Picture`, `PaintedAges`).
 - A town has several citizens and several copies of most buildings. `build_content.py --pace` prints how long every age takes, and how prices compare with stores and loot.
 - **What pays for it**: in the late ages upgrades cost far more than all Farms and Caravans bring in the time they take. The rest has to come from battles: attack, win loot, upgrade, attack
   stronger towns.
-- **Player level**: 100 XP lead to the second level, and every further step takes 105 more. XP come when a building or its upgrade is finished (Wonders too; walls, traps, roads, trees
+- **Player level**: 100 XP lead to the second level, and every further step takes 105 more. XP come when a building or its upgrade is finished (Wonders, traps and roads too; walls, trees
   and mines bring none), from research and from new land, never from battles. What each work brings and which player level an age asks for are the research's.
-  XP are not stored but counted from what the town has (`VillageRules.xp`); only a Wonder that is taken down leaves its share in `keptXp`.
+  XP are not stored but counted from what the town has (`VillageRules.xp`); only what is taken away leaves its share: `bestXp` holds the most that a Wonder of each age, and all roads together, have ever
+  brought. So nobody falls back by taking something down, and nobody gains by building it once more.
 - **The next age** costs gold and citizens and needs the player level. In the newer of the research's two configurations it takes no time; what takes it is everything that must be built before. Only the last one also takes Polycarbonate.
 - **Who opens which troops**: the level of the Blacksmith for the Barracks, and the levels of the Factory and the Airstrip for their own. The same level says how far those troops
   can be upgraded (`research` of a level, `VillageRules.knows`). So a new age alone brings no new troops.
@@ -188,7 +189,8 @@ building, technology, skill, general and law has a last level. The game goes on 
 - **Stopping a work** gives everything back within the first minute and half of the price after that: buildings, roads, land, research and lessons (`regretSeconds`, `regretPercent`).
   Orders in the training queue and in the Manufactory are not works; they give everything back.
 - **Work takes hands**: every building, piece of land, expedition and hunt keeps a number of citizens busy, most buildings four of them, Farms and Caravans two until the
-  Global Age. Six live in every town, and every House brings two more: 8 in the first age, 30 in the last.
+  Global Age. Four live in every town, and every House brings two more: 6 in the first age, 28 in the last.
+- **New land** is there at the moment when its clearing ends, however often or seldom somebody looks: animals and finds on it are drawn from that moment on (`VillageRules.settle`).
 - **Forest Expansion**: a town begins on 12 plots of 6 x 6 tiles, in the middle of a ground of 60 x 60. More are cleared for a price and with citizens: 57, as in the research.
   Twelve plots at the edge stay forest (`closedLand`).
   Only `VillageRules` knows which tiles may be built on.
@@ -206,7 +208,7 @@ so one never blocks another.
 | House | What it does | From | The end of the ladder |
 |---|---|---|---|
 | **Library** | 116 technologies in seven fields, one at a time | Classical Age | 564 levels; four fields end in a capstone |
-| **University** | 17 leaders teach 195 skills, two leaders at a time. Five more fields with 109 skills for Strikes are paid in Sapphires and known at once | Gunpowder Age | 304 skills with 1,305 and 7,138 levels |
+| **University** | 17 leaders teach 195 skills, two leaders at a time. Five more fields with 109 skills for Strikes are paid in Sapphires and take 8 hours to 10 days | Gunpowder Age | 304 skills with 1,305 and 7,138 levels |
 | **Blacksmith** | upgrades of troops | Stone Age | as many levels as the research has for each kind |
 | **Castle** | twelve Generals, trained for every attack for oil, and two Commanders | Medieval Age | Generals 120 levels |
 | **Drone Factory** | 16 directives for the drone; four more are charged and come in chests | Drone Age | 44 levels together |
@@ -240,14 +242,14 @@ so one never blocks another.
   - A **Committee** works as soon as its head sits in the chamber. Every duty that somebody else there has brings a bonus, all of them a capstone as strong as the lowest
     quality among the members. Nothing of this is stored: it follows from who sits there. Laws make Councilors stronger, but not Committees.
   - **Fusion** turns three of one quality into one of the same or the next. After 25 fusions of a quality somebody of the next one comes for nothing.
-  - Whoever is Epic or Legendary can be **exchanged** for a day for somebody else of that quality, at most three times, for Crowns.
+  - Whoever is Epic or Legendary can be **exchanged** for a day for somebody else of that quality, at most five times, for Crowns that become more each time.
   - The **Collection** pays Crowns for everybody who comes for the first time, and has ten milestones.
 - **The Museum** (`Museum`, `content/museum.py`) stands in every town as a ruin and can be repaired in the Gunpowder Age. An Artifact belongs to one of two halls and is of one
   type (Weapon, Armor, Jewelry, Pottery, Equipment, Legendary, Mythical). It gives something only in an exhibit for its type.
   - The **Main Hall** counts every day, the **World War Hall** in World Wars instead; it needs an Alliance Gate, and on War Day nothing in it can be changed. The levels of the
     house open the exhibits one by one. The Hermitage Museum, a wonder, adds one to each hall and sends a chest with Museum Resources every few hours.
   - Anybody can **craft** 162 of the Artifacts, for 100 Mysterious Fragments each. Hall and price are chosen; type, piece and its five benefits are drawn. It begins with one star and one
-    benefit, rarely with more. Every further star opens the next benefit and takes longer than the one before, from one hour to a day, two for the sixth. Only one Artifact at a time can be
+    benefit, rarely with more. Every further star opens the next benefit and takes longer than the one before, from one hour to a day, and three days for the sixth. Only one Artifact at a time can be
     worked on, and it leaves its exhibit for that.
   - Every benefit has ten **levels** for Blueprints and food, gold or oil; the last one gives twice as much as the first. For Crowns one benefit of an Artifact can be **rerolled** as often as one
     likes, always the same one. It keeps its level.
@@ -343,6 +345,7 @@ A day begins at midnight UTC, for everybody at once.
 
 - **Game** comes within seconds in the first ages and every half an hour in the later ones, up to five animals at a time, and pays food or gold to a citizen who hunts it. The **stag** comes twice a day
   at the most, **trees and rocks** in three sizes every ten hours, **oil seeps** every day from the Enlightenment Age on, and now and then something to find or a camp of **mercenaries** to recruit. **Fruit Trees** and **Gold Mines** are planted and dug by the player and can be visited again and again.
+- **The Animal Blessing** lets game come every 30 seconds in every age, as in the third one, and makes room for half as many more.
 - What comes, and where, follows from a number both sides know, in the order of time. So a device shows the same animal at the same moment as the server, and it does not
   matter who looks, or when. Nothing on the land is ever in the way of a building.
 - **Roads** begin at the Town Center and lead on from edge to edge. Travelers pay a toll there, more for every building that touches a road, and it collects for six hours at most.
@@ -542,7 +545,7 @@ fly where it hits. Below 80 % the tower burns, and when nothing is left of it, r
   plus the unanswered actions. It is rebuilt from those two and never corrected by hand.
 - Every action has an id and a sequence number. The server stores the answer in the same transaction as the change, so a repeated
   action gets the stored answer and is not done again.
-- Steps that go out together keep their distance: each says in `ago` how many milliseconds before the newest one it was done, and the server carries it out at that moment (`Towns.play`). Otherwise a farm that
+- Steps that go out together keep their distance: each says in `ago` how many milliseconds before the request it was done, and the server carries it out at that moment (`Towns.play`). Otherwise a farm that
   is finished after three seconds would still be a building site for the next step in the same request, and the step would be taken back; after two minutes without a line that would hit much more. The
   phone's word has limits: no step is older than the last time the town was written, than the step before it, or than 3 minutes, and none lies in the future. Without `ago` a step counts as done now, so apps from before still work.
 - Unsent actions are kept on the device and survive the end of the app.
@@ -975,10 +978,11 @@ whoever owns it, because nothing happens to it.
 
 Eighteen **leagues**, from Copper III to Dynasty I, follow from the Medals. A battle won with stars pays a bonus on top of the loot, more in a higher league.
 
-**Who may be attacked, and when.** A town belongs to one attacker at a time, from scouting on. Its owner reads "You are being scouted! Please wait…" and later that the town is under attack, and cannot do anything in it until then.
+**Who may be attacked, and when.** A town belongs to one attacker at a time, from scouting on. Its owner reads "You are being scouted! Please wait…" and later that the town is under attack, and the app lets nobody do anything in it until then. Steps from before that, which only arrive now, still count: whoever
+had no line loses nothing, and what the attacker carries off is taken from what is there at the end.
 The search leaves out towns with a Peace Treaty, towns that are held, and everybody who was heard of within the last 180 seconds. In a World War none of this matters: a War Base can be attacked whether its owner plays or not.
 
-**Revenge**: whoever was attacked may answer that attack once, without a fee, unless the other town has a Peace Treaty, is being attacked, or its owner was there within the last 180 seconds. The app says which of the three it is. Allies never find each other.
+**Revenge**: whoever was attacked may answer that attack once, without a fee, unless the other town has a Peace Treaty, is being attacked, or its owner was there within the last 180 seconds. The app says which of the three it is. Allies never find each other, and whoever has become an ally is not avenged on any more.
 
 ## Alliances and World War
 
@@ -1028,7 +1032,7 @@ while the window is open. The ready-made calls stay as *Quick words*: they appea
 
 ### The Tournament of Glory (`Glory`, `Tournament`)
 
-- Only a World War changes Glory. An alliance begins with 1,000, stands *before the first win* and has no star. The eight divisions begin at 1,001, 2,160, 3,780, 5,880, 8,500, 11,700, 15,600
+- Only a World War changes Glory. An alliance begins with 1,000, stands *before the first win* and has no star. The eight divisions begin at 1,001, 1,800, 3,200, 5,340, 7,940, 11,300, 15,340
   and 20,160, with five stars each. Every star reached in a gauntlet has a reward that each member can claim once.
 - **How much a war is worth** the research does not know, only what two wars could bring or cost: 134 or 303, and 262 or 239, the second one with a streak. Astra's own formula: every member of both sides counts 8 and their
   age, and half of the sum is the stake. A win brings 31 % of it, a defeat takes 103 %, a draw changes nothing. For every 100 Glory between the two sides it is 1 % more or less, at most 80 % more
@@ -1062,7 +1066,8 @@ while the window is open. The ready-made calls stay as *Quick words*: they appea
   Chamber, and Munitions. A Spy looks only at the base with the same number as that of their own player, and finds what this player has learned to look for at the University. The whole alliance
   reads the report. On War Day it shows what was frozen when the day began.
 - On Planning Day allies donate troops, and troop tactics if the base has a Stronghold. They defend against **every** attack of that war, together with the best
-  Generals in the Castle, a wave of the nation's own unit and the coalitions of the owner. The room is counted by the size of the troops.
+  Generals in the Castle, a wave of the nation's own unit and the coalitions of the owner. The room is counted by the size that the troops have at the level they come with. Tactics have a room of their own, one to four
+  by the level of the Stronghold; it makes no room for troops at the gate.
 
 ### Laws and help (`Laws`, `Parliament`)
 
@@ -1104,8 +1109,8 @@ Where the owner gave a number (times, slots, levels, days), it is that one. The 
 
 - **The inbox** (`Letters`) holds letters from the people who run the game, to everybody or to one town, perhaps with a gift, and those of alliance leaders. A letter goes when
   it has been read or its gift was claimed. The first one welcomes every new town. How to write one is in the [README](../README.md#look-after-the-game).
-- **Recruit a Friend** (`Recruits`): everybody has a code. A new town can enter one during its first 14 days, once it has reached the Stone Age. For eight of the ages the friend
-  reaches after that, whoever recruited them gets a reward, for up to ten friends at a time. **Somebody could recruit a second account of their own.** That is why the rewards are
+- **Recruit a Friend** (`Recruits`): everybody has a code. A new town can enter one during its first 7 days, once it has reached the Stone Age. For six ages, from the second to the seventh,
+  whoever recruited the friend gets a reward, for up to five friends at a time. **Somebody could recruit a second account of their own.** That is why the rewards are
   small and come with ages that take effort.
 - **Link Device** (`Links`): the device that has a town shows a code, another one enters it, sees both towns side by side and decides. From then on both have the town, one at a time. Nobody has
   to give a name or an address for it. A device can also keep the town for itself alone; it gets a new key then, so that copies of the old one from the backup of a phone open nothing. Whoever has

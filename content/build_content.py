@@ -429,7 +429,7 @@ perks = [dict(level=i, name=n, kind=k, amount=a, info=t) for i, (n, k, a, t) in 
     ("Soldiers of Fortune", "warMercenaries", 10, "Your mercenaries are 10% stronger in a World War"), ("Tactical Dispositions", "warPace", 10, "Defenders of your War Base come out 10% faster"),
     ("Battle Cry", "generalRally", 15, "Generals strike 15% faster during a Rally or an Assault Rally"), ("Cold War Age Promotion", "guestEra", 1, "Donated troops fight at least as in the Cold War Age"),
     ("Ramparts", "warStrength", 5, "Buildings of your War Base are another 5% stronger"), ("Hired Hands", "guests", 3, "Room for 3 more donated troops"),
-    ("Reinforcements", "warMore", 1, "Every defending building of your War Base sends one defender more"), ("Emergency Medical Technicians", "warHealing", 10, "All healing is 10% stronger in a World War"),
+    ("Reinforcements", "warMore", 1, "Every defending building of your War Base sends one defender more in its first wave"), ("Emergency Medical Technicians", "warHealing", 10, "All healing is 10% stronger in a World War"),
     ("Space Age Promotion", "guestEra", 1, "Donated troops fight at least as in the Space Age")], 1)]
 alliances = dict(era=4, foundingCost=dict(gold=research.FOUNDING), members=50, perks=perks,
                  levels=research.ALLIANCE_LEVELS,
@@ -541,7 +541,7 @@ content = dict(
     start=dict(resources=dict(food=1000, gold=1000, crowns=50),
                buildings=[dict(type="towncenter", level=1, x=24, y=24),
                           # farms and caravans come with the Bronze Age: until then a town lives on what grows, on what runs around, and on the Gold Mine of its first new land
-                          dict(type="fruittree", level=1, x=22, y=22), dict(type="fruittree", level=1, x=33, y=19), dict(type="fruittree", level=1, x=31, y=34),
+                          dict(type="fruittree", level=1, x=22, y=22), dict(type="fruittree", level=1, x=33, y=21), dict(type="fruittree", level=1, x=31, y=34),
                           # what others have left behind: ruins that can be repaired one day
                           dict(type="alliancegate", level=0, x=15, y=29), dict(type="embassy", level=0, x=35, y=29), dict(type="museum", level=0, x=25, y=35)]),
     traits=people.TRAITS, buildings=B, units=U, tactics=I, nations=N, missions=missions, bots=bots, quests=quests, chapters=agequests.chapters(), leagues=leagues, alliances=alliances, growth=growth, council=council.council())

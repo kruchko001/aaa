@@ -156,7 +156,7 @@ building("commandpost", "Command Post", "army", 3, info="Holds your war loot and
          warLoot=lambda r: int(r["MAX_FOOD"]), warOil=lambda r: int(r["MAX_OIL"]), warRubies=lambda r: int(r["MAX_RUBIES"]),
          teaches=lambda r: {"post" + k: int(r[f"defender_unique_{k}_level"]) for k in ("soldier", "archer", "cavalry")})
 building("stronghold", "Stronghold", "army", 3, info="Keeps your troop tactics: small armies that wait for your call.", facility="stronghold",
-         capacity=lambda r: int(r["MAX_TROOP_SPELLS"]), guests=lambda r: int(r["MAX_DONATED_TROOP_SPELLS"]), flightMs=flight("stronghold"), aims="ground")
+         capacity=lambda r: int(r["MAX_TROOP_SPELLS"]), guestTactics=lambda r: int(r["MAX_DONATED_TROOP_SPELLS"]), flightMs=flight("stronghold"), aims="ground")
 building("embassy", "Embassy", "army", 3, info="Here you form coalitions for a world war, paid in trade goods.", ruin=True, coalitions=lambda r: int(r["MAX_COALITIONS"]))
 building("mercenarycamp", "Mercenary Camp", "army", 4, info="Armies from everywhere wait here for whoever pays them in trade goods.", facility="mercenarycamp",
          capacity=lambda r: int(r["MAX_MERCENARIES"]))
@@ -219,10 +219,10 @@ building("archive", "Archive", "economy", 3, info="Keeps everything that saves t
 # ---------------------------------------------------------------- the land
 RAMPS = research.TABLES["ramps"]
 # Roads are laid at once; the levels are those of all roads together, and the price written here is that of paving them all
-building("road", "Road", "economy", 1, ["yard", "road"], "Leads people to your Town Center, and they pay a toll. The more buildings lie on it, the more people come.", hp=5)
-building("fruittree", "Fruit Tree", "economy", 1, ["yard"], "Send a citizen to pick it. After half an hour it hangs full again.", count=[3] + [4] * 17, workers=1,
+building("road", "Road", "economy", 1, ["yard", "road"], "Leads people to your Town Center, and they pay a toll. The more buildings lie on it, the more people come.", hp=lambda r: r["MAX_HEALTH"])
+building("fruittree", "Fruit Tree", "economy", 1, ["yard"], "Send a citizen to pick it. After a while it hangs full again.", count=[3] + [4] * 17, workers=1,
          levels=[dict(era=1, hp=5, seconds=0, cost=dict(gold=100))])
-building("goldmine", "Gold Mine", "economy", 2, ["yard"], "Send a citizen down for gold. After half an hour there is more.", count=[2] * ERAS, workers=1,  # two come with the land; a third one can be bought by whoever has learned to
+building("goldmine", "Gold Mine", "economy", 2, ["yard"], "Send a citizen down for gold. After a while there is more.", count=[2] * ERAS, workers=1,  # two come with the land; a third one can be bought by whoever has learned to
          levels=[dict(era=5, hp=5, seconds=0, cost=dict(food=RAMPS["GoldMine2"][0][1]))])
 RISING = dict(fruittree=[price for _, price in RAMPS["fruit_tree"]], goldmine=[price for _, price in RAMPS["GoldMine2"]], road=[price for _, price in RAMPS["road"]])
 # Given by events (see systems.py): they come out of the inventory, never cost anything, and are nothing to fight for

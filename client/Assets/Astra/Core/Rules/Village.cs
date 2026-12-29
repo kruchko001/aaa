@@ -21,8 +21,10 @@ namespace Astra.Rules
         /// <summary>Trained troops and prepared tactics, by id.</summary>
         public Tally stock = new();
         public Tally unitLevels = new();
-        /// <summary>The XP of buildings that have been taken down.</summary>
+        /// <summary>XP of what cannot be counted from the town any more.</summary>
         public int keptXp;
+        /// <summary>The most XP that has been had from a wonder of each age, and from all roads together, before one of them was taken away.</summary>
+        public Tally bestXp = new();
         /// <summary>One queue per facility.</summary>
         public Book<Queue> queues = new();
         public Study study;
@@ -601,6 +603,10 @@ namespace Astra.Rules
             s.Append('|').Append(deposit).Append(',').Append(deposited).Append(',').Append(depositAt).Append('|').Append(string.Join(",", desks)).Append('|');
             Numbers(s, lost);
             s.Append(treatyAt).Append('|').Append(luck).Append('|').Append(keptXp);
+            if (bestXp.Count > 0) {
+                s.Append('|');
+                Numbers(s, bestXp);
+            }
             return s.ToString();
         }
 

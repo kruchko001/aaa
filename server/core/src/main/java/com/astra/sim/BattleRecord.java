@@ -154,6 +154,8 @@ public final class BattleRecord {
         /** From version 9 on: so many of the groups come again and again, as long as somebody is near, but there are never more of them on the field at the same time than this. */
         public int endless;
         public int guardMost;
+        /** So many more come out in the first wave, if there may be so many at once. */
+        public int guardFirstMore;
         /** It counts as a tower: something of the attacker may go off where it falls. */
         public boolean tower;
         /** What it can hit: all, ground or air. */
@@ -400,6 +402,8 @@ public final class BattleRecord {
         public int count;
         /** Sent by an ally: whoever goes into battle does not come back. */
         public boolean guest;
+        /** Who sent them, for those who stay behind and come home again. */
+        public String from = "";
         /** 1, 2 or 3 for troops that come together, with one order; 0 for all others. */
         public int detachment;
     }

@@ -38,6 +38,14 @@ namespace Astra.Game
             return row;
         }
 
+        /// <summary>The same on paper, for windows without a well: there light letters could not be read.</summary>
+        private static RectTransform Slip(RectTransform column, Pic picture, float height)
+        {
+            RectTransform row = Kit.Plate(column, height, 14, Kit.Paper);
+            if (picture != null) Kit.Size(Kit.Whole(row, picture), height - 20, height - 20);
+            return row;
+        }
+
         internal static RectTransform Words(RectTransform row, string name, string under, Color? c = null, int size = 0)
         {
             bool paper = OnPaper(row);
@@ -407,11 +415,27 @@ namespace Astra.Game
             else if (owned >= limit)
             {
                 int later = def.maxByEra.FindIndex(n => n > limit) + 1;
-                why = later > era ? Texts.Get("build.more", Texts.Age(Content, later)) : Texts.Get("build.most");
+                Content.SubjectDef lesson = More(def, era);
+                why = lesson != null ? Texts.Get("build.tech", app.Schools.Name(lesson, 1)) : later > era ? Texts.Get("build.more", Texts.Age(Content, later)) : Texts.Get("build.most");
             }
             else if (def.needs.Length > 0 && !Rules.Standing(Village, def.needs)) why = Texts.Get("build.first", Called(def.needs));
             else if (!Rules.Known(Village, def)) why = Texts.Get("build.lesson");
             return why.Length > 0 ? 1 : 0;
+        }
+
+        /// <summary>What can be learned in this age already so that there may be more of these, or null.</summary>
+        private Content.SubjectDef More(Content.BuildingDef def, int era)
+        {
+            foreach (Content.SubjectDef s in Content.growth.subjects.Where(s => s.era <= era))
+            {
+                int next = Rules.growth.LevelOf(Village, s.id) + 1;
+                foreach (Content.GainDef g in s.gives.Where(g => g.kind == "most:" + def.id))
+                {
+                    int level = Math.Max(next, g.level); // some give more with every level, and some with a certain one
+                    if (level <= s.most && Rules.growth.LessonEra(s.id, level) <= era && Growth.Given(g, level) > Growth.Given(g, next - 1)) return s;
+                }
+            }
+            return null;
         }
 
         private void BuildCard(RectTransform cards, Content.BuildingDef def, int order, string why)
@@ -446,7 +470,14 @@ namespace Astra.Game
         {
             app.Windows.Bare();
             Sheet(column, Look(def, 1), def.info, All(def, null, 1), true);
+            Gifts(column, def);
         });
+
+        /// <summary>What a wonder sends every day.</summary>
+        private void Gifts(RectTransform column, Content.BuildingDef def)
+        {
+            if (Rules.wonders.Gives(def)) Words(Slip(column, Icons.Of("sign/" + Loot.Gift(def)), 84), Texts.Get("gift.every", Texts.Time(Rules.wonders.Wait(Village, def))), Gift(def));
+        }
 
         /// <summary>The ruin of this building in the town, null if there is none or somebody is at work on it.</summary>
         internal Village.Building Ruin(Content.BuildingDef def) => def.ruin ? Village.buildings.Find(b => b.type == def.id && b.level == 0 && b.job == null) : null;
@@ -496,16 +527,19 @@ namespace Astra.Game
             app.Windows.Name(def.Called(b.level) + "   " + (b.level == 0 ? Texts.Get(!ruin ? "building.first" : b.job == null ? "building.ruin" : "building.repair") : Texts.Get("level.of", b.level, def.levels.Count)));
             Sheet(column, Look(def, asks ? b.level + 1 : b.level), def.info, All(def, b.level == 0 ? null : more ? def.At(b.level + 1) : null, Math.Max(1, b.level)), true);
             foreach (Content.TacticDef t in Content.tactics.Where(t => def.id == Command.SILO && t.facility == def.id && b.level > 0)) // it stands ready for every battle, and costs nothing
-                Words(Shelf(column, Loot.Tactic(t), 84), t.name + "   x" + Rules.command.Missiles(Village, false), t.info, Kit.Gold);
+            {
+                int ready = Rules.command.Missiles(Village, false), from = def.levels.FindIndex(l => l.era >= t.eras[0]) + 1; // the first levels only defend
+                Words(Slip(column, Loot.Tactic(t), 84), ready > 0 ? t.name + "   x" + ready : Texts.Get("commander.next", from, t.name), t.info);
+            }
             if (def.power.Length > 0 && b.level > 0)
             {
                 Content.TacticDef lent = Content.Tactic(def.power);
-                Words(Shelf(column, Loot.Tactic(lent), 84), lent.name, lent.info + "\n" + Texts.Get("wonder.lends"), Kit.Gold);
+                Words(Slip(column, Loot.Tactic(lent), 84), lent.name, lent.info + "\n" + Texts.Get("wonder.lends"));
             }
-            if (Rules.wonders.Gives(def)) Words(Shelf(column, Icons.Of("sign/" + Loot.Gift(def)), 84), Texts.Get("gift.every", Texts.Time(Rules.wonders.Wait(Village, def))), Gift(def), Kit.Gold);
+            Gifts(column, def);
             if (b.sprung)
             {
-                RectTransform trap = Shelf(column, null, 78);
+                RectTransform trap = Slip(column, null, 78);
                 Words(trap, Texts.Get("trap.sprung"), "", Kit.Bad);
                 Buy(trap, Texts.Get("trap.set"), def.At(b.level).rearm, () => app.Try(new PlayerAction { type = "rearm", building = id }), 200, 62, 0, true);
                 int gone = Village.buildings.Count(o => o.sprung);

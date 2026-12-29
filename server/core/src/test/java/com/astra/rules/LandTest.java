@@ -144,6 +144,40 @@ class LandTest {
         assertEquals(server.digest(), device.digest());
     }
 
+    /** The very first Gold Mine is dug quickly. */
+    @Test
+    void workingTimesFollowTheAge() {
+        for (int era = 1; era <= 3; era++) {
+            Village v = town(era);
+            assertEquals(era == 1 ? 8_000 : 20_000, RULES.land.errandMs(v, CONTENT.thing("goldmine")));
+            assertEquals(20_000, RULES.land.errandMs(v, CONTENT.thing("fruittree")));
+        }
+    }
+
+    /** A phone looks at every moment, the server only when something is sent. What new land shows and which animals come meanwhile must not depend on that. */
+    @Test
+    void newLandIsTheSameHoweverOftenSomebodyLooks() {
+        for (int seed = 1; seed <= 12; seed++) {
+            Village phone = town(5);
+            phone.wildSeed = seed;
+            phone.luck = 0;
+            phone.comesAt.clear();
+            RULES.settle(phone, T0);
+            for (int i = 1; i <= 3; i++) {
+                Village.Clearing c = new Village.Clearing();
+                c.plot = java.util.stream.IntStream.range(0, 81).filter(x -> !phone.land.contains(x) && phone.clearings.stream().noneMatch(o -> o.plot == x)).findFirst().orElseThrow();
+                c.endsAt = T0 + i * 7 * MINUTE;
+                phone.clearings.add(c);
+            }
+            Village server = copy(phone);
+            for (long now = T0; now <= T0 + 600 * MINUTE; now += 20_000) {
+                RULES.settle(phone, now);
+            }
+            RULES.settle(server, T0 + 600 * MINUTE);
+            assertEquals(server.digest(), phone.digest(), "seed " + seed);
+        }
+    }
+
     @Test
     void huntingBringsWhatTheResearchSays() {
         Village v = town(3);
@@ -277,6 +311,25 @@ class LandTest {
         assertEquals(most, RULES.land.tolls(v, RULES.land.network(v), now + DAY));
     }
 
+    /** It works in every age, and both sides see the next animal at the same moment. */
+    @Test
+    void theAnimalBlessingBringsGameSoon() {
+        for (int era : new int[] {3, 8, 18}) {
+            Village v = town(era);
+            v.wildSeed = 77;
+            v.things.clear();
+            v.comesAt.clear();
+            RULES.settle(v, T0);
+            long usual = v.comesAt.get(Land.GAME) - T0;
+            v.bag.put("b-animal", 1);
+            ok(v, act("use", "b-animal", 0, 0, 0, 1), T0 + 1);
+            assertEquals(T0 + 1 + 30_000, v.comesAt.get(Land.GAME), "age " + era);
+            assertTrue(usual >= 60_000);
+            RULES.settle(v, T0 + 5 * MINUTE);
+            assertEquals(RULES.land.most(v, CONTENT.land.groups.get(0)), v.things.stream().filter(t -> CONTENT.thing(t.kind).group.equals(Land.GAME)).count(), "all there is room for");
+        }
+    }
+
     @Test
     void allRoadsArePavedTogether() {
         Village v = town(5);
@@ -308,6 +361,10 @@ class LandTest {
         int xp = RULES.xp(v);
         ok(v, act("raze", "", one.id, 0, 0, 1), done);
         assertEquals(xp, RULES.xp(v));
+        ok(v, place("road", 23, 26), done);
+        assertEquals(xp, RULES.xp(v), "nobody grows by taking a road away and laying it anew");
+        ok(v, place("road", 23, 28), done);
+        assertTrue(RULES.xp(v) > xp);
     }
 
     // ---------------------------------------------------------------- bastions

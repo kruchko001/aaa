@@ -22,5 +22,12 @@ namespace Astra.Rules
         public bool crowns;
         /// <summary>So many milliseconds before the newest step on this device it was done.</summary>
         public int ago;
+
+        /// <summary>The same step, told so much later.</summary>
+        public PlayerAction Older(int ms, int most) {
+            PlayerAction a = (PlayerAction)MemberwiseClone();
+            a.ago = System.Math.Min(most, ago + ms);
+            return a;
+        }
     }
 }

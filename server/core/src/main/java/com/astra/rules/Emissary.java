@@ -65,7 +65,10 @@ public final class Emissary {
     }
 
     /** The town was of this age, and may be of a later one now. */
-    void greet(Village v, int before) {
+    void greet(Village v, int before, long now) {
+        if (before == def.era && rules.era(v) > before && unseen(v)) { // whoever has built nothing new in that age is a newcomer all the same
+            invite(v, now);
+        }
         for (int era = before + 1; era <= rules.era(v); era++) {
             String welcome = def.ages.get(era - 1);
             if (!welcome.isEmpty()) {
@@ -76,9 +79,17 @@ public final class Emissary {
 
     /** A building has been bought. The first one of that age sends the first visitor on his way. */
     void notice(Village v, long now) {
-        if (rules.era(v) == def.era && v.envoys == 0 && v.envoyAt == 0 && !lies(v, def.visits.get(0).brings)) {
-            v.envoyAt = now + def.visits.get(0).minutes * MINUTE_MS;
+        if (rules.era(v) == def.era && unseen(v)) {
+            invite(v, now);
         }
+    }
+
+    private boolean unseen(Village v) {
+        return v.envoys == 0 && v.envoyAt == 0 && !lies(v, def.visits.get(0).brings);
+    }
+
+    private void invite(Village v, long now) {
+        v.envoyAt = now + def.visits.get(0).minutes * MINUTE_MS;
     }
 
     private boolean lies(Village v, String chest) {

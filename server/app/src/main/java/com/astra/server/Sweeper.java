@@ -49,27 +49,17 @@ public class Sweeper {
 
     @Scheduled(fixedDelayString = "${astra.sweep-ms}")
     void sweep() {
-        try {
-            for (int i = 0; i < PER_RUN && battles.settleOneAbandoned(); i++) {
-                LOG.info("settled an abandoned battle");
-            }
-            battles.tidy();
-            long now = clock.millis();
-            for (BooleanSupplier old : List.<BooleanSupplier>of(battles::tidyOld, battles::tidyBooks, battles::tidyAnswers, wars::tidyOne, live::tidyOne, () -> letters.tidyOne(now))) {
-                for (int i = 0; i < PER_RUN && old.getAsBoolean(); i++) {
-                    LOG.debug("more of long ago");
-                }
-            }
-            parliament.tidy(now);
-            alliances.tidy(now);
-            seasons.tidy(now);
-            links.tidy(now);
-            limits.tidy(now);
-            watch.write();
-            watch.tidy(now);
-        } catch (RuntimeException e) {
-            LOG.error("sweep failed, next one in a moment", e);
-        }
+        long now = clock.millis();
+        turn(List.of(battles::settleOneAbandoned, once(battles::tidy), battles::tidyOld, battles::tidyBooks, battles::tidyAnswers, wars::tidyOne, live::tidyOne, () -> letters.tidyOne(now),
+                once(() -> parliament.tidy(now)), once(() -> alliances.tidy(now)), once(() -> seasons.tidy(now)), once(() -> links.tidy(now)), once(() -> limits.tidy(now)),
+                once(watch::write), once(() -> watch.tidy(now))));
+    }
+
+    private static BooleanSupplier once(Runnable step) {
+        return () -> {
+            step.run();
+            return false;
+        };
     }
 
     /** Moves the wars on. Every step is a transaction of its own, so one that fails holds back nothing else. */

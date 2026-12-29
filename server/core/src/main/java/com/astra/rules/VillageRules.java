@@ -457,11 +457,21 @@ public final class VillageRules {
         return u.era <= era(v) && u.at(1).researchLevel <= researchLevel(v, teacherOf(u));
     }
 
-    /** What a town has gained by building, by research and by new land. Battles bring none. Walls, traps, roads, trees and mines do not count. */
+    /** What a town has gained by building, by research and by new land. Battles bring none, nor do walls, trees and mines. */
     public int xp(Village v) {
         int total = v.keptXp + growth.xp(v);
+        int roads = 0;
         for (Village.Building b : v.buildings) {
-            total += buildingXp(b);
+            BuildingDef def = content.building(b.type);
+            if (def.is(Land.ROAD)) {
+                roads += buildingXp(b);
+            } else {
+                total += Math.max(0, buildingXp(b) - (def.group == 0 ? 0 : v.bestXp.getOrDefault(age(def.group), 0)));
+            }
+        }
+        total += Math.max(0, roads - v.bestXp.getOrDefault(Land.ROAD, 0));
+        for (int best : v.bestXp.values()) {
+            total += best;
         }
         for (Map.Entry<String, Integer> e : v.unitLevels.entrySet()) {
             for (int n = 2; n <= e.getValue(); n++) {
@@ -472,6 +482,25 @@ public final class VillageRules {
             total += content.rules.landXp.get(n);
         }
         return total;
+    }
+
+    private static String age(int group) {
+        return "g" + group;
+    }
+
+    /** A wonder goes, or another one takes its place: nobody loses a player level by it, and nobody wins one by building the next. The best one of its age counts, once. */
+    void keepXp(Village v, Village.Building wonder) {
+        String age = age(content.building(wonder.type).group);
+        v.bestXp.put(age, Math.max(buildingXp(wonder), v.bestXp.getOrDefault(age, 0)));
+    }
+
+    /** The same for the roads, all of them together: whoever takes one away and lays it anew has won nothing. */
+    private void keepRoads(Village v) {
+        int all = 0;
+        for (Village.Building b : v.buildings) {
+            all += content.building(b.type).is(Land.ROAD) ? buildingXp(b) : 0;
+        }
+        v.bestXp.put(Land.ROAD, Math.max(all, v.bestXp.getOrDefault(Land.ROAD, 0)));
     }
 
     /** What all levels of this one have brought together. */
@@ -536,7 +565,8 @@ public final class VillageRules {
                 total += what.equals(OIL) ? levelOf(b).warOil : what.equals(Goods.RUBIES) ? levelOf(b).warRubies : levelOf(b).warLoot;
             }
         }
-        return portion(total, 100 + growth.sum(v, "warRoom", false) + growth.sum(v, "warRoom:" + what, false));
+        int perk = what.equals(Goods.RUBIES) ? content.alliances.perk(v.allianceLevel, "rubies") : 0; // who may win more has room for more
+        return portion(total, 100 + growth.sum(v, "warRoom", false) + growth.sum(v, "warRoom:" + what, false) + perk);
     }
 
     // ------------------------------------------------------------------ land
@@ -824,6 +854,9 @@ public final class VillageRules {
             for (Village.Boost b : v.boosts) {
                 next = b.uses > 0 ? next : Math.min(next, b.until);
             }
+            for (Village.Clearing c : v.clearings) {
+                next = Math.min(next, c.endsAt);
+            }
             next = Math.min(next, Math.min(daily.ends(v), Math.min(land.next(v), Math.min(emissary.next(v), eventBuildings.next(v)))));
             if (next > now) {
                 break;
@@ -854,14 +887,6 @@ public final class VillageRules {
         if (v.warDay > 0 && v.warDay <= now) { // a coalition lasts for one war
             v.warDay = 0;
             v.formed.clear();
-        }
-        Village.Clearing ready = firstCleared(v, now);
-        while (ready != null) {
-            v.clearings.remove(ready);
-            v.land.add(ready.plot);
-            v.count("land", 1);
-            land.uncover(v, ready.plot, ready.endsAt);
-            ready = firstCleared(v, now);
         }
     }
 
@@ -902,6 +927,16 @@ public final class VillageRules {
         emissary.settle(v, at);
         eventBuildings.finish(v, at);
         daily.settle(v, at);
+        // at its own moment as well: what comes to light is drawn and numbered in turn with the animals that come, so it must not matter how often somebody looks
+        Village.Clearing ready = firstCleared(v, at);
+        while (ready != null) {
+            v.clearings.remove(ready);
+            v.land.add(ready.plot);
+            v.count("land", 1);
+            land.uncover(v, ready.plot, ready.endsAt);
+            land.wake(v, at);
+            ready = firstCleared(v, at);
+        }
     }
 
     /** The chest of the Drone Factory is ready as soon as that stands, and no work on it makes anybody wait longer. */
@@ -939,7 +974,7 @@ public final class VillageRules {
         }
         String key = "level:" + b.type;
         v.stats.put(key, Math.max(b.level, v.stats.getOrDefault(key, 0L)));
-        emissary.greet(v, before);
+        emissary.greet(v, before, at);
     }
 
     /** Some nations get back a part of what a building has cost when it stands. */
@@ -970,6 +1005,7 @@ public final class VillageRules {
         v.lacking = null;
         if (code.equals(OK)) {
             daily.settle(v, now);
+            land.wake(v, now); // it may have made room for something new
         }
         return code;
     }
@@ -1304,7 +1340,11 @@ public final class VillageRules {
             return BUSY;
         }
         land.book(v, now);
-        v.keptXp += buildingXp(b); // nobody loses a player level by it
+        if (def.group > 0) {
+            keepXp(v, b);
+        } else if (def.is(Land.ROAD)) {
+            keepRoads(v);
+        }
         keeping(v, now, () -> {
             v.buildings.remove(b);
             museum.tidy(v);

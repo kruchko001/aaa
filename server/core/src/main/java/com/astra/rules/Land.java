@@ -21,6 +21,8 @@ public final class Land {
     public static final String YARD = "yard";
     public static final String CAMP = "mercenarycamp";
     public static final String GAME = "game";
+    /** Under the Animal Blessing game comes as often as in this age, however far the town is. */
+    private static final int BLESSED = 3;
     /** Great game, which is rare. */
     private static final String STAGS = "stags";
     private static final int CLEARING = 2;
@@ -112,7 +114,8 @@ public final class Land {
     }
 
     private long pause(Village v, WildDef g) {
-        long ms = (g.every.get(rules.era(v) - 1) + (g.spread > 0 ? draw(v, g.spread) : 0)) * 1000L;
+        int age = g.id.equals(GAME) && rules.goods.sum(v, GAME) > 0 ? Math.min(BLESSED, rules.era(v)) : rules.era(v);
+        long ms = (g.every.get(age - 1) + (g.spread > 0 ? draw(v, g.spread) : 0)) * 1000L;
         ThingDef only = null; // where a group has a single kind just now, that one comes sooner, instead of more often than the others
         int kinds = 0;
         for (ThingDef t : def.things) {
@@ -269,7 +272,7 @@ public final class Land {
                     b.level = 1;
                     b.x = spot % content.rules.gridSize;
                     b.y = spot / content.rules.gridSize;
-                    b.since = at;
+                    b.since = at - content.thing(house.id).rest.get(rules.era(v) - 1) * 1000L; // there is something in it from the first moment
                     v.buildings.add(b);
                 }
             }
@@ -408,7 +411,8 @@ public final class Land {
     public long errandMs(Village v, ThingDef t) {
         String kind = t.group.isEmpty() ? "time:gather" : hunted(t) ? "time:hunt" : "";
         int off = kind.isEmpty() ? 0 : Math.min(Growth.MOST_OFF, rules.growth.sum(v, kind, false));
-        return VillageRules.portion(t.seconds * 1000L, 100 - off);
+        int era = rules.era(v);
+        return VillageRules.portion((era <= t.soon.size() ? t.soon.get(era - 1) : t.seconds) * 1000L, 100 - off);
     }
 
     /** How much of it is owed to a blessing. */

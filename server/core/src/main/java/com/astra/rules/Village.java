@@ -25,8 +25,10 @@ public final class Village {
     /** Trained troops and prepared tactics, by id. */
     public TreeMap<String, Integer> stock = new TreeMap<>();
     public TreeMap<String, Integer> unitLevels = new TreeMap<>();
-    /** The XP of buildings that have been taken down. */
+    /** XP of what cannot be counted from the town any more. */
     public int keptXp;
+    /** The most XP that has been had from a wonder of each age, and from all roads together, before one of them was taken away. */
+    public Map<String, Integer> bestXp = new TreeMap<>();
     /** One queue per facility. */
     public TreeMap<String, Queue> queues = new TreeMap<>();
     public Study study;
@@ -605,6 +607,10 @@ public final class Village {
         s.append('|').append(deposit).append(',').append(deposited).append(',').append(depositAt).append('|').append(String.join(",", desks)).append('|');
         numbers(s, lost);
         s.append(treatyAt).append('|').append(luck).append('|').append(keptXp);
+        if (!bestXp.isEmpty()) {
+            s.append('|');
+            numbers(s, bestXp);
+        }
         return s.toString();
     }
 

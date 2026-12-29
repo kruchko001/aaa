@@ -37,7 +37,7 @@ Battles are the same on every phone.
 |---|---|---|
 | T1 | time per picture | at 60: 95 % within 16.7 ms, 99 % within 33.3. At 30: 33.3 and 50. One stall over 100 ms a minute. 1 ms is allowed for the display's jitter |
 | T2 | main thread | 95 % within 70 % of the time for one picture. In brackets stands what a battle takes of it, as the middle value and the 95th percentile |
-| T3 | crowd | T1 holds up to the largest army, 543 people, **on L1**: every hall full, whoever rides in a carrier among them, all growth that makes room, donated troops, coalitions, a Stronghold, a War Academy and a Mercenary Camp full of armies, two commanders and a general |
+| T3 | crowd | T1 holds up to the largest army, 539 people, **on L1**: every hall full, whoever rides in a carrier among them, all growth that makes room, donated troops, coalitions, a Stronghold, a War Academy and a Mercenary Camp full of armies, two commanders and a general |
 | T4 | memory, 30 rounds of town and battle | growth surely under 0.1 MB a round; after each battle within 5 % of round 1 |
 | T5 | waiting | cold start 15 s, to and from battle 2 s, without the network |
 | T6 | sound | the output keeps running. Gaps and delay: by ear |

@@ -710,7 +710,7 @@ namespace Astra.Game
         public void Fetch(int id) => app.Bring(new PlayerAction { type = "collect", building = id });
 
         /// <summary>Whether a wonder has its gift ready.</summary>
-        internal bool Gift(Village.Building b) => b.level > 0 && b.job == null && Client.Rules.wonders.ReadyAt(Client.Shown, b) <= Client.Now;
+        internal bool Gift(Village.Building b) => Client.Rules.wonders.Stands(b) && b.job == null && Client.Rules.wonders.ReadyAt(Client.Shown, b) <= Client.Now;
 
         /// <summary>The gift of a wonder. Whether there is peace only counts for what is shown at once: the server looks for itself.</summary>
         public void Unwrap(int id)

@@ -851,8 +851,11 @@ class WarTest extends OnServer {
         for (JsonNode a : war.get("attacks")) {
             assertTrue(pairs.add(a.get("side") + ":" + a.get("place") + ":" + a.get("target")), "nobody attacks the same base twice");
         }
-        long id = war.get("attacks").get(0).get("battleId").asLong();
-        ok(us.get(4).get("/v1/battles/" + id + "/replay"));
+        for (JsonNode a : war.get("attacks")) {
+            Reply seen = us.get(4).get("/v1/battles/" + a.get("battleId").asLong() + "/replay");
+            ok(seen);
+            assertEquals(war.get("sides").get(a.get("side").asInt()).get("spots").get(a.get("place").asInt() - 1).get("name").asText(), seen.body().get("attacker").asText());
+        }
     }
 
     @Test

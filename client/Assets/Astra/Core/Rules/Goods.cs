@@ -238,6 +238,9 @@ namespace Astra.Rules
         internal void Bless(Village v, ItemDef item, long now) {
             int uses = Uses(item);
             Lay(v, item.id, uses > 0 ? 0 : now + Lasts(v, item), uses, now);
+            if (item.gives.Count > 0 && item.gives[0].kind == Land.GAME) {
+                v.comesAt.Remove(Land.GAME); // the next one comes sooner from this moment on
+            }
         }
 
         /// <summary>The town has attacked, or was attacked: what is good for so many battles has served in one more.</summary>

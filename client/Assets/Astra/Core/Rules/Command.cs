@@ -193,7 +193,16 @@ namespace Astra.Rules
 
         /// <summary>How many rockets stand ready for a battle. The next one finds as many again.</summary>
         public int Missiles(Village v, bool war) {
-            return rules.Standing(v, SILO) ? 1 + rules.growth.Sum(v, "missiles", war) : 0;
+            if (!rules.Standing(v, SILO)) {
+                return 0;
+            }
+            int age = content.Building(SILO).At(Math.Max(1, rules.Best(v, SILO))).era;
+            foreach (TacticDef t in content.tactics) {
+                if (t.facility == SILO && t.eras[0] > age) { // the first levels of a Silo only defend
+                    return 0;
+                }
+            }
+            return 1 + rules.growth.Sum(v, "missiles", war);
         }
 
         private static Levy Called(string item, int count, int detachment) {

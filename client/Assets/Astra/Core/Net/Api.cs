@@ -210,6 +210,8 @@ namespace Astra.Net
     {
         public long battleId;
         public string kind;
+        public string attacker;
+        /// <summary>Whoever was attacked.</summary>
         public string opponent;
         public BattleRecord record;
         public List<Order> orders;

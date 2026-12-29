@@ -1858,7 +1858,7 @@ namespace Astra.Sim
             for (int i = 0; i < units.Count; i++) {
                 room -= units[i].house == s.index && units[i].Alive() ? 1 : 0;
             }
-            for (int i = Math.Min(room, Math.Max(1, s.stat.guardWave)); i > 0; i--) {
+            for (int i = Math.Min(room, Math.Max(1, s.stat.guardWave) + (s.waves == 0 ? s.stat.guardFirstMore : 0)); i > 0; i--) {
                 ComeOut(s, s.stat.guards[s.group].stat, alarmed);
                 units[units.Count - 1].house = s.index;
                 s.inside--;
@@ -3468,6 +3468,11 @@ namespace Astra.Sim
             return stars + (stars > 0 && quickFall ? 1 : 0);
         }
 
+        /// <summary>What has been taken out of this one so far, of the first, second or third resource.</summary>
+        public long Taken(Structure s, int k) {
+            return exact ? s.taken[k] : s.stat.loot[k] * (s.stat.hp - s.hp) / s.stat.hp;
+        }
+
         public BattleResult Result() {
             BattleResult r = new BattleResult();
             r.ticks = tick;
@@ -3479,7 +3484,7 @@ namespace Astra.Sim
                     r.defencesDown = false;
                 }
                 for (int k = 0; k < 3; k++) { // partial success pays: loot follows the damage done
-                    r.loot[k] += exact ? s.taken[k] : s.stat.loot[k] * (s.stat.hp - s.hp) / s.stat.hp;
+                    r.loot[k] += Taken(s, k);
                 }
                 r.wares += (int)((long)s.stat.wares * (s.stat.hp - s.hp) / s.stat.hp);
             }

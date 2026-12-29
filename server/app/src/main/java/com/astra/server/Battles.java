@@ -297,6 +297,10 @@ public class Battles {
         if (is("attacker_id = ? AND source = ? AND state IN ('active', 'settled')", me.id, source)) {
             throw ApiException.conflict("ALREADY_DONE");
         }
+        if (db.sql("SELECT EXISTS (SELECT 1 FROM alliance_member m JOIN alliance_member o ON o.alliance_id = m.alliance_id WHERE m.account_id = ? AND o.account_id = ?)")
+                .params(me.id, target).query(Boolean.class).single()) { // they have become allies since
+            throw ApiException.conflict("NOTHING_THERE");
+        }
         check(matchmaker.gate(target));
         if (!towns.hold(target, me.id, scoutUntil(now), now)) {
             throw ApiException.conflict("TARGET_ATTACKED");
@@ -553,7 +557,7 @@ public class Battles {
                 giveBack(v, stat.type, result.returning[i]);
                 lose(v, stat.type, record.army.get(i).count - result.returning[i]);
             } else if (result.returning[i] > 0 && content.unit(stat.type).trainable) {
-                Alliances.host(v.guests, stat.type, stat.level, result.returning[i], "");
+                Alliances.host(v.guests, stat.type, stat.level, result.returning[i], record.army.get(i).from);
             }
         }
         if (result.flown) {
@@ -582,7 +586,21 @@ public class Battles {
                 return;
             }
         }
-        throw ApiException.conflict("ARMY_CHANGED");
+        // meanwhile an ally has sent more of them: those stay at home
+        if (v.guests.stream().filter(g -> g.unit.equals(unit) && g.level == level).mapToInt(g -> g.count).sum() < count) {
+            throw ApiException.conflict("ARMY_CHANGED");
+        }
+        int left = count;
+        for (Village.Guest g : List.copyOf(v.guests)) {
+            if (g.unit.equals(unit) && g.level == level && left > 0) {
+                int gone = Math.min(left, g.count);
+                left -= gone;
+                g.count -= gone;
+                if (g.count == 0) {
+                    v.guests.remove(g);
+                }
+            }
+        }
     }
 
     private static void take(Village v, String item, int count) {
@@ -753,7 +771,9 @@ public class Battles {
             untouched.returning = record.army.stream().mapToInt(slot -> slot.count).toArray();
             untouched.leaders = record.army.stream().mapToInt(slot -> 100).toArray();
             untouched.tacticsLeft = record.tactics.stream().mapToInt(slot -> slot.count).toArray();
+            Map<String, Integer> lost = new TreeMap<>(me.village.lost);
             comeHome(me.village, record, untouched, now);
+            me.village.lost.putAll(lost); // nobody fell here, so the town still remembers those of the battle before
         } else if (b.kind.equals(STRIKE) && me.village.strikeDay == b.startedAt / DAY_MS && me.village.strikesUsed > 0) {
             me.village.strikesUsed--;
         }
@@ -1050,7 +1070,9 @@ public class Battles {
         List<Api.LogEntry> entries = db.sql("""
                 SELECT b.id, b.kind, b.attacker_id, b.opponent, a.name, b.stars, b.percent, b.settled_at, b.outcome, b.seen,
                   b.kind = 'raid' AND b.defender_id = ? AND NOT EXISTS (SELECT 1 FROM battle r WHERE r.attacker_id = ?
-                    AND r.source = CONCAT('revenge:', b.id) AND r.state IN ('active', 'settled')), b.award, b.award_taken, COALESCE(b.defender_id, b.host_id, 0)
+                    AND r.source = CONCAT('revenge:', b.id) AND r.state IN ('active', 'settled'))
+                    AND NOT EXISTS (SELECT 1 FROM alliance_member m JOIN alliance_member o ON o.alliance_id = m.alliance_id
+                      WHERE m.account_id = b.defender_id AND o.account_id = b.attacker_id), b.award, b.award_taken, COALESCE(b.defender_id, b.host_id, 0)
                 FROM ((SELECT id FROM battle WHERE attacker_id = ? AND state = 'settled' AND kind <> 'mission' ORDER BY settled_at DESC, id DESC LIMIT 30)
                   UNION (SELECT id FROM battle WHERE defender_id = ? AND state = 'settled' ORDER BY settled_at DESC, id DESC LIMIT 30)
                   UNION (SELECT id FROM battle WHERE host_id = ? AND state = 'settled' AND (kind = 'friendly' OR award IS NOT NULL) ORDER BY settled_at DESC, id DESC LIMIT 30)) mine
@@ -1108,7 +1130,8 @@ public class Battles {
         if (b.outdated()) { // exact or refused, never approximate
             throw new ApiException(HttpStatus.GONE, "REPLAY_TOO_OLD");
         }
-        return new Api.Replay(b.id, b.kind, b.opponent, recordOf(b), json.read(b.orders, ORDERS), json.read(b.outcome, Api.Outcome.class),
+        String attacker = db.sql("SELECT name FROM account WHERE id = ?").param(b.attacker).query(String.class).optional().orElse(b.source); // barbarians in a war have no account
+        return new Api.Replay(b.id, b.kind, attacker, b.opponent, recordOf(b), json.read(b.orders, ORDERS), json.read(b.outcome, Api.Outcome.class),
                 defended || (b.war > 0 && wars.defends(account, b.war, 1 - b.warSide)));
     }
 

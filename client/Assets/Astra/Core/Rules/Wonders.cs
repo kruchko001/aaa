@@ -32,6 +32,11 @@ namespace Astra.Rules
             return def.daily.Count > 0;
         }
 
+        /// <summary>Nothing comes of a wonder before its last stage.</summary>
+        public bool Stands(Village.Building b) {
+            return b.level > 0 && (content.Building(b.type).group == 0 || rules.growth.Complete(b));
+        }
+
         /// <summary>When there is something to fetch again.</summary>
         public long ReadyAt(Village v, Village.Building b) {
             return b.since + Wait(v, content.Building(b.type));
@@ -44,7 +49,7 @@ namespace Astra.Rules
 
         /// <summary>What it was is noted in the cargo. peace: whether a Peace Treaty is running, which a town does not know by itself.</summary>
         internal string Fetch(Village v, Village.Building b, bool peace, long now) {
-            if (b.level == 0 || now < ReadyAt(v, b)) {
+            if (!Stands(b) || now < ReadyAt(v, b)) {
                 return VillageRules.NOTHING_THERE;
             }
             if (b.job != null) {
@@ -75,12 +80,12 @@ namespace Astra.Rules
                 } else if (kind == NATIONAL) {
                     sends.national = amount;
                 } else if (kind == MERCENARY) {
-                    string hired = AnyArmy(v);
-                    if (hired != "") {
-                        sends.items[hired] = amount;
-                        if (!rules.goods.Fits(v, sends)) {
-                            return VillageRules.CAPACITY;
-                        }
+                    List<string> hosts = Armies(v, sends, amount);
+                    if (hosts.Count == 0) {
+                        return VillageRules.CAPACITY;
+                    }
+                    if (v.luck != 0) { // a device cannot know which one it will be
+                        sends.items[hosts[rules.growth.Roll(v, hosts.Count)]] = amount;
                     }
                 } else {
                     int more = def.dailyMore == 0 || v.luck == 0 ? 0 : rules.growth.Roll(v, def.dailyMore + 1);
@@ -101,7 +106,7 @@ namespace Astra.Rules
         private bool Hasten(Village v, Village.Building needle, long now) {
             bool any = false;
             foreach (Village.Building b in v.buildings) {
-                if (b.id != needle.id && b.level > 0 && content.Building(b.type).group > 0 && Gives(content.Building(b.type)) && ReadyAt(v, b) > now) {
+                if (b.id != needle.id && Stands(b) && content.Building(b.type).group > 0 && Gives(content.Building(b.type)) && ReadyAt(v, b) > now) {
                     b.since = 0;
                     any = true;
                 }
@@ -109,19 +114,20 @@ namespace Astra.Rules
             return any;
         }
 
-        /// <summary>One of the armies that the Mercenary Camp has in this age, by chance; empty on a device, which cannot know.</summary>
-        private string AnyArmy(Village v) {
-            if (v.luck == 0) {
-                return "";
-            }
+        /// <summary>The armies that the Mercenary Camp has in this age, as far as there is room for them beside what else is sent.</summary>
+        private List<string> Armies(Village v, RewardDef sends, int amount) {
             int era = rules.Era(v);
             List<string> hosts = new();
             foreach (TacticDef t in content.tactics) {
                 if (t.facility == Land.CAMP && t.costs.Count > 0 && t.era <= era && (t.houseTo == 0 || content.Building(Land.CAMP).At(t.houseTo).era >= era)) {
-                    hosts.Add(t.id);
+                    sends.items[t.id] = amount;
+                    if (rules.goods.Fits(v, sends)) {
+                        hosts.Add(t.id);
+                    }
+                    sends.items.Remove(t.id);
                 }
             }
-            return hosts.Count == 0 ? "" : hosts[rules.growth.Roll(v, hosts.Count)];
+            return hosts;
         }
 
         /// <summary>Nothing as long as it is not finished.</summary>
@@ -151,6 +157,7 @@ namespace Astra.Rules
                 return gate;
             }
             rules.land.Book(v, now);
+            rules.KeepXp(v, b);
             rules.Keeping(v, now, () => {
                 b.type = def.id;
                 rules.museum.Tidy(v);

@@ -68,11 +68,11 @@ namespace Astra.Game
             hud = Kit.SafeArea(canvas);
             bool watching = phase == Phase.Replay;
             BattleRecord r = runner.battle.record;
-            string name = offer?.opponent ?? replay.opponent, mine = app.Client.Name;
+            string name = offer?.opponent ?? replay.opponent;
             if (watching)
             {
-                Whose(false, replay.ours ? name : mine, r.attackerNation, 0);
-                Whose(true, replay.ours ? mine : name, r.defenderNation, Age(r));
+                Whose(false, replay.attacker ?? "", r.attackerNation, 0);
+                Whose(true, name, r.defenderNation, Age(r));
             }
             else
             {
@@ -143,7 +143,8 @@ namespace Astra.Game
             }
             bool medals = offer != null && offer.medalsWon + offer.medalsLost > 0;
             int bonus = offer?.bonus == null ? 0 : (offer.bonus.Values.Count(n => n > 0) + 1) / 2, kinds = all.Count(n => n > 0); // the bonus stands in rows of two
-            Image back = Kit.Pin(Kit.Part(hud, "soft"), 1, 1, -Edge - 72, -52, Wide + 60, 62 + Math.Max(1, kinds) * Line + (bonus > 0 ? 30 + bonus * 28 : 0) + (medals ? 24 + Line : 0) + 24);
+            float high = 62 + Math.Max(1, kinds) * Line + (bonus > 0 ? 30 + bonus * 28 : 0) + (medals ? 24 + Line : 0) + 24;
+            Image back = Kit.Pin(Kit.Part(hud, "soft"), 1, 1, -Edge - 72, -52, Wide + 60, high);
             loot = back.gameObject;
             RectTransform list = Kit.Fill(Kit.Column(back.transform, 0, TextAnchor.UpperRight), 30, 12, 30, 22);
             void Head(string key) => Kit.Size(Kit.Over(list, Texts.Get(key), 17, TextAnchor.MiddleRight, Kit.Dim), Wide, 24).fontStyle = FontStyle.Italic;
@@ -185,7 +186,7 @@ namespace Astra.Game
             }
             BattleRecord.DroneStat drone = r.drones.Find(d => d.side == Battle.ATTACKER);
             if (drone == null) return;
-            RectTransform column = Kit.Pin(Kit.Column(hud, 4, TextAnchor.UpperRight), 1, 1, -Edge, -236, 226, 42 * drone.directives.Count);
+            RectTransform column = Kit.Pin(Kit.Column(hud, 4, TextAnchor.UpperRight), 1, 1, -Edge, Math.Min(-236, -58 - high), 226, 42 * drone.directives.Count); // below the list, and below the rally
             foreach (BattleRecord.DirectiveStat o in drone.directives)
             {
                 Image plate = Kit.Size(Kit.Panel(column, new Color(0.05f, 0.06f, 0.14f, 0.7f), false), 226, 38);

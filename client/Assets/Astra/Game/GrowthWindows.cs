@@ -473,12 +473,13 @@ namespace Astra.Game
             {
                 case "mend":
                     yield return Fact("fact-healing", "troop.healing", t.amounts, n => Texts.Tenths(n * 100) + " %");
+                    if (t.times.Count > 0) yield return Fact("fact-time", "tactic.lasts", t.times, n => Texts.Span(n * t.everyMs));
                     break;
                 case "damage":
                     yield return Fact("fact-damage", "fact.damage", t.amounts, n => Texts.Number(n));
                     break;
                 case "lock":
-                    yield return Fact("fact-time", "tactic.lock", t.amounts, n => Texts.Time(n));
+                    yield return Fact("fact-time", "tactic.lock", t.amounts, n => Texts.Span(n));
                     break;
                 case "shelter":
                     yield return Fact("fact-health", "tactic.shelter", t.amounts, Share);
@@ -495,7 +496,7 @@ namespace Astra.Game
                     yield return Fact("fact-damage", "tactic.might", t.others, n => "+" + Share(n));
                     break;
             }
-            if (t.lasts.Count > 0) yield return Fact("fact-time", "tactic.lasts", t.lasts, n => Texts.Time(n));
+            if (t.lasts.Count > 0) yield return Fact("fact-time", "tactic.lasts", t.lasts, n => Texts.Span(n));
         }
 
         // ---------------------------------------------------------------- the drone

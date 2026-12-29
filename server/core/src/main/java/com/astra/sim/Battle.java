@@ -1863,7 +1863,7 @@ public final class Battle {
         for (int i = 0; i < units.size(); i++) {
             room -= units.get(i).house == s.index && units.get(i).alive() ? 1 : 0;
         }
-        for (int i = Math.min(room, Math.max(1, s.stat.guardWave)); i > 0; i--) {
+        for (int i = Math.min(room, Math.max(1, s.stat.guardWave) + (s.waves == 0 ? s.stat.guardFirstMore : 0)); i > 0; i--) {
             comeOut(s, s.stat.guards.get(s.group).stat, alarmed);
             units.get(units.size() - 1).house = s.index;
             s.inside--;
@@ -3475,6 +3475,11 @@ public final class Battle {
         return stars + (stars > 0 && quickFall ? 1 : 0);
     }
 
+    /** What has been taken out of this one so far, of the first, second or third resource. */
+    public long taken(Structure s, int k) {
+        return exact ? s.taken[k] : s.stat.loot[k] * (s.stat.hp - s.hp) / s.stat.hp;
+    }
+
     public BattleResult result() {
         BattleResult r = new BattleResult();
         r.ticks = tick;
@@ -3486,7 +3491,7 @@ public final class Battle {
                 r.defencesDown = false;
             }
             for (int k = 0; k < 3; k++) { // partial success pays: loot follows the damage done
-                r.loot[k] += exact ? s.taken[k] : s.stat.loot[k] * (s.stat.hp - s.hp) / s.stat.hp;
+                r.loot[k] += taken(s, k);
             }
             r.wares += (int) ((long) s.stat.wares * (s.stat.hp - s.hp) / s.stat.hp);
         }

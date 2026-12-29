@@ -99,6 +99,8 @@ namespace Astra.Game
                 foreach (KeyValuePair<string, long> e in Rules.TrainPrice(Village, unit)) all[e.Key] = VillageRules.Portion(e.Value, off);
                 return all;
             }
+            // they go with the level the alliance vouches for, and take the room of that one
+            int Space(Content.UnitDef u) => u.SpaceAt(Math.Max(Village.UnitLevel(u.id), u.Top(Alliances.Perk(hall.row.level, "guestEra"))));
             Bag sum = new();
             foreach (KeyValuePair<string, int> e in basket)
             {
@@ -106,7 +108,7 @@ namespace Astra.Game
                 if (u == null) tactics -= e.Value;
                 else
                 {
-                    room -= Rules.SpaceOf(Village, u.id) * e.Value;
+                    room -= Space(u) * e.Value;
                     foreach (KeyValuePair<string, long> price in Cost(e.Key)) sum.Plus(price.Key, price.Value * e.Value);
                 }
             }
@@ -123,7 +125,7 @@ namespace Astra.Game
             }
 
             Tiles(column, Content.units.Where(u => u.trainable && Rules.Knows(Village, u) && Rules.FacilityLevel(Village, u.facility) > 0)
-                .Select(u => (u.id, Nations.UnitPicture(Village.nation, u.id, Village.UnitLevel(u.id)), Rules.SpaceOf(Village, u.id) <= room && count < most, Cost(u.id), 0)).ToList());
+                .Select(u => (u.id, Nations.UnitPicture(Village.nation, u.id, Village.UnitLevel(u.id)), Space(u) <= room && count < most, Cost(u.id), 0)).ToList());
             List<Content.TacticDef> stock = Content.tactics.Where(t => t.kind == "troops" && Village.InStock(t.id) > 0).ToList();
             if (givingPlace == 0 || stock.Count == 0) return;
             TownWindows.Heading(column, Texts.Get("facility.stronghold"));

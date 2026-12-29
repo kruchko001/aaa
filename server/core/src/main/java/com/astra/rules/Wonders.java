@@ -36,6 +36,11 @@ public final class Wonders {
         return !def.daily.isEmpty();
     }
 
+    /** Nothing comes of a wonder before its last stage. */
+    public boolean stands(Village.Building b) {
+        return b.level > 0 && (content.building(b.type).group == 0 || rules.growth.complete(b));
+    }
+
     /** When there is something to fetch again. */
     public long readyAt(Village v, Village.Building b) {
         return b.since + wait(v, content.building(b.type));
@@ -48,7 +53,7 @@ public final class Wonders {
 
     /** What it was is noted in the cargo. {@code peace}: whether a Peace Treaty is running, which a town does not know by itself. */
     String fetch(Village v, Village.Building b, boolean peace, long now) {
-        if (b.level == 0 || now < readyAt(v, b)) {
+        if (!stands(b) || now < readyAt(v, b)) {
             return VillageRules.NOTHING_THERE;
         }
         if (b.job != null) {
@@ -79,12 +84,12 @@ public final class Wonders {
             } else if (kind.equals(NATIONAL)) {
                 sends.national = amount;
             } else if (kind.equals(MERCENARY)) {
-                String hired = anyArmy(v);
-                if (!hired.isEmpty()) {
-                    sends.items.put(hired, amount);
-                    if (!rules.goods.fits(v, sends)) {
-                        return VillageRules.CAPACITY;
-                    }
+                List<String> hosts = armies(v, sends, amount);
+                if (hosts.isEmpty()) {
+                    return VillageRules.CAPACITY;
+                }
+                if (v.luck != 0) { // a device cannot know which one it will be
+                    sends.items.put(hosts.get(rules.growth.roll(v, hosts.size())), amount);
                 }
             } else {
                 int more = def.dailyMore == 0 || v.luck == 0 ? 0 : rules.growth.roll(v, def.dailyMore + 1);
@@ -105,7 +110,7 @@ public final class Wonders {
     private boolean hasten(Village v, Village.Building needle, long now) {
         boolean any = false;
         for (Village.Building b : v.buildings) {
-            if (b.id != needle.id && b.level > 0 && content.building(b.type).group > 0 && gives(content.building(b.type)) && readyAt(v, b) > now) {
+            if (b.id != needle.id && stands(b) && content.building(b.type).group > 0 && gives(content.building(b.type)) && readyAt(v, b) > now) {
                 b.since = 0;
                 any = true;
             }
@@ -113,19 +118,20 @@ public final class Wonders {
         return any;
     }
 
-    /** One of the armies that the Mercenary Camp has in this age, by chance; empty on a device, which cannot know. */
-    private String anyArmy(Village v) {
-        if (v.luck == 0) {
-            return "";
-        }
+    /** The armies that the Mercenary Camp has in this age, as far as there is room for them beside what else is sent. */
+    private List<String> armies(Village v, RewardDef sends, int amount) {
         int era = rules.era(v);
         List<String> hosts = new ArrayList<>();
         for (TacticDef t : content.tactics) {
             if (t.facility.equals(Land.CAMP) && !t.costs.isEmpty() && t.era <= era && (t.houseTo == 0 || content.building(Land.CAMP).at(t.houseTo).era >= era)) {
-                hosts.add(t.id);
+                sends.items.put(t.id, amount);
+                if (rules.goods.fits(v, sends)) {
+                    hosts.add(t.id);
+                }
+                sends.items.remove(t.id);
             }
         }
-        return hosts.isEmpty() ? "" : hosts.get(rules.growth.roll(v, hosts.size()));
+        return hosts;
     }
 
     /** Nothing as long as it is not finished. */
@@ -155,6 +161,7 @@ public final class Wonders {
             return gate;
         }
         rules.land.book(v, now);
+        rules.keepXp(v, b);
         rules.keeping(v, now, () -> {
             b.type = def.id;
             rules.museum.tidy(v);

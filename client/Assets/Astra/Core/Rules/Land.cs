@@ -13,6 +13,8 @@ namespace Astra.Rules
         public const string YARD = "yard";
         public const string CAMP = "mercenarycamp";
         public const string GAME = "game";
+        /// <summary>Under the Animal Blessing game comes as often as in this age, however far the town is.</summary>
+        private const int BLESSED = 3;
         /// <summary>Great game, which is rare.</summary>
         private const string STAGS = "stags";
         private const int CLEARING = 2;
@@ -104,7 +106,8 @@ namespace Astra.Rules
         }
 
         private long Pause(Village v, WildDef g) {
-            long ms = (g.every[rules.Era(v) - 1] + (g.spread > 0 ? Draw(v, g.spread) : 0)) * 1000L;
+            int age = g.id == GAME && rules.goods.Sum(v, GAME) > 0 ? Math.Min(BLESSED, rules.Era(v)) : rules.Era(v);
+            long ms = (g.every[age - 1] + (g.spread > 0 ? Draw(v, g.spread) : 0)) * 1000L;
             ThingDef only = null; // where a group has a single kind just now, that one comes sooner, instead of more often than the others
             int kinds = 0;
             foreach (ThingDef t in def.things) {
@@ -261,7 +264,7 @@ namespace Astra.Rules
                         b.level = 1;
                         b.x = spot % content.rules.gridSize;
                         b.y = spot / content.rules.gridSize;
-                        b.since = at;
+                        b.since = at - content.Thing(house.id).rest[rules.Era(v) - 1] * 1000L; // there is something in it from the first moment
                         v.buildings.Add(b);
                     }
                 }
@@ -400,7 +403,8 @@ namespace Astra.Rules
         public long ErrandMs(Village v, ThingDef t) {
             string kind = t.group == "" ? "time:gather" : Hunted(t) ? "time:hunt" : "";
             int off = kind == "" ? 0 : Math.Min(Growth.MOST_OFF, rules.growth.Sum(v, kind, false));
-            return VillageRules.Portion(t.seconds * 1000L, 100 - off);
+            int era = rules.Era(v);
+            return VillageRules.Portion((era <= t.soon.Count ? t.soon[era - 1] : t.seconds) * 1000L, 100 - off);
         }
 
         /// <summary>How much of it is owed to a blessing.</summary>

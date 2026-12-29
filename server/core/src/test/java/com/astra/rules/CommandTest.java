@@ -38,6 +38,34 @@ class CommandTest {
         assertEquals("OK", code);
     }
 
+    @Test
+    void aSiloHasNoMissileBeforeItsSixthLevel() {
+        Village.Building silo = stand(v, Command.SILO);
+        silo.level = 5;
+        assertEquals(0, COMMAND.missiles(v, false));
+        silo.level = 6;
+        assertEquals(1, COMMAND.missiles(v, false));
+    }
+
+    /** Troop tactics of allies have a place of their own there; at the gate it makes no room. */
+    @Test
+    void theStrongholdIsNoAllianceGate() {
+        Village town = developed(18);
+        town.buildings.removeIf(b -> b.type.equals("alliancegate"));
+        stand(town, "stronghold");
+        assertEquals(0, RULES.guestRoom(town));
+    }
+
+    @Test
+    void whoWinsMoreRubiesHasRoomForThem() {
+        stand(v, "commandpost");
+        long rubies = RULES.warLootRoom(v, Goods.RUBIES);
+        long gold = RULES.warLootRoom(v, "gold");
+        v.allianceLevel = CONTENT.alliances.levels.size();
+        assertEquals(VillageRules.portion(rubies, 115), RULES.warLootRoom(v, Goods.RUBIES));
+        assertEquals(gold, RULES.warLootRoom(v, "gold"));
+    }
+
     private String run(String type, String target, int building, int x, int count) {
         return RULES.apply(v, act(type, target, building, x, 0, count), T0);
     }

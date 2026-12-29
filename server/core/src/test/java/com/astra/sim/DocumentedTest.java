@@ -62,6 +62,17 @@ class DocumentedTest {
         b.units.stream().filter(u -> u.side == Battle.GUARD).forEach(u -> u.hp = 0);
         steps(b, 21);
         assertEquals(4, guards(b), "and it never runs out");
+
+        s.guardFirstMore = 1; // in a World War an alliance may add one to the first wave
+        Battle more = new Battle(r);
+        assertTrue(give(more, Order.DEPLOY, 0, 22_500, 25_500));
+        steps(more, 13);
+        assertEquals(5, guards(more));
+        steps(more, 20);
+        assertEquals(6, guards(more), "but no more at once than before");
+        more.units.stream().filter(u -> u.side == Battle.GUARD).forEach(u -> u.hp = 0);
+        steps(more, 21);
+        assertEquals(4, guards(more), "the waves after it are as ever");
     }
 
     @Test

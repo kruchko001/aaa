@@ -15,6 +15,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
@@ -304,8 +305,30 @@ public class Towns {
         if (p.fresh) {
             p.refused.forEach(why -> watch.note(account, Watch.REFUSED, why));
             watch.active(account);
+            if (!h.village.helpAt.isEmpty() && actions.stream().anyMatch(a -> HURRIES.contains(a.type))) {
+                asked(account, h.village);
+            }
         }
         return new Api.BatchAnswer(p.answers, view(h, recent), null, null);
+    }
+
+    /** After these a work may be over, or end earlier than the allies were told who can help with it. */
+    private static final Set<String> HURRIES = Set.of("cancel", "cancelLesson", "finish", "speed");
+
+    private record Asked(long id, String kind, int building, String what, int level, long ends) {}
+
+    /** What allies are asked to help with goes with the work itself. The town has been written already, and nothing is locked. */
+    private void asked(long account, Village v) {
+        long now = clock.millis();
+        for (Asked q : db.sql("SELECT id, kind, building, what, level, ends_at FROM help WHERE account_id = ?").param(account)
+                .query((r, n) -> new Asked(r.getLong(1), r.getString(2), r.getInt(3), r.getString(4), r.getInt(5), r.getLong(6))).list()) {
+            long ends = rules.laws.endOf(v, q.kind, q.building, q.what, q.level);
+            if (ends <= now) {
+                db.sql("DELETE FROM help WHERE id = ?").param(q.id).update();
+            } else if (ends < q.ends) {
+                db.sql("UPDATE help SET ends_at = ? WHERE id = ?").params(ends, q.id).update();
+            }
+        }
     }
 
     private Stored.Row proven(Stored.Row r, byte[] key) {

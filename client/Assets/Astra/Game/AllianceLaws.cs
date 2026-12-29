@@ -193,7 +193,11 @@ namespace Astra.Game
             if (!member) Kit.Size(Kit.Button(head, Texts.Get("build"), () => app.TownWindows.Build(Laws.PARLIAMENT), Kit.Go), 130, 54);
             else if (open.Count > 1) Kit.Size(Kit.Button(head, Texts.Get("help.all"), () => app.Run(async () =>
             {
-                foreach (Help h in open) await Client.AllianceDo("help", new AllianceRequest { target = h.id });
+                foreach (Help h in open)
+                {
+                    try { await Client.AllianceDo("help", new AllianceRequest { target = h.id }); }
+                    catch (RequestFailed e) when (e.code == "NOTHING_THERE" || e.code == "ALREADY_DONE") { } // that one is done already, the others still wait
+                }
                 App.Sound.Play("help");
                 await Load();
                 Refresh();

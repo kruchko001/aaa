@@ -98,11 +98,11 @@ public final class Raids {
             long posted = 0;
             for (Battle.Structure s : battle.structures) {
                 if (r.equals(content.building(s.stat.type).at(s.stat.level).produces)) {
-                    long lost = s.stat.loot[k] * (s.stat.hp - s.hp) / s.stat.hp;
+                    long lost = battle.taken(s, k);
                     fields += lost;
                     outside += rob(v, s.stat, lost, now);
                 } else if (s.stat.type.equals(WarBase.POST)) {
-                    posted += s.stat.loot[k] * (s.stat.hp - s.hp) / s.stat.hp;
+                    posted += battle.taken(s, k);
                 }
             }
             long stores = Math.min(result.loot[k] - fields - posted, v.amount(r));

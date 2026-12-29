@@ -142,8 +142,8 @@ public final class Api {
     public record Home(String name, String nation, int era, int rating, boolean placed, String alliance, List<Content.PlacedDef> layout, Map<String, Integer> generals,
                        Map<String, Long> deeds) {}
 
-    /** {@code ours}: whoever asks was on the side that defended, and may see every trap. The others see those that went off. */
-    public record Replay(long battleId, String kind, String opponent, BattleRecord record, List<Order> orders, Outcome outcome, boolean ours) {}
+    /** {@code opponent} is whoever was attacked. {@code ours}: whoever asks was on the side that defended, and may see every trap. The others see those that went off. */
+    public record Replay(long battleId, String kind, String attacker, String opponent, BattleRecord record, List<Order> orders, Outcome outcome, boolean ours) {}
 
     public record Rank(int place, long account, String name, int rating, int era, String nation) {}
 

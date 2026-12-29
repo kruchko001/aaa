@@ -188,6 +188,16 @@ namespace Astra.Rules
             return l == null ? 0 : l.endsAt;
         }
 
+        /// <summary>The same for a certain work: the building or the subject on its way to that level. 0 if it is done, called off, or another one by now.</summary>
+        public long EndOf(Village v, string kind, int building, string what, int level) {
+            if (kind == BUILDING) {
+                Village.Building b = v.At(building);
+                return b != null && b.type == what && b.level + 1 == level ? WorkEnds(v, kind, building) : 0;
+            }
+            Village.Lesson l = v.lessons.Get(kind);
+            return l != null && l.subject == what && v.learned.Or(what, 0) + 1 == level ? l.endsAt : 0;
+        }
+
         /// <summary>An ally has helped: the work ends earlier, but never before now.</summary>
         public void Shorten(Village v, string kind, int building, long ms, long now) {
             if (kind == BUILDING) {

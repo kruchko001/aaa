@@ -195,6 +195,16 @@ public final class Laws {
         return l == null ? 0 : l.endsAt;
     }
 
+    /** The same for a certain work: the building or the subject on its way to that level. 0 if it is done, called off, or another one by now. */
+    public long endOf(Village v, String kind, int building, String what, int level) {
+        if (kind.equals(BUILDING)) {
+            Village.Building b = v.at(building);
+            return b != null && b.type.equals(what) && b.level + 1 == level ? workEnds(v, kind, building) : 0;
+        }
+        Village.Lesson l = v.lessons.get(kind);
+        return l != null && l.subject.equals(what) && v.learned.getOrDefault(what, 0) + 1 == level ? l.endsAt : 0;
+    }
+
     /** An ally has helped: the work ends earlier, but never before now. */
     public void shorten(Village v, String kind, int building, long ms, long now) {
         if (kind.equals(BUILDING)) {

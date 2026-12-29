@@ -460,6 +460,8 @@ public final class Content {
         public int xp;
         /** Room for troops sent by allies. */
         public int guests;
+        /** So many troop tactics that allies may give for the War Base. */
+        public int guestTactics;
         /** Room for what is won in a world war, for each resource. */
         public long warLoot;
         public long warOil;
@@ -1582,6 +1584,8 @@ public final class Content {
         /** 0 for both: it is there at once. */
         public int workers;
         public int seconds;
+        /** Other times in the first ages, if there are any. */
+        public List<Integer> soon = new ArrayList<>();
         /** How often one can come back to it, and for buildings how many seconds it rests, by age. */
         public int uses;
         public List<Integer> rest = new ArrayList<>();

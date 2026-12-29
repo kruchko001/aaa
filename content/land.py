@@ -104,7 +104,9 @@ def land(b):
     # on the place of a building with the same id: they stay, and rest after every visit
     for id, name, known in (("fruittree", "Fruit Tree", "fruit_tree"), ("goldmine", "Gold Mine", "GoldMine")):
         f = L[id]
-        thing(id, name, "", 1, 0, f["citizens"][0], f["gatherSeconds"][-1], "", f["pays"], f["amounts"], rest=f["restSeconds"], **drop(known))
+        time = f["gatherSeconds"]
+        first = next(n for n in range(ERAS) if len(set(time[n:])) == 1)  # so many ages have a time of their own
+        thing(id, name, "", 1, 0, f["citizens"][0], time[-1], "", f["pays"], f["amounts"], rest=f["restSeconds"], **(dict(soon=time[:first]) if first else {}), **drop(known))
 
     # one after the other, until there are so many; the clock starts anew when a place becomes free. spread: up to so many seconds more, by chance
     group = lambda id, every, most, spread=0: dict(id=id, every=every, spread=spread, most=most)
@@ -268,7 +270,7 @@ def validate(content, errors_of_items=()):
         size = next(x["size"] for x in content["buildings"] if x["id"] == p["type"])
         errors += [f"something lies under {p['type']} at the start: {x}, {y}" for x, y in lies if p["x"] <= x < p["x"] + size and p["y"] <= y < p["y"] + size]
     R = content["rules"]
-    errors += [f"{x}, {y} is not on the land of a new town" for x, y in lies if (y - R["margin"]) // R["plotSize"] * ((R["gridSize"] - 2 * R["margin"]) // R["plotSize"]) + (x - R["margin"]) // R["plotSize"] not in R["startLand"]]
+    errors += [f"{x}, {y} is not on the land of a new town" for x, y in lies + [(p["x"], p["y"]) for p in content["start"]["buildings"]] if (y - R["margin"]) // R["plotSize"] * ((R["gridSize"] - 2 * R["margin"]) // R["plotSize"]) + (x - R["margin"]) // R["plotSize"] not in R["startLand"]]
     if len(lies) != len(set(lies)):
         errors.append("two things lie on the same tile at the start")
     temple = next(x for x in content["buildings"] if x["id"] == "temple")

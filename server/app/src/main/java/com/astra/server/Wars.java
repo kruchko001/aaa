@@ -51,8 +51,6 @@ public class Wars {
     private static final TypeReference<TreeMap<String, Integer>> LEVELS = new TypeReference<>() {};
     private static final String[] BANDS = {"Visigoths", "Vandals", "Scythians", "Picts", "Huns", "Sea Peoples", "Saxons", "Numidians"};
     private static final String PLANNING = "planning";
-    /** Every so much of the Stronghold makes room for one more donated troop tactic. */
-    private static final int TACTIC_ROOM = 20;
 
     /** A War Base as an attacker finds it. */
     record Target(long war, int side, int place, int target, String name, String nation, List<PlacedDef> layout, int era,
@@ -278,7 +276,7 @@ public class Wars {
     }
 
     int tacticRoom(Village v) {
-        return rules.standing(v, Goods.STRONGHOLD) ? 1 + rules.capacity(v, Goods.STRONGHOLD) / TACTIC_ROOM : 0;
+        return rules.standing(v, Goods.STRONGHOLD) ? content.building(Goods.STRONGHOLD).at(Math.max(1, rules.best(v, Goods.STRONGHOLD))).guestTactics : 0;
     }
 
     /** Asks everybody to give for one's own base. */

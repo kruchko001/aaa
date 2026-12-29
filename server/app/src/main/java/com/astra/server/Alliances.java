@@ -47,7 +47,7 @@ public class Alliances {
     private static final String ROW = "id, name, emblem, doors, min_rating, xp, members, glory, wins, medals, motto, language";
 
     /** After these every ally's town has something else to say of the alliance: calls, requests, letters, laws, standing, its name. */
-    private static final java.util.Set<String> COUNTED = java.util.Set.of("leave", "mail", "call", "send", "law", "askHelp", "help", "accept", "refuse", "edit", "raise", "lower", "handover");
+    private static final java.util.Set<String> COUNTED = java.util.Set.of("leave", "mail", "call", "send", "law", "askHelp", "help", "accept", "refuse", "edit", "raise", "lower", "handover", "search", "stopSearch");
 
     private record Place(long alliance, int standing) {}
 
@@ -472,8 +472,9 @@ public class Alliances {
         Map<String, Long> price = new TreeMap<>();
         rules.trainPrice(v, u.id).forEach((r, n) -> price.put(r, VillageRules.portion(n, 100 - alliances.perk(allianceLevel, "refund")) * count));
         towns.pay(giver, price, "donation", now);
-        v.count("sent", (long) count * rules.spaceOf(v, u.id)); // the room they take
-        return lent(v, u, allianceLevel);
+        int level = lent(v, u, allianceLevel);
+        v.count("sent", (long) count * u.spaceAt(level)); // the room they take
+        return level;
     }
 
     private int lent(Village giver, UnitDef u, int allianceLevel) {

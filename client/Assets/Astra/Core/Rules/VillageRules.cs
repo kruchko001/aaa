@@ -447,11 +447,21 @@ namespace Astra.Rules
             return u.era <= Era(v) && u.At(1).researchLevel <= ResearchLevel(v, TeacherOf(u));
         }
 
-        /// <summary>What a town has gained by building, by research and by new land. Battles bring none. Walls, traps, roads, trees and mines do not count.</summary>
+        /// <summary>What a town has gained by building, by research and by new land. Battles bring none, nor do walls, trees and mines.</summary>
         public int Xp(Village v) {
             int total = v.keptXp + growth.Xp(v);
+            int roads = 0;
             foreach (Village.Building b in v.buildings) {
-                total += BuildingXp(b);
+                BuildingDef def = content.Building(b.type);
+                if (def.Is(Land.ROAD)) {
+                    roads += BuildingXp(b);
+                } else {
+                    total += Math.Max(0, BuildingXp(b) - (def.group == 0 ? 0 : v.bestXp.Or(Age(def.group), 0)));
+                }
+            }
+            total += Math.Max(0, roads - v.bestXp.Or(Land.ROAD, 0));
+            foreach (int best in v.bestXp.Values) {
+                total += best;
             }
             foreach (KeyValuePair<string, int> e in v.unitLevels) {
                 for (int n = 2; n <= e.Value; n++) {
@@ -462,6 +472,25 @@ namespace Astra.Rules
                 total += content.rules.landXp[n];
             }
             return total;
+        }
+
+        private static string Age(int group) {
+            return "g" + group;
+        }
+
+        /// <summary>A wonder goes, or another one takes its place: nobody loses a player level by it, and nobody wins one by building the next. The best one of its age counts, once.</summary>
+        internal void KeepXp(Village v, Village.Building wonder) {
+            string age = Age(content.Building(wonder.type).group);
+            v.bestXp[age] = Math.Max(BuildingXp(wonder), v.bestXp.Or(age, 0));
+        }
+
+        /// <summary>The same for the roads, all of them together: whoever takes one away and lays it anew has won nothing.</summary>
+        private void KeepRoads(Village v) {
+            int all = 0;
+            foreach (Village.Building b in v.buildings) {
+                all += content.Building(b.type).Is(Land.ROAD) ? BuildingXp(b) : 0;
+            }
+            v.bestXp[Land.ROAD] = Math.Max(all, v.bestXp.Or(Land.ROAD, 0));
         }
 
         /// <summary>What all levels of this one have brought together.</summary>
@@ -526,7 +555,8 @@ namespace Astra.Rules
                     total += what == OIL ? LevelOf(b).warOil : what == Goods.RUBIES ? LevelOf(b).warRubies : LevelOf(b).warLoot;
                 }
             }
-            return Portion(total, 100 + growth.Sum(v, "warRoom", false) + growth.Sum(v, "warRoom:" + what, false));
+            int perk = what == Goods.RUBIES ? content.alliances.Perk(v.allianceLevel, "rubies") : 0; // who may win more has room for more
+            return Portion(total, 100 + growth.Sum(v, "warRoom", false) + growth.Sum(v, "warRoom:" + what, false) + perk);
         }
 
         // ------------------------------------------------------------------ land
@@ -814,6 +844,9 @@ namespace Astra.Rules
                 foreach (Village.Boost b in v.boosts) {
                     next = b.uses > 0 ? next : Math.Min(next, b.until);
                 }
+                foreach (Village.Clearing c in v.clearings) {
+                    next = Math.Min(next, c.endsAt);
+                }
                 next = Math.Min(next, Math.Min(daily.Ends(v), Math.Min(land.Next(v), Math.Min(emissary.Next(v), eventBuildings.Next(v)))));
                 if (next > now) {
                     break;
@@ -844,14 +877,6 @@ namespace Astra.Rules
             if (v.warDay > 0 && v.warDay <= now) { // a coalition lasts for one war
                 v.warDay = 0;
                 v.formed.Clear();
-            }
-            Village.Clearing ready = FirstCleared(v, now);
-            while (ready != null) {
-                v.clearings.Remove(ready);
-                v.land.Add(ready.plot);
-                v.Count("land", 1);
-                land.Uncover(v, ready.plot, ready.endsAt);
-                ready = FirstCleared(v, now);
             }
         }
 
@@ -892,6 +917,16 @@ namespace Astra.Rules
             emissary.Settle(v, at);
             eventBuildings.Finish(v, at);
             daily.Settle(v, at);
+            // at its own moment as well: what comes to light is drawn and numbered in turn with the animals that come, so it must not matter how often somebody looks
+            Village.Clearing ready = FirstCleared(v, at);
+            while (ready != null) {
+                v.clearings.Remove(ready);
+                v.land.Add(ready.plot);
+                v.Count("land", 1);
+                land.Uncover(v, ready.plot, ready.endsAt);
+                land.Wake(v, at);
+                ready = FirstCleared(v, at);
+            }
         }
 
         /// <summary>The chest of the Drone Factory is ready as soon as that stands, and no work on it makes anybody wait longer.</summary>
@@ -929,7 +964,7 @@ namespace Astra.Rules
             }
             string key = "level:" + b.type;
             v.stats[key] = Math.Max(b.level, v.stats.Or(key, 0));
-            emissary.Greet(v, before);
+            emissary.Greet(v, before, at);
         }
 
         /// <summary>Some nations get back a part of what a building has cost when it stands.</summary>
@@ -960,6 +995,7 @@ namespace Astra.Rules
             v.lacking = null;
             if (code == OK) {
                 daily.Settle(v, now);
+                land.Wake(v, now); // it may have made room for something new
             }
             return code;
         }
@@ -1294,7 +1330,11 @@ namespace Astra.Rules
                 return BUSY;
             }
             land.Book(v, now);
-            v.keptXp += BuildingXp(b); // nobody loses a player level by it
+            if (def.group > 0) {
+                KeepXp(v, b);
+            } else if (def.Is(Land.ROAD)) {
+                KeepRoads(v);
+            }
             Keeping(v, now, () => {
                 v.buildings.Remove(b);
                 museum.Tidy(v);

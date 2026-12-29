@@ -148,12 +148,12 @@ public class Parliament {
                         content.help.minutes.get(level - 1), content.help.helpers.get(level - 1), rules.laws.workEnds(v, kind, id)).update();
     }
 
-    private record Open(long account, String kind, int building, int minutes, int helpers, long ends) {}
+    private record Open(long account, String kind, int building, String what, int level, int minutes, int helpers) {}
 
     /** Every ally can help once with each request, and needs a Parliament of their own. */
     void help(long account, long alliance, long request, long now) {
-        Open o = db.sql("SELECT account_id, kind, building, minutes, helpers, ends_at FROM help WHERE id = ? AND alliance_id = ? AND ends_at > ? FOR UPDATE")
-                .params(request, alliance, now).query((r, n) -> new Open(r.getLong(1), r.getString(2), r.getInt(3), r.getInt(4), r.getInt(5), r.getLong(6)))
+        Open o = db.sql("SELECT account_id, kind, building, what, level, minutes, helpers FROM help WHERE id = ? AND alliance_id = ? AND ends_at > ? FOR UPDATE")
+                .params(request, alliance, now).query((r, n) -> new Open(r.getLong(1), r.getString(2), r.getInt(3), r.getString(4), r.getInt(5), r.getInt(6), r.getInt(7)))
                 .optional().orElseThrow(() -> ApiException.conflict("NOTHING_THERE"));
         if (o.account == account) {
             throw ApiException.badRequest();
@@ -168,14 +168,13 @@ public class Parliament {
             throw ApiException.conflict("ALREADY_DONE");
         }
         rules.settle(other.village, now);
-        long ends = rules.laws.workEnds(other.village, o.kind, o.building);
-        boolean same = ends == o.ends; // the work may have been called off since, and another one begun
-        if (same) {
-            rules.laws.shorten(other.village, o.kind, o.building, o.minutes * MINUTE, now);
-            ends = rules.laws.workEnds(other.village, o.kind, o.building);
-            towns.saveTheirs(other);
+        if (rules.laws.endOf(other.village, o.kind, o.building, o.what, o.level) <= now) { // called off or hurried on at this very moment
+            throw ApiException.conflict("NOTHING_THERE");
         }
-        if (!same || o.helpers == 1 || ends <= now) {
+        rules.laws.shorten(other.village, o.kind, o.building, o.minutes * MINUTE, now);
+        long ends = rules.laws.workEnds(other.village, o.kind, o.building);
+        towns.saveTheirs(other);
+        if (o.helpers == 1 || ends <= now) {
             db.sql("DELETE FROM help WHERE id = ?").param(request).update();
         } else {
             db.sql("UPDATE help SET helpers = helpers - 1, ends_at = ? WHERE id = ?").params(ends, request).update();

@@ -355,6 +355,7 @@ public final class RecordBuilder {
             Power power = Power.of(arms);
             power.damage += u.heals ? 10 * edge.healing : 0;
             enlist(r, u, g.level, "", power, edge, g.count, true, 0);
+            r.army.get(r.army.size() - 1).from = g.from;
         }
         for (Host h : edge.allies) {
             enlist(r, content.unit(h.unit), h.level, "", power(h, arms), edge, h.count, true, 0);
@@ -783,10 +784,11 @@ public final class RecordBuilder {
         boolean trap = def.is("trap");
         if (!lv.guard.isEmpty()) {
             UnitDef guard = content.unit(lv.guard);
-            guard(r, s, guard, lv.guardLevel, r.defenderNation, equipped(guard, shield, part, def), foe, frail(edge), lv.guardCount + extra + (def.is("trap") ? 0 : edge.more), "");
+            guard(r, s, guard, lv.guardLevel, r.defenderNation, equipped(guard, shield, part, def), foe, frail(edge), lv.guardCount + extra, "");
             join(r, s, def, lv.era, shield, part, foe, frail(edge));
             s.endless = trap ? 0 : s.guards.size();
-            s.guardMost = trap ? 0 : lv.guardCount + extra + edge.more;
+            s.guardMost = trap ? 0 : lv.guardCount + extra;
+            s.guardFirstMore = trap ? 0 : edge.more;
         } else if (extra > 0 && MILITIA.containsKey(def.id)) {
             call(r, s, MILITIA.get(def.id), lv.era, extra, edge);
         }

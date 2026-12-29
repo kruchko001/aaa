@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.astra.rules.Action;
 import com.astra.rules.Laws;
 import com.astra.rules.Village;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -258,11 +259,20 @@ class ParliamentTest extends OnServer {
         ok(membership(us.get(2), "help", "target", lesson));
         assertTrue(a.village().lessons.isEmpty(), "the rest is done at once");
         assertEquals(1, a.village().learned.get("tech-croprotation"));
-        a.edit(h -> h.village.at(farm).job.endsAt += 1); // another job than the one they were asked about
+        // whoever hurries on with it still gets help, and everybody reads when it ends now
+        a.edit(h -> h.village.bag.put("s-any-60", 1));
+        Action hurry = a.action("speed", Laws.BUILDING, farm, 0, 0, 1);
+        hurry.item = "s-any-60";
+        long later = a.village().at(farm).job.endsAt;
+        assertEquals("OK", a.act(hurry));
         long now = a.village().at(farm).job.endsAt;
+        assertTrue(now < later);
+        assertEquals(now, us.get(1).get("/v1/alliance").body().get("helps").get(0).get("until").asLong());
         ok(membership(us.get(1), "help", "target", build));
-        assertEquals(now, a.village().at(farm).job.endsAt);
-        assertEquals(0, us.get(2).get("/v1/alliance").body().get("helps").size(), "the request is gone");
+        assertEquals(now - 75 * 60_000L, a.village().at(farm).job.endsAt);
+        assertEquals("OK", a.act(a.action("cancel", "", farm, 0, 0, 1)));
+        assertEquals(0, us.get(2).get("/v1/alliance").body().get("helps").size(), "nobody is asked to help with what has been called off");
+        assertEquals("NOTHING_THERE", membership(us.get(2), "help", "target", build).code());
     }
 
     @Test

@@ -100,14 +100,14 @@ class EmissaryTest {
             RULES.settle(v, T0);
             assertEquals(era, RULES.era(v));
         }
-        List<Village.Thing> drops = drops(v);
+        List<Village.Thing> drops = drops(v).stream().filter(t -> t.brings.startsWith("age-")).toList(); // the Emissary comes to them as well
         assertEquals(List.of("age-3", "age-4", "age-5"), drops.stream().map(t -> t.brings).toList(), "what has not been opened stays");
         for (Village.Thing t : drops) {
             assertTrue(Math.abs(t.x - hall.x) < 9 && Math.abs(t.y - hall.y) < 9, "close to the Town Center");
         }
         long crowns = v.amount("crowns");
         ok(v, act("work", "", 0, drops.get(0).id, 0, 1), T0);
-        assertEquals(2, drops(v).size());
+        assertEquals(2, drops(v).stream().filter(t -> t.brings.startsWith("age-")).count());
         assertEquals(1, v.bag.get("p-long"), "the first one brings a Peace Treaty");
         assertEquals(crowns + 8, v.amount("crowns"));
         assertEquals(8, v.cargo.get("crowns"));
@@ -177,6 +177,16 @@ class EmissaryTest {
         ok(v, place("house", 20, 30), now);
         RULES.settle(v, now + 30 * DAY);
         assertEquals(0, drops(v).size(), "that was the last one");
+    }
+
+    @Test
+    void whoeverHurriesOnIsANewcomerAsWell() {
+        Village v = fresh(2);
+        v.buildings.get(0).job = new Village.Job();
+        v.buildings.get(0).job.endsAt = T0 + MINUTE;
+        RULES.settle(v, T0 + DAY);
+        assertEquals(3, RULES.era(v));
+        assertTrue(drops(v).stream().anyMatch(t -> t.brings.equals(CONTENT.emissary.visits.get(0).brings)), "nothing new was built in the second age, and the visitor comes all the same");
     }
 
     @Test

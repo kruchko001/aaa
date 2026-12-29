@@ -771,8 +771,10 @@ namespace Astra.Net
                 Look look = new() { town = town, war = WarDue(soon), news = NewsDue(soon) ? board.Count == 0 ? 0 : board[0].id : -1 };
                 if (look.war) nextWar = clock.Milliseconds + WarEveryMs;
                 if (look.news >= 0) nextNews = clock.Milliseconds + NewsEveryMs;
+                // the newest step has been waiting as well: the server shall reckon with the moment when the player did it
+                int waited = batch.Count == 0 ? 0 : (int)Math.Min(LongestAgoMs, clock.Milliseconds - doneAt);
                 BatchAnswer answer = await Ask<BatchAnswer>("POST", "/v1/actions",
-                    new ActionBatch { actions = batch.Count > 0 ? batch : null, look = look.town && !look.war && look.news < 0 ? null : look });
+                    new ActionBatch { actions = batch.Count > 0 ? batch.ConvertAll(a => a.Older(waited, (int)LongestAgoMs)) : null, look = look.town && !look.war && look.news < 0 ? null : look });
                 if (town && answer.town == null) throw new RequestFailed(RequestFailed.NoAnswer); // not from our server, or it would have sent the town
                 List<(PlayerAction, string)> refused = new();
                 foreach (PlayerAction a in batch)

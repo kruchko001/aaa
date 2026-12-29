@@ -202,7 +202,16 @@ public final class Command {
 
     /** How many rockets stand ready for a battle. The next one finds as many again. */
     public int missiles(Village v, boolean war) {
-        return rules.standing(v, SILO) ? 1 + rules.growth.sum(v, "missiles", war) : 0;
+        if (!rules.standing(v, SILO)) {
+            return 0;
+        }
+        int age = content.building(SILO).at(Math.max(1, rules.best(v, SILO))).era;
+        for (TacticDef t : content.tactics) {
+            if (t.facility.equals(SILO) && t.eras.get(0) > age) { // the first levels of a Silo only defend
+                return 0;
+            }
+        }
+        return 1 + rules.growth.sum(v, "missiles", war);
     }
 
     private static Levy called(String item, int count, int detachment) {

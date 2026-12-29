@@ -631,6 +631,27 @@ public class ClientTests
         Assert.Equal(2, c.Shown.buildings.Find(b => b.id == farm).level);
     }
 
+    /// <summary>A step that waited for the line begins when the player did it, not when it arrived: otherwise "everything back within a minute" would end later here than there.</summary>
+    [Fact]
+    public async Task AStepBeginsWhenItWasDone()
+    {
+        foreach (string r in server.village.resources.Keys.ToList()) server.village.resources[r] = 5_000;
+        GameClient c = NewClient();
+        await c.Connect();
+        Pass(c, 1_000);
+        bool cut = true;
+        server.loseRequest = () => cut;
+        Assert.Equal(VillageRules.OK, c.Do(Place("barracks", 21, 15)));
+        long done = c.Now;
+        int camp = c.Shown.buildings[^1].id;
+        Pass(c, 20_000);
+        cut = false;
+        Pass(c, 20_000);
+        Assert.Equal(0, c.UnsentCount);
+        Village.Building there = server.village.buildings.Find(b => b.id == camp);
+        Assert.InRange((there.job?.startedAt ?? there.since) - done, -200, 200);
+    }
+
     /// <summary>While the player has the window of the alliance open: the town every 30 seconds, a war every 20, the board every 10.</summary>
     [Fact]
     public async Task TheRhythm()

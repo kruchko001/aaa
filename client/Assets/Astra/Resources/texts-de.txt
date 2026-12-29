@@ -98,6 +98,7 @@ build.first = Baue zuerst: {0}
 build.lesson = Dafür fehlt noch eine Lektion der Bibliothek oder der Universität
 build.more = Mehr davon ab: {0}
 build.most = Alle gebaut
+build.tech = Eines mehr nach: {0}
 category.economy = Wirtschaft
 category.army = Armee
 category.defence = Abwehr

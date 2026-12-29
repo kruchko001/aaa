@@ -450,6 +450,8 @@ namespace Astra.Rules
             public int xp;
             /// <summary>Room for troops sent by allies.</summary>
             public int guests;
+            /// <summary>So many troop tactics that allies may give for the War Base.</summary>
+            public int guestTactics;
             /// <summary>Room for what is won in a world war, for each resource.</summary>
             public long warLoot;
             public long warOil;
@@ -1572,6 +1574,8 @@ namespace Astra.Rules
             /// <summary>0 for both: it is there at once.</summary>
             public int workers;
             public int seconds;
+            /// <summary>Other times in the first ages, if there are any.</summary>
+            public List<int> soon = new();
             /// <summary>How often one can come back to it, and for buildings how many seconds it rests, by age.</summary>
             public int uses;
             public List<int> rest = new();

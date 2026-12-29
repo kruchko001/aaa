@@ -62,7 +62,10 @@ namespace Astra.Rules
         }
 
         /// <summary>The town was of this age, and may be of a later one now.</summary>
-        internal void Greet(Village v, int before) {
+        internal void Greet(Village v, int before, long now) {
+            if (before == def.era && rules.Era(v) > before && Unseen(v)) { // whoever has built nothing new in that age is a newcomer all the same
+                Invite(v, now);
+            }
             for (int era = before + 1; era <= rules.Era(v); era++) {
                 string welcome = def.ages[era - 1];
                 if (welcome != "") {
@@ -73,9 +76,17 @@ namespace Astra.Rules
 
         /// <summary>A building has been bought. The first one of that age sends the first visitor on his way.</summary>
         internal void Notice(Village v, long now) {
-            if (rules.Era(v) == def.era && v.envoys == 0 && v.envoyAt == 0 && !Lies(v, def.visits[0].brings)) {
-                v.envoyAt = now + def.visits[0].minutes * MINUTE_MS;
+            if (rules.Era(v) == def.era && Unseen(v)) {
+                Invite(v, now);
             }
+        }
+
+        private bool Unseen(Village v) {
+            return v.envoys == 0 && v.envoyAt == 0 && !Lies(v, def.visits[0].brings);
+        }
+
+        private void Invite(Village v, long now) {
+            v.envoyAt = now + def.visits[0].minutes * MINUTE_MS;
         }
 
         private bool Lies(Village v, string chest) {

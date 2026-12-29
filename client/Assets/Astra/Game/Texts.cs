@@ -131,6 +131,9 @@ namespace Astra.Game
                 : s >= 60 ? Two(s / 60, "time.m", s % 60, "time.s") : s + Get("time.s");
         }
 
+        /// <summary>How long something lasts that is over within a minute: here half a second counts. "8.5s".</summary>
+        public static string Span(long ms) => ms % 1000 == 0 || ms >= 60_000 ? Time(ms) : Tenths(ms) + Get("time.s");
+
         /// <summary>For a clock that runs: "2:52".</summary>
         public static string Clock(int seconds) => seconds / 60 + ":" + (seconds % 60).ToString("00", CultureInfo.InvariantCulture);
 
@@ -172,7 +175,10 @@ namespace Astra.Game
         }
 
         /// <summary>What a law gives at a level, and at the next one: "Farms produce 4 > 6% more food".</summary>
-        public static string Law(Content content, Content.LawDef law, int level) => string.Join(", ", law.gives.ConvertAll(g => Steps(content, g, level)));
+        public static string Law(Content content, Content.LawDef law, int level) => string.Join(", ", law.gives.FindAll(g => Begun(g, level)).ConvertAll(g => Steps(content, g, level)));
+
+        /// <summary>Whether it gives anything at this level or at the next one: some things only come with a later level.</summary>
+        public static bool Begun(Content.RisingDef g, int level) => g.levels[Math.Clamp(level, 0, g.levels.Count - 1)] != 0;
 
         /// <summary>The same for one of the things that something gives, whose first level is there already or not.</summary>
         public static string Steps(Content content, Content.RisingDef g, int level) =>

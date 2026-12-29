@@ -513,6 +513,30 @@ class ServerTest extends OnServer {
         ok(me.post("/v1/battles/" + me.offer("fertile-crescent").get("battleId").asLong() + "/start", null));
     }
 
+    /** Troops that an ally sends while the player looks at the other town stay at home; who was not sent into the battle comes back, and the fallen of the battle before can still be trained again. */
+    @Test
+    void alliesMaySendMoreWhileSomebodyScouts() {
+        Player[] r = rivals(15_000);
+        Player me = r[0];
+        me.edit(h -> {
+            h.village.buildings.get(0).level = 7;
+            Village.Guest two = guests("archer", 2);
+            two.from = "Bob";
+            h.village.guests.add(two);
+            h.village.lost.put("soldier", 4);
+        });
+        r[1].edit(h -> h.village.buildings.get(0).level = 7);
+        JsonNode offer = me.offer("");
+        assertEquals("raid", offer.get("kind").asText());
+        me.edit(h -> h.village.guests.get(0).count += 3);
+        start(me, offer);
+        assertEquals(List.of(3), me.village().guests.stream().map(g -> g.count).toList());
+        ok(me.post("/v1/battles/" + offer.get("battleId").asLong() + "/finish", null));
+        Village after = me.village();
+        assertEquals(List.of("Bob 5"), after.guests.stream().map(g -> g.from + " " + g.count).toList());
+        assertEquals(Map.of("soldier", 4), after.lost);
+    }
+
     static Village.Guest guests(String unit, int count) {
         Village.Guest g = new Village.Guest();
         g.unit = unit;
@@ -560,6 +584,8 @@ class ServerTest extends OnServer {
         d.act(d.action("move", "", 2, 15, 21, 1));
         assertEquals(outcome.get("result").get("hash").asText(), again(d, id).hash);
         assertEquals(404, new Player().get("/v1/battles/" + id + "/replay").status());
+        JsonNode seen = d.get("/v1/battles/" + id + "/replay").body();
+        assertEquals(List.of(a.town().get("name").asText(), d.town().get("name").asText()), List.of(seen.get("attacker").asText(), seen.get("opponent").asText()), "whoever watches it");
         assertTrue(d.get("/v1/battles/" + id + "/replay").body().get("ours").asBoolean(), "one's own traps are no secret");
         assertFalse(a.get("/v1/battles/" + id + "/replay").body().get("ours").asBoolean(), "the attacker learns only of those that went off");
     }
@@ -575,6 +601,14 @@ class ServerTest extends OnServer {
         r[0].post("/v1/battles/" + raid + "/finish", new Api.OrderBatch(0, assault(recordOf(offer)), null));
         assertTrue(r[1].get("/v1/battles").body().get(0).get("revenge").asBoolean());
         assertFalse(r[0].get("/v1/battles").body().get(0).get("revenge").asBoolean(), "the attacker has nothing to avenge");
+        r[1].army();
+        long together = found(lord()); // allies do not attack each other
+        for (Player p : r) {
+            db.sql("INSERT INTO alliance_member (alliance_id, account_id, standing, joined_at) VALUES (?, ?, 0, ?)").params(together, p.id, clock.now).update();
+        }
+        assertFalse(r[1].get("/v1/battles").body().get(0).get("revenge").asBoolean());
+        assertEquals("NOTHING_THERE", r[1].post("/v1/battles", Map.of("requestId", "ally", "revenge", raid, "breakTreaty", true)).code());
+        db.sql("DELETE FROM alliance_member WHERE account_id = ?").param(r[1].id).update();
         r[1].army();
         java.util.function.Supplier<Reply> answer = () -> r[1].post("/v1/battles", Map.of("requestId", UUID.randomUUID().toString(), "revenge", raid, "breakTreaty", true));
         assertEquals("TARGET_ONLINE", answer.get().code(), "still awake");

@@ -103,6 +103,7 @@ build.first = Build the {0} first
 build.lesson = A lesson in the Library or the University is needed first
 build.more = More with the {0}!
 build.most = You have them all
+build.tech = One more after: {0}
 category.economy = Economy
 category.army = Army
 category.defence = Defense

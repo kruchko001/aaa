@@ -582,7 +582,7 @@ namespace Astra.Game
         private Func<string> Gifted(RectTransform row, Village.Building b)
         {
             Content.BuildingDef def = Client.Content.Building(b.type);
-            if (!Client.Rules.wonders.Gives(def) || b.level == 0 || b.job != null) return null;
+            if (!Client.Rules.wonders.Gives(def) || !Client.Rules.wonders.Stands(b) || b.job != null) return null;
             int id = b.id;
             long ready = Client.Rules.wonders.ReadyAt(Client.Shown, b);
             bool waits = ready <= Client.Now;

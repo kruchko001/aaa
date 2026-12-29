@@ -149,6 +149,8 @@ namespace Astra.Sim
             /// <summary>From version 9 on: so many of the groups come again and again, as long as somebody is near, but there are never more of them on the field at the same time than this.</summary>
             public int endless;
             public int guardMost;
+            /// <summary>So many more come out in the first wave, if there may be so many at once.</summary>
+            public int guardFirstMore;
             /// <summary>It counts as a tower: something of the attacker may go off where it falls.</summary>
             public bool tower;
             /// <summary>What it can hit: all, ground or air.</summary>
@@ -395,6 +397,8 @@ namespace Astra.Sim
             public int count;
             /// <summary>Sent by an ally: whoever goes into battle does not come back.</summary>
             public bool guest;
+            /// <summary>Who sent them, for those who stay behind and come home again.</summary>
+            public string from = "";
             /// <summary>1, 2 or 3 for troops that come together, with one order; 0 for all others.</summary>
             public int detachment;
         }

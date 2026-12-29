@@ -248,6 +248,9 @@ public final class Goods {
     void bless(Village v, ItemDef item, long now) {
         int uses = uses(item);
         lay(v, item.id, uses > 0 ? 0 : now + lasts(v, item), uses, now);
+        if (!item.gives.isEmpty() && item.gives.get(0).kind.equals(Land.GAME)) {
+            v.comesAt.remove(Land.GAME); // the next one comes sooner from this moment on
+        }
     }
 
     /** The town has attacked, or was attacked: what is good for so many battles has served in one more. */

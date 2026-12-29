@@ -454,6 +454,49 @@ class GrowthTest {
         assertEquals(b, GROWTH.wonder(v, 7));
     }
 
+    /** Neither taking a wonder down nor putting another one in its place costs a player level, and building the next one there brings none. */
+    @Test
+    void aWonderBringsItsXpOnce() {
+        Village v = developed(9);
+        v.buildings.removeIf(b -> CONTENT.building(b.type).group > 0);
+        int without = RULES.xp(v);
+        for (int round = 0; round < 3; round++) {
+            Village.Building b = stand(v, "pyramids", CONTENT.building("pyramids").levels.size());
+            int with = RULES.xp(v);
+            assertEquals(without + CONTENT.building("pyramids").levels.stream().mapToInt(l -> l.xp).sum(), with, "round " + round);
+            ok(RULES.apply(v, act("raze", "", b.id, 0, 0, 1), T0));
+            assertEquals(with, RULES.xp(v));
+        }
+        Village.Building other = stand(v, "stonehenge", 1);
+        int before = RULES.xp(v);
+        v.resources.put("crowns", 9_999L);
+        ok(RULES.apply(v, act("replace", "pyramids", other.id, 0, 0, 1), T0));
+        assertEquals(before, RULES.xp(v));
+    }
+
+    /** Whichever army comes, there is room for it; the device, which does not know who it will be, says the same as the server. */
+    @Test
+    void theTajMahalSendsWhoeverFits() {
+        Village v = developed(18);
+        v.buildings.removeIf(b -> CONTENT.building(b.type).group > 0);
+        Village.Building taj = stand(v, "tajmahal", CONTENT.building("tajmahal").levels.size());
+        stand(v, "mercenarycamp");
+        taj.since = 0;
+        v.stock.keySet().removeIf(id -> CONTENT.tactic(id) != null);
+        Content.TacticDef small = CONTENT.tactics.stream().filter(t -> t.facility.equals("mercenarycamp")).min(java.util.Comparator.comparingInt(t -> t.space)).orElseThrow();
+        while (RULES.usedCapacity(v, "mercenarycamp") + small.space <= RULES.capacity(v, "mercenarycamp")) {
+            for (long luck = 0; luck < 20; luck++) {
+                Village one = LandTest.copy(v);
+                one.luck = luck;
+                Village device = LandTest.copy(v);
+                device.luck = 0;
+                assertEquals(RULES.apply(device, act("gift", "", taj.id, 0, 0, 1), T0), RULES.apply(one, act("gift", "", taj.id, 0, 0, 1), T0));
+            }
+            v.stock.merge(small.id, 1, Integer::sum);
+        }
+        assertEquals("CAPACITY", RULES.apply(v, act("gift", "", taj.id, 0, 0, 1), T0));
+    }
+
     /** Some wonders have something to fetch every 23 hours; the Space Needle brings all of that forward once a week. */
     @Test
     void wondersGiveSomethingEveryDay() {
@@ -466,9 +509,11 @@ class GrowthTest {
         v.resources.clear();
         v.buildings.removeIf(b -> CONTENT.building(b.type).group > 0);
         Village.Building cathedral = stand(v, "notredame", 1);
-        Village.Building sphere = stand(v, "unisphere", 5);
-        Village.Building needle = stand(v, "spaceneedle", 1);
-        Village.Building taj = stand(v, "tajmahal", 1);
+        assertEquals("NOTHING_THERE", RULES.apply(v, act("gift", "", cathedral.id, 0, 0, 1), T0 + day), "nothing comes of a wonder before its last stage");
+        cathedral.level = CONTENT.building("notredame").levels.size();
+        Village.Building sphere = stand(v, "unisphere", CONTENT.building("unisphere").levels.size());
+        Village.Building needle = stand(v, "spaceneedle", CONTENT.building("spaceneedle").levels.size());
+        Village.Building taj = stand(v, "tajmahal", CONTENT.building("tajmahal").levels.size());
         stand(v, "mercenarycamp");
         for (Village.Building b : List.of(cathedral, sphere, needle, taj)) {
             b.since = T0;
@@ -499,7 +544,7 @@ class GrowthTest {
     void theLotusTempleOpens() {
         for (int peace = 0; peace < 2; peace++) {
             Village v = developed(18);
-            Village.Building lotus = stand(v, "lotustemple", 1);
+            Village.Building lotus = stand(v, "lotustemple", CONTENT.building("lotustemple").levels.size());
             lotus.since = 0;
             int before = GROWTH.sum(v, "rate:food", false);
             ok(RULES.apply(v, act("gift", "", lotus.id, 0, 0, 1 + peace), T0));

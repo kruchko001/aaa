@@ -71,10 +71,16 @@ namespace Astra.Game
         private void Stars(RectTransform column)
         {
             int asks = Strikes.chestStars;
+            const int Across = 13;
+            int rows = (asks + Across - 1) / Across;
             RectTransform row = TownWindows.Shelf(column, Icons.Of("sign/strike-chest"), 116);
+            Kit.Size(row, -1, 80 + rows * 36);
             RectTransform words = TownWindows.Words(row, Texts.Get("strikes.stars", Village.strikeStars, asks), "");
-            RectTransform stars = Kit.Size(Kit.Row(words, 3), -1, 38);
-            for (int i = 1; i <= asks; i++) Kit.Size(Kit.Picture(stars, Icons.Of(i <= Village.strikeStars ? "sign/star" : "sign/star-off")), 36, 36);
+            for (int i = 0; i < rows; i++) // the button beside them needs its room
+            {
+                RectTransform stars = Kit.Size(Kit.Row(words, 3), -1, 34);
+                for (int n = i * Across + 1; n <= Mathf.Min(asks, (i + 1) * Across); n++) Kit.Size(Kit.Picture(stars, Icons.Of(n <= Village.strikeStars ? "sign/star" : "sign/star-off")), 32, 32);
+            }
             Kit.Label(words, Texts.Get("strikes.carry", Strikes.starsMost), 15, TextAnchor.MiddleLeft, Kit.Dim);
             Button open = Kit.Size(Kit.Button(row, Texts.Get("strikes.open"), () => app.Bring(new PlayerAction { type = "strikeChest" }), Kit.Go), 180, 68);
             open.interactable = ChestReady;
