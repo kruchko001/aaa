@@ -37,16 +37,26 @@ import java.util.zip.Inflater;
  *   java tools/load/Load.java found  <address,address> <file> <players>             founds towns and writes their keys into the file
  *   java tools/load/Load.java play   <address,address> <file> <players> <seconds> [speed] [so many sign in within a second, 1000]
  *
+ * With -Dline=true every phone has the line beside HTTP, as the app does: actions, looks and orders go over it, and it looks when it rings.
+ *
  * With speed 5 everybody does in a second what a player does in five, so 2,000 lines ask as much as 10,000 players. Of all players, seven in ten are in an
- * alliance; each does something in the town about every twenty seconds and fights every ten minutes, for a minute.
+ * alliance; each does something in the town about every twenty seconds, writes to the alliance every five minutes and fights every ten, for a minute.
+ * -Dcalm=20 waits so many seconds after the last sign-in before it measures.
+ * What is written says when: "news" is how long it takes until an ally has it.
  */
 public class Load {
     static final String PROTOCOL = System.getProperty("protocol", "16");
     /** What usually stands in requests and answers (Wire.java): with it both travel packed, as those of the app do. Without the file they travel as they are. */
     static final byte[] USUAL = usual(Path.of(System.getProperty("wire", "golden/wire.json")));
-    static final int LOOK = 30_000, ALONE = 60_000, BOARD = 30_000, DEED = 20_000, BATTLE = 600_000, FIGHT = 60_000, ORDERS = 10_000;
+    static final boolean LINE = Boolean.getBoolean("line");
+    /** With a line the app looks so often by itself. */
+    static final int SAFE = 90_000;
+    static final LongAdder RINGS = new LongAdder(), LINE_BYTES = new LongAdder(), HTTP_BYTES = new LongAdder();
+    static final AtomicInteger wired = new AtomicInteger();
+    static final int LOOK = 30_000, ALONE = 60_000, BOARD = 30_000, DEED = 20_000, BATTLE = 600_000, TALK = 300_000, FIGHT = 60_000, ORDERS = 10_000;
     static final Pattern TOKEN = Pattern.compile("\"token\":\"([^\"]+)\""),
             MARK = Pattern.compile("\"mark\":\"([^\"]+)\""), BATTLE_ID = Pattern.compile("\"battleId\":(\\d+)"), ACCOUNT = Pattern.compile("\"accountId\":(\\d+)"),
+            SAID = Pattern.compile("\"id\":(\\d+)[^{}]*\"words\":\"at (\\d+)\""),
             NEWEST = Pattern.compile("\"news\":\\[\\{\"id\":(\\d+)"),
             SECRET = Pattern.compile("\"secret\":\"([^\"]+)\""), CODE = Pattern.compile("\"code\":\"([A-Z_]+)\"");
 
@@ -91,6 +101,7 @@ public class Load {
         Socket socket;
         BufferedInputStream in;
         String token, mark = "none";
+        Wire wire;
 
         Line(InetSocketAddress to, int number) {
             this.to = to;
@@ -98,6 +109,17 @@ public class Load {
         }
 
         Answer ask(String kind, String method, String path, String body) throws IOException {
+            if (wire != null && (path.equals("/v1/actions") || path.endsWith("/orders"))) {
+                long from = System.nanoTime();
+                try {
+                    byte[] answer = wire.ask(path, mark, pack(body.getBytes(StandardCharsets.UTF_8)));
+                    return took(kind, from, (answer[1] & 255) << 8 | answer[2] & 255, Arrays.copyOfRange(answer, 3, answer.length), answer.length + 4);
+                } catch (IOException e) {
+                    note(kind, "the line broke: " + e.getMessage());
+                    wire.close();
+                    wire = null;
+                }
+            }
             for (int attempt = 0; ; attempt++) {
                 long from = System.nanoTime();
                 try {
@@ -121,6 +143,9 @@ public class Load {
                     all.write(head.toString().getBytes(StandardCharsets.ISO_8859_1));
                     all.write(content);
                     socket.getOutputStream().write(all.toByteArray());
+                    if (measured) {
+                        HTTP_BYTES.add(all.size());
+                    }
                     return read(kind, from);
                 } catch (IOException e) {
                     close();
@@ -132,9 +157,13 @@ public class Load {
             }
         }
 
+        private int heads;
+
         private String line() throws IOException {
             StringBuilder s = new StringBuilder();
+            heads++;
             for (int c = in.read(); c != '\n'; c = in.read()) {
+                heads++;
                 if (c < 0) {
                     throw new EOFException();
                 }
@@ -146,6 +175,7 @@ public class Load {
         }
 
         private Answer read(String kind, long from) throws IOException {
+            heads = 0;
             int status = Integer.parseInt(line().split(" ")[1]);
             int length = 0;
             boolean chunked = false, packed = false, ends = false;
@@ -167,25 +197,36 @@ public class Load {
             } else {
                 body.write(in.readNBytes(length));
             }
-            long micros = (System.nanoTime() - from) / 1000;
+            if (measured) {
+                HTTP_BYTES.add(heads + body.size());
+            }
             byte[] content = body.toByteArray();
             if (packed) {
                 try (InputStream open = new GZIPInputStream(new ByteArrayInputStream(content))) {
                     content = open.readAllBytes();
                 }
             }
+            if (ends) {
+                close();
+            }
+            return took(kind, from, status, content, body.size());
+        }
+
+        private Answer took(String kind, long from, int status, byte[] content, int size) throws IOException {
+            long micros = (System.nanoTime() - from) / 1000;
             String text = new String(unpack(content), StandardCharsets.UTF_8);
             if (measured) {
-                TIMES.computeIfAbsent(kind, k -> new Times()).add(micros, body.size());
+                TIMES.computeIfAbsent(kind, k -> new Times()).add(micros, size);
             }
             String code = status == 200 ? "" : find(CODE, text);
             note(kind, status + (code == null || code.isEmpty() ? "" : " " + code));
             String now = find(MARK, text);
             mark = now == null ? mark : now;
-            if (ends) {
-                close();
-            }
             return new Answer(status, text);
+        }
+
+        void wire() throws IOException {
+            wire = new Wire(this);
         }
 
         @Override
@@ -198,6 +239,131 @@ public class Load {
                 // it is gone in any case
             }
             socket = null;
+            if (over && wire != null) {
+                wire.close();
+            }
+        }
+    }
+
+    /** The WebSocket of one phone, as far as it needs one. */
+    static final class Wire {
+        final Socket socket = new Socket();
+        final java.util.concurrent.LinkedBlockingQueue<byte[]> answers = new java.util.concurrent.LinkedBlockingQueue<>();
+        final java.util.concurrent.LinkedBlockingQueue<Integer> rings = new java.util.concurrent.LinkedBlockingQueue<>();
+        volatile boolean broken;
+        private volatile String why = "";
+        private int number;
+
+        Wire(Line of) throws IOException {
+            socket.setTcpNoDelay(true);
+            socket.bind(new InetSocketAddress(InetAddress.getByAddress(new byte[] {127, 0, 2, (byte) (1 + of.number / 20_000)}), 0));
+            socket.connect(of.to, 30_000);
+            socket.setSoTimeout(30_000);
+            socket.getOutputStream().write(("GET /v1/line HTTP/1.1\r\nHost: astra\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nAuthorization: Bearer "
+                    + of.token + "\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
+            BufferedInputStream in = new BufferedInputStream(socket.getInputStream(), 1024);
+            StringBuilder head = new StringBuilder();
+            while (head.indexOf("\r\n\r\n") < 0) {
+                int c = in.read();
+                if (c < 0) {
+                    throw new EOFException();
+                }
+                head.append((char) c);
+            }
+            if (!head.toString().startsWith("HTTP/1.1 101")) {
+                throw new IOException(head.toString());
+            }
+            socket.setSoTimeout(0);
+            wired.incrementAndGet();
+            Thread.startVirtualThread(() -> listen(in));
+        }
+
+        private void listen(BufferedInputStream in) {
+            try {
+                while (true) {
+                    int kind = in.read() & 15, length = in.read();
+                    if (length == 126) {
+                        length = in.read() << 8 | in.read();
+                    } else if (length < 0 || length == 127) {
+                        throw new EOFException();
+                    }
+                    byte[] all = in.readNBytes(length);
+                    if (measured) {
+                        LINE_BYTES.add(length + (length < 126 ? 2 : 4));
+                    }
+                    if (kind == 8 || all.length < length) {
+                        throw new EOFException();
+                    } else if (all[0] == 0) {
+                        if (measured) {
+                            RINGS.increment();
+                        }
+                        rings.add((int) all[1]);
+                    } else {
+                        answers.add(all);
+                    }
+                }
+            } catch (IOException e) {
+                why = e.toString();
+                close();
+            }
+        }
+
+        byte[] ask(String path, String mark, byte[] body) throws IOException {
+            number = number % 255 + 1;
+            ByteArrayOutputStream m = new ByteArrayOutputStream();
+            m.write(number);
+            if (path.equals("/v1/actions")) {
+                m.write(1);
+                m.write(mark.length());
+                m.writeBytes(mark.getBytes(StandardCharsets.US_ASCII));
+            } else {
+                m.write(2);
+                m.writeBytes(java.nio.ByteBuffer.allocate(8).putLong(Long.parseLong(path.split("/")[3])).array());
+            }
+            m.writeBytes(body);
+            byte[] all = m.toByteArray();
+            ByteArrayOutputStream frame = new ByteArrayOutputStream();
+            frame.write(0x82);
+            if (all.length < 126) {
+                frame.write(128 | all.length);
+            } else {
+                frame.write(128 | 126);
+                frame.write(all.length >> 8);
+                frame.write(all.length);
+            }
+            byte[] mask = new byte[4];
+            ThreadLocalRandom.current().nextBytes(mask);
+            frame.writeBytes(mask);
+            for (int i = 0; i < all.length; i++) {
+                frame.write(all[i] ^ mask[i & 3]);
+            }
+            if (measured) {
+                LINE_BYTES.add(frame.size());
+            }
+            socket.getOutputStream().write(frame.toByteArray());
+            try {
+                byte[] answer = broken ? null : answers.poll(30, java.util.concurrent.TimeUnit.SECONDS);
+                if (answer == null || answer.length == 0 || (answer[0] & 255) != number) {
+                    throw new IOException(broken ? "cut off, " + why : "no answer");
+                }
+                return answer;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException(e);
+            }
+        }
+
+        void close() {
+            if (!broken) {
+                broken = true;
+                wired.decrementAndGet();
+                answers.add(new byte[0]);
+            }
+            try {
+                socket.close();
+            } catch (IOException e) {
+                // it is gone in any case
+            }
         }
     }
 
@@ -316,7 +482,7 @@ public class Load {
                 }
             }));
         }
-        Thread.sleep(ramp + 3_000);
+        Thread.sleep(ramp + 1_000L * Integer.getInteger("calm", 3)); // the rush of all sign-ins has to be over
         measured = true;
         long from = System.nanoTime();
         int most = online.get();
@@ -324,6 +490,7 @@ public class Load {
         measured = false;
         double took = (System.nanoTime() - from) / 1e9;
         int last = online.get();
+        int lines = wired.get();
         over = true;
         all.forEach(Thread::interrupt);
         long total = 0, bytes = 0;
@@ -337,6 +504,8 @@ public class Load {
         }
         System.out.printf("%d players at the beginning, %d at the end, speed %.1f: as many requests as %.0f players. %.0f requests a second, %.1f MB a second, %d gave up%n",
                 most, last, speed, last * speed, total / took, bytes / took / 1e6, failed.get());
+        System.out.printf("all bytes of requests and answers with their heads: HTTP %.1f KB a second, the line %.1f KB a second; %d lines open, %.1f rings a second%n",
+                HTTP_BYTES.sum() / took / 1e3, LINE_BYTES.sum() / took / 1e3, lines, RINGS.sum() / took);
         ANSWERS.forEach((k, n) -> {
             if (!k.endsWith("> 200")) {
                 System.out.println("  " + k + ": " + n.sum());
@@ -358,14 +527,30 @@ public class Load {
         line.token = find(TOKEN, in.text);
         online.incrementAndGet();
         try {
+            if (LINE) {
+                line.wire();
+            }
             boolean allied = in.text.contains("\"membership\":{");
             long seq = 0, newest = 1;
-            double now = 0, look = LOOK * Math.random(), news = 0, deed = DEED * Math.random(), battle = BATTLE * Math.random();
+            double now = 0, look = LOOK * Math.random(), news = 0, deed = DEED * Math.random(), battle = BATTLE * Math.random(), talk = allied ? TALK * Math.random() : Double.MAX_VALUE;
             while (true) {
-                double next = Math.min(look, Math.min(deed, battle));
-                rest(Math.max(1, next - now), speed);
+                double next = Math.min(Math.min(look, talk), Math.min(deed, battle));
+                Integer rang = null;
+                long slept = System.nanoTime();
+                double nap = Math.max(1, next - now);
+                if (line.wire == null) {
+                    rest(nap, speed);
+                } else {
+                    rang = line.wire.rings.poll((long) Math.max(1, nap * (.8 + .4 * ThreadLocalRandom.current().nextDouble()) / speed), java.util.concurrent.TimeUnit.MILLISECONDS);
+                }
+                if (rang != null) { // it looks at once, for all that is there
+                    now = Math.min(next - 1, now + (System.nanoTime() - slept) / 1e6 * speed);
+                    look = now;
+                    news = now;
+                    next = now;
+                }
                 now = next;
-                if (next == battle) {
+                if (next == battle && rang == null) {
                     fight(line, speed);
                     now += FIGHT;
                     battle = now + 2 * BATTLE * Math.random();
@@ -373,19 +558,29 @@ public class Load {
                     deed = Math.max(deed, now);
                     continue;
                 }
+                if (next == talk && rang == null) {
+                    talk = now + 2 * TALK * Math.random();
+                    line.ask("talk", "POST", "/v1/alliance/chat", "{\"id\":\"" + Long.toHexString(ThreadLocalRandom.current().nextLong()) + "\",\"name\":\"at " + System.nanoTime() + "\"}");
+                    continue;
+                }
                 String actions = "";
-                if (next == deed) {
+                if (next == deed && rang == null) {
                     seq++;
                     actions = "{\"id\":\"" + Long.toHexString(ThreadLocalRandom.current().nextLong()) + "\",\"seq\":" + seq + ",\"type\":\"collect\",\"building\":" + (2 + ThreadLocalRandom.current().nextInt(20)) + "}";
                     deed = now + DEED;
                 }
-                look = now + (allied ? LOOK : ALONE); // the town comes with everything
-                boolean board = allied && news - now < 4_000, stands = board; // nobody has the window of the alliance open, so these only go along
-                news = board ? now + BOARD : news;
+                look = now + (line.wire != null ? SAFE : allied ? LOOK : ALONE); // the town comes with everything
+                boolean board = allied && news - now < (line.wire != null ? SAFE / 2 : 4_000), stands = board; // nobody has the window of the alliance open, so these only go along
+                news = board ? now + (line.wire != null ? SAFE : BOARD) : news;
                 Answer a = line.ask(actions.isEmpty() ? "look" : "deed", "POST", "/v1/actions", "{" + (actions.isEmpty() ? "" : "\"actions\":[" + actions + "]")
                         + (board && !actions.isEmpty() ? "," : "") + (board ? "\"look\":{" + (stands ? "\"war\":true," : "") + "\"news\":" + newest + "}" : "") + "}");
                 if (a.status == 401) {
                     throw new IOException(a.text);
+                }
+                for (Matcher said = SAID.matcher(a.text); measured && said.find(); ) {
+                    if (Long.parseLong(said.group(1)) > newest && newest > 1) { // not what was there before
+                        TIMES.computeIfAbsent("news", k -> new Times()).add((System.nanoTime() - Long.parseLong(said.group(2))) / 1000, 0);
+                    }
                 }
                 var told = NEWEST.matcher(a.text);
                 if (told.find()) { // like the app: only what is newer comes the next time

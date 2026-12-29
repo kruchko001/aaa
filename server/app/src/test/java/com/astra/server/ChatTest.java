@@ -209,7 +209,7 @@ class ChatTest extends OnServer {
     }
 
     private Doors doors(String header, String blocked) {
-        return new Doors(db, clock, new AstraServer.Settings(0, true, 0, 0, 0, 0, 0, 0, true, 30, "", null, null, new AstraServer.Region(header, blocked), null));
+        return new Doors(db, clock, new AstraServer.Settings(0, true, 0, 0, 0, 0, 0, 0, true, 30, true, "", null, null, new AstraServer.Region(header, blocked), null));
     }
 
     private static MockHttpServletRequest from(String region) {

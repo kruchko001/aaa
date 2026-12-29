@@ -64,13 +64,17 @@ async Task<Outcome> Fight(GameClient c, Offer offer)
 Http http = new(url);
 Clock clock = new();
 Memory store = new();
-GameClient me = new(http, store, clock);
+Counted line = new(new SocketLine(url));
+GameClient me = new(http, store, clock, line: line);
 me.TakenBack += (a, code) => Check(false, $"server took back {a.type} {a.target}: {code}");
 
 await me.Connect();
 Check(me.State == Connection.Online && me.Shown.buildings.Count == me.Content.start.buildings.Count, $"signed in as {me.Name}");
+await Until(me, () => me.Lined, 10, "the line to the server is open");
+int before = http.actions;
 Must(me, new() { type = "place", target = "barracks", x = 21, y = 15 });
 await me.Flush();
+Check(line.carried > 0 && http.actions == before, "actions go over the line, not over HTTP");
 Check(me.UnsentCount == 0, "barracks hall is confirmed");
 await Until(me, () => me.Rules.Capacity(me.Shown, "barracks") > 0, 90, "barracks hall is finished by the clock");
 await me.Flush();
@@ -80,7 +84,7 @@ Check(me.Do(new() { type = "nation", target = "rome" }) == "ERA_REQUIRED", "a na
 await me.Flush();
 
 // the app is closed and opened again: the identity and nothing else is on the device
-me = new(http, store, clock);
+me = new(http, store, clock, line: line);
 await me.Connect();
 Check(me.Shown.queues["barracks"].batches.Sum(b => b.count) + me.Shown.stock.Or("soldier", 0) == Army, "training goes on after a restart");
 await Until(me, () => me.Shown.stock.Or("soldier", 0) == Army, 90, "the soldiers are ready");
@@ -132,7 +136,7 @@ if (me.Shown.stock.Or("soldier", 0) == 0)
 Offer cut = await me.FindBattle(new() { mission = mission });
 await me.BeginBattle(cut);
 await me.SendOrders(cut.battleId, 0, new() { new() { tick = 2, kind = Order.DEPLOY, slot = 0, x = 1_000, y = 21_000 } });
-me = new(http, store, clock);
+me = new(http, store, clock, line: line);
 long told = 0;
 me.CutOff += id => told = id;
 await me.Connect();
@@ -156,6 +160,7 @@ await me.Flush();
 Check((await me.FindAlliances("")).Count >= 0 && me.Membership == null, "alliances can be looked for");
 Check(await Refused(() => me.AllianceDo("found", new() { name = "Too Early" })) == "FACILITY_REQUIRED", "an alliance needs a gate");
 
+await Until(me, () => me.Lined, 60, "the line is there again after all that");
 Memory phone = new();
 GameClient other = new(http, phone, clock);
 await other.Connect();
@@ -166,12 +171,11 @@ await other.UseLink(code);
 other = new(http, phone, clock); // the app begins anew
 await other.Connect();
 Check(other.Name == me.Name && other.Shown.buildings.Count == me.Shown.buildings.Count, "a linked device has the same town");
-me.Do(new() { type = "collect", building = 2 });
-await me.Flush();
-Check(me.State == Connection.SignedInElsewhere, "a second device ends the first session visibly");
+await Until(me, () => me.State == Connection.SignedInElsewhere, 3, "a second device ends the first session visibly, and at once: the bell has rung");
+Check(line.battles > 0, "orders of battles went over the line too");
 Check(me.Misfits + other.Misfits == 0, "every change of the town the server has sent fits");
 Check(await Refused(other.Unlink) == "LINKED_LATELY", "a new device cannot shut out the old one");
-me = new(http, store, clock);
+me = new(http, store, clock, line: line);
 await me.Connect();
 Check((await me.Unlink()).devices == 1, "the old one can shut out the new one");
 other = new(http, phone, clock);
@@ -192,13 +196,35 @@ sealed class Memory : IStore
     public void Delete(string key) => texts.Remove(key);
 }
 
+/// <summary>The line of the app, and how much it was used.</summary>
+sealed class Counted : ILine
+{
+    private readonly ILine real;
+    public int carried, battles;
+    public Counted(ILine real) => this.real = real;
+    public bool IsOpen => real.IsOpen;
+    public Task<bool> Open(string token) => real.Open(token);
+    public Rings Rang() => real.Rang();
+    public void Close() => real.Close();
+
+    public async Task<HttpReply?> Ask(string path, string body, string mark)
+    {
+        HttpReply? reply = await real.Ask(path, body, mark);
+        if (reply is { status: 200 }) carried++;
+        if (reply is { status: 200 } && path.EndsWith("/orders")) battles++;
+        return reply;
+    }
+}
+
 sealed class Http : ITransport
 {
+    public int actions;
     private readonly HttpClient http;
     public Http(string url) => http = new HttpClient { BaseAddress = new Uri(url), Timeout = TimeSpan.FromSeconds(10) };
 
     public async Task<HttpReply> Send(string method, string path, string body, IReadOnlyDictionary<string, string> headers)
     {
+        if (path == "/v1/actions") actions++;
         using HttpRequestMessage m = new(new HttpMethod(method), path);
         if (body != null)
         {

@@ -33,7 +33,7 @@ server:
   # An app asks every 10 to 90 seconds. Whoever keeps the line open in between spares it the greeting, which costs more than the question.
   tomcat.keep-alive-timeout: 110s
   tomcat.max-keep-alive-requests: 10000
-  # Every app that is open holds one line, also while it is silent. The operating system has to allow as many open files (ulimit -n).
+  # Every app that is open holds two connections, the line and one for HTTP, also while they are silent. The operating system has to allow as many open files (ulimit -n).
   tomcat.max-connections: ${ASTRA_CONNECTIONS:100000}
   tomcat.accept-count: 4096
 management.endpoints.web.exposure.include: health
@@ -47,6 +47,8 @@ astra:
   board-ms: 10000
   # Battles with their replays, World Wars and bookings leave so many days after they were over, 7 at least. Battles are by far the most of what the database holds.
   keep-days: ${ASTRA_KEEP_DAYS:30}
+  # The line: a WebSocket beside HTTP, over which the server can ring. Without it the apps ask at regular intervals and miss nothing: docs/ARCHITECTURE.md.
+  line: ${ASTRA_LINE:true}
   # Who is there is written down every two seconds, for everybody together. Only automated tests need it at once.
   seen-at-once: false
   # So many megabytes for the towns that devices have at the moment, to send them only what has changed: about 6 KB each, two for every player who is there.

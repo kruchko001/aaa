@@ -80,9 +80,11 @@ public class Wars {
     private final Clock clock;
     private final AstraServer.Settings settings;
     private final Numbers numbers;
+    private final Bell bell;
 
     Wars(JdbcClient db, Json json, Towns towns, Tournament tournament, VillageRules rules, RecordBuilder records, Content content, Clock clock,
-         AstraServer.Settings settings, Numbers numbers) {
+         AstraServer.Settings settings, Numbers numbers, Bell bell) {
+        this.bell = bell;
         this.db = db;
         this.json = json;
         this.towns = towns;
@@ -437,6 +439,7 @@ public class Wars {
                 .params(deadline, war, 1 - side, target, now).update() == 0) {
             throw ApiException.conflict("TARGET_BUSY");
         }
+        bell.war(war);
     }
 
     /** Books the result of an attack. */
@@ -452,6 +455,7 @@ public class Wars {
                     .params(result.stars, result.percent, result.ticks, by, war, 1 - side, target).update();
         }
         db.sql("UPDATE war_member SET busy_until = 0 WHERE war_id = ? AND side = ? AND place = ?").params(war, 1 - side, target).update();
+        bell.war(war);
     }
 
     /** What an attack has carried off goes to the Command Post; more with the perks and the laws of the alliance. The village is locked by the caller. */
@@ -660,7 +664,7 @@ public class Wars {
                 kept.put(chest, 1L);
                 db.sql("UPDATE war_member SET chest = ? WHERE war_id = ? AND side = ? AND place = ?").params(chest, o.war, o.side, o.place).update();
             }
-            towns.save(h);
+            towns.saveTheirs(h);
             towns.book(o.account, null, "war-" + result, kept, 1, clock.millis());
         }
         db.sql("UPDATE war_member SET paid = TRUE WHERE war_id = ? AND side = ? AND place = ?").params(o.war, o.side, o.place).update();
@@ -825,5 +829,7 @@ public class Wars {
     void news(long alliance, long at, String kind, String who, String other, long n, String words) {
         db.sql("INSERT INTO alliance_news (alliance_id, at, kind, who, other, n, words) VALUES (?, ?, ?, ?, ?, ?, ?)")
                 .params(alliance, at, kind, who, other, n, words).update();
+        // when the war moves on, the town and the sign of the war say so as well
+        bell.alliance(alliance, kind.startsWith("war-") ? Bell.BOARD | Bell.WAR | Bell.TOWN : Bell.BOARD);
     }
 }

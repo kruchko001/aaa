@@ -40,10 +40,18 @@ class Doors {
 
     /** Refuses with the reason. A battle that is under way is always fought to its end. */
     void check(HttpServletRequest request, boolean underWay) {
+        region(request);
+        pause(underWay);
+    }
+
+    private void region(HttpServletRequest request) {
         String region = blocked.isEmpty() ? null : request.getHeader(header);
         if (region != null && blocked.contains(region.strip().toUpperCase(Locale.ROOT))) {
             throw new ApiException(HttpStatus.UNAVAILABLE_FOR_LEGAL_REASONS, "REGION_BLOCKED");
         }
+    }
+
+    void pause(boolean underWay) {
         long now = clock.millis();
         Pause p = pause;
         if (p == null || now - p.readAt >= GOOD_FOR_MS || now < p.readAt) {

@@ -17,7 +17,7 @@ class BoardsTest {
     private final AtomicInteger reads = new AtomicInteger();
 
     private static Boards boards(long keptMs) {
-        return new Boards(new AstraServer.Settings(0, false, 0, 0, 0, 0, 0, keptMs, true, 30, "", null, null, null, null));
+        return new Boards(new AstraServer.Settings(0, false, 0, 0, 0, 0, 0, keptMs, true, 30, true, "", null, null, null, null));
     }
 
     private static <T> CompletableFuture<T> apart(java.util.function.Supplier<T> what) {

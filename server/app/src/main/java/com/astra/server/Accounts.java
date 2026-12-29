@@ -35,6 +35,7 @@ public class Accounts {
     private final GameData data;
     private final Links links;
     private final Numbers numbers;
+    private final Bell bell;
     private final int unit;
     private final Clock clock;
     private final boolean atOnce;
@@ -57,7 +58,8 @@ public class Accounts {
         }
     }
 
-    Accounts(JdbcClient db, Towns towns, GameData data, Links links, Numbers numbers, Clock clock, AstraServer.Settings settings) {
+    Accounts(JdbcClient db, Towns towns, GameData data, Links links, Numbers numbers, Clock clock, Bell bell, AstraServer.Settings settings) {
+        this.bell = bell;
         this.db = db;
         this.towns = towns;
         this.data = data;
@@ -98,6 +100,7 @@ public class Accounts {
                 ON DUPLICATE KEY UPDATE token_hash = VALUES(token_hash), opened_at = VALUES(opened_at), seen_at = VALUES(seen_at),
                   protocol = VALUES(protocol), content = VALUES(content)""")
                 .params(who.accountId(), hash(token), now, now, protocol, data.content().version).update();
+        bell.town(who.accountId()); // if another device still has a line, it finds out now that its session is over
         return new Api.SessionOpened(token, data.content().version, sumOfData, data.wordVersions(), towns.view(who.accountId()), null, null);
     }
 

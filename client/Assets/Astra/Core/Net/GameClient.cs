@@ -48,10 +48,11 @@ namespace Astra.Net
     /// - <see cref="unsent"/> are actions the server has not answered yet, kept on the device;
     /// - <see cref="Shown"/> is the truth with the unanswered actions applied on top. It is always
     ///   rebuilt from those two and never corrected by hand, so it cannot drift.
-    /// There is no permanent connection. What others do is asked for: the town every 30 seconds, with the war and the board of the alliance; those two every 20 and
-    /// every 10 while the player looks at them; the town once a minute without an alliance, for then hardly anybody can do anything to it; and all of it every one and a
-    /// half minutes while nobody touches the phone. Whatever is due goes out in one request, with the actions, and only what has changed comes back. Must be used from
-    /// one thread.
+    /// Beside HTTP there is a line that stays open, if one can be had. Then the server rings when others have done something, and the app asks at once for what has rung;
+    /// without a ring it looks every one and a half minutes, in case one got lost. Without a line what others do is asked for: the town every 30 seconds, with the war and
+    /// the board of the alliance; those two every 20 and every 10 while the player looks at them; the town once a minute without an alliance, for then hardly anybody can do
+    /// anything to it; and all of it every one and a half minutes while nobody touches the phone. Whatever is due goes out in one request, with the actions, and only what
+    /// has changed comes back. Must be used from one thread.
     /// </summary>
     public sealed class GameClient
     {
@@ -73,6 +74,10 @@ namespace Astra.Net
         /// a silent line open: a new one costs more than all it carries.
         /// </summary>
         private const long QuietEveryMs = 90_000;
+        /// <summary>However often it rings, there is so long between two looks; on the board and at the war only while the player looks at them, otherwise their usual time.</summary>
+        private const long RungMs = 1_000;
+        /// <summary>If no line can be had, the next try comes after so long, and then after twice as long, up to the longest. One that has held for a while starts anew.</summary>
+        private const long FirstLineMs = 2_000, LongestLineMs = 600_000, HeldMs = 60_000;
         /// <summary>So long after Watch the player still looks at the war or the board.</summary>
         private const long WatchedMs = 3_000;
         /// <summary>While somebody attacks the town, the player waits for the end of it.</summary>
@@ -91,6 +96,7 @@ namespace Astra.Net
         private const int MostServerErrors = 4;
 
         private readonly ITransport transport;
+        private readonly ILine line;
         private readonly IStore store;
         private readonly ISteadyClock clock;
         private readonly string language;
@@ -102,6 +108,14 @@ namespace Astra.Net
         private List<PlayerAction> unsent = new();
         private long offset;
         private long nextSend, nextWar, nextNews;
+        /// <summary>When the war and the board came last.</summary>
+        private long warAt = Never, newsAt = Never;
+        /// <summary>Whether the last Tick saw the line open, since when, and when the next one may be opened.</summary>
+        private bool lined, lining;
+        /// <summary>The app has been put aside, and there was no Tick since.</summary>
+        private bool resting;
+        private long linedAt, nextLine, linePause;
+        private readonly Random chance = new();
         /// <summary>When the town came last, and when it is due again if nothing is done until then.</summary>
         private long lookedAt, nextLook;
         /// <summary>When the first of the actions that wait was done, and the last one.</summary>
@@ -196,8 +210,10 @@ namespace Astra.Net
         public event Action<long> CutOff;
 
         /// <param name="aboard">What the app itself has brought along, by its name: astra-content, words-de and so on. Null if there is no such thing.</param>
-        public GameClient(ITransport transport, IStore store, ISteadyClock clock, string language = "en", Func<string, string> aboard = null)
+        /// <param name="line">Null: HTTP does everything.</param>
+        public GameClient(ITransport transport, IStore store, ISteadyClock clock, string language = "en", Func<string, string> aboard = null, ILine line = null)
         {
+            this.line = line;
             this.language = language;
             this.aboard = aboard ?? (_ => null);
             this.transport = transport;
@@ -226,6 +242,7 @@ namespace Astra.Net
                 }
                 kept = confirmed == null ? KeptTown(me.accountId) : null;
                 SessionOpened open = await OpenSession(me);
+                line?.Close(); // it belongs to the last session
                 token = open.token;
                 Account = me.accountId;
                 await LoadContent(open.contentVersion, open.contentSum);
@@ -490,10 +507,66 @@ namespace Astra.Net
             long now = clock.Milliseconds;
             if (now - ticked > AwayMs) Woke(now);
             ticked = now;
+            resting = false;
             if (State != Connection.Online && State != Connection.Retrying) return;
+            if (line != null) MindTheLine(now);
             if (sending != null) return;
             if (now >= nextSend) Send();
-            else if (State == Connection.Online && (NewsDue(now) && (nextNews == 0 || Watched) || WarDue(now) && (nextWar == 0 || Watched))) Send(aside: true);
+            else if (State == Connection.Online && (NewsDue(now) && (nextNews == 0 || Watched || lined) || WarDue(now) && (nextWar == 0 || Watched || lined))) Send(aside: true);
+        }
+
+        /// <summary>A line is open: the server rings if there is something.</summary>
+        public bool Lined => line is { IsOpen: true };
+
+        private void MindTheLine(long now)
+        {
+            if (!lined && line.IsOpen) (lined, linedAt) = (true, now); // what was due stays due: something may have happened before it was open
+            else if (lined && !line.IsOpen)
+            {
+                Unlined();
+                if (now - linedAt > HeldMs) linePause = 0;
+                LineLater(now);
+            }
+            if (lined)
+            {
+                if (sending != null) return; // the ring stays until the answer is here
+                Rings rang = line.Rang();
+                if ((rang & Rings.Town) != 0)
+                {
+                    nextLook = Math.Min(nextLook, Math.Max(now, lookedAt + RungMs));
+                    nextSend = Math.Min(nextSend, nextLook);
+                }
+                if ((rang & Rings.Board) != 0) nextNews = Math.Min(nextNews, Math.Max(now, newsAt + (Watched ? RungMs : NewsEveryMs)));
+                if ((rang & Rings.War) != 0) nextWar = Math.Min(nextWar, Math.Max(now, warAt + (Watched ? RungMs : WarEveryMs)));
+            }
+            else if (!lining && State == Connection.Online && now >= nextLine) _ = OpenLine();
+        }
+
+        /// <summary>From here on the app has to ask by itself again.</summary>
+        private void Unlined()
+        {
+            lined = false;
+            nextLook = Math.Min(nextLook, lookedAt + (quiet ? QuietEveryMs : CalmEveryMs));
+            if (State == Connection.Online) nextSend = Math.Min(nextSend, nextLook);
+            nextNews = Math.Min(nextNews, newsAt + NewsEveryMs);
+            nextWar = Math.Min(nextWar, warAt + WarEveryMs);
+        }
+
+        private async Task OpenLine()
+        {
+            lining = true;
+            string with = token;
+            bool open = await line.Open(with);
+            lining = false;
+            if (open && (with != token || State is not (Connection.Online or Connection.Retrying or Connection.Connecting))) line.Close(); // meanwhile everything has changed
+            else if (!open) LineLater(clock.Milliseconds);
+        }
+
+        /// <summary>Not all at once: if a server is started anew, all its lines break in the same moment.</summary>
+        private void LineLater(long now)
+        {
+            linePause = Math.Min(LongestLineMs, linePause == 0 ? FirstLineMs : linePause * 2);
+            nextLine = now + linePause / 2 + chance.Next((int)linePause);
         }
 
         /// <summary>The actions that wait go out then.</summary>
@@ -511,7 +584,7 @@ namespace Astra.Net
             {
                 if (quiet == value) return;
                 quiet = value;
-                if (!quiet && State == Connection.Online && nextSend == nextLook) nextSend = nextLook = Math.Min(nextLook, lookedAt + CalmEveryMs);
+                if (!quiet && !lined && State == Connection.Online && nextSend == nextLook) nextSend = nextLook = Math.Min(nextLook, lookedAt + CalmEveryMs);
             }
         }
 
@@ -522,7 +595,7 @@ namespace Astra.Net
         private long CalmEveryMs => Membership == null ? AloneEveryMs : LookEveryMs;
 
         /// <summary>What others do in the alliance is only asked for as often as this if the player looks at it. Otherwise it comes with the town, also if that comes with an action.</summary>
-        private bool Due(long next, long every, long by) => by >= (next == 0 || Watched ? next : next - every + LookEveryMs);
+        private bool Due(long next, long every, long by) => by >= (next == 0 || Watched || lined ? next : next - every + LookEveryMs);
 
         private bool NewsDue(long by) => Membership != null && Due(nextNews, NewsEveryMs, by);
 
@@ -536,7 +609,8 @@ namespace Astra.Net
 
         private void Hear(List<News> fresh)
         {
-            nextNews = clock.Milliseconds + NewsEveryMs;
+            newsAt = clock.Milliseconds;
+            nextNews = newsAt + (lined ? QuietEveryMs : NewsEveryMs);
             board.InsertRange(0, fresh);
             foreach (News gone in fresh.Where(n => n.kind == "unsaid")) board.RemoveAll(n => n.kind == "chat" && n.id == gone.n);
             if (board.Count > BoardLength) board.RemoveRange(BoardLength, board.Count - BoardLength);
@@ -546,7 +620,8 @@ namespace Astra.Net
 
         private void Hear(WarSign sign)
         {
-            nextWar = clock.Milliseconds + WarEveryMs;
+            warAt = clock.Milliseconds;
+            nextWar = warAt + (lined ? QuietEveryMs : WarEveryMs);
             // the town knows more about it: it is asked for at once when something has happened
             if (sign.state != Membership.war || sign.attacksLeft != Membership.attacksLeft) LookSoon();
             bool same = War != null && War.state == sign.state && War.stars == sign.stars && War.theirs == sign.theirs;
@@ -651,13 +726,25 @@ namespace Astra.Net
             await Send();
         }
 
+        /// <summary>The app is going away: a line that nobody can answer on is of no use. The next Tick opens another one.</summary>
+        public void HangUp()
+        {
+            line?.Close();
+            if (lined) Unlined();
+            (nextLine, linePause) = (0, 0);
+        }
+
         /// <summary>The app is put aside: sends what is unsent, if there is anything, and keeps the town for the next start. At once, because nobody knows how long the app will still live; and again with the answer.</summary>
         public async Task Rest()
         {
+            resting = true;
             KeepTown();
-            if (sending == null && unsent.Count == 0) return;
-            await Flush();
-            KeepTown();
+            if (sending != null || unsent.Count > 0)
+            {
+                await Flush();
+                KeepTown();
+            }
+            if (resting) HangUp(); // unless the game goes on already
         }
 
         /// <summary>aside: only the board or the war is due. The town comes along if it soon will be.</summary>
@@ -676,7 +763,7 @@ namespace Astra.Net
             {
                 if (signInAgain) await Connect();
                 List<PlayerAction> batch = unsent.GetRange(0, Math.Min(unsent.Count, Content.rules.maxBatch));
-                long soon = clock.Milliseconds + TogetherMs, of = boardOf;
+                long soon = clock.Milliseconds + (lined ? QuietEveryMs / 2 : TogetherMs), of = boardOf; // with a line nothing is urgent, so the looks find together
                 bool all = batch.Count == unsent.Count;
                 town = !aside || batch.Count > 0 || soon >= nextSend;
                 Look look = new() { town = town, war = WarDue(soon), news = NewsDue(soon) ? board.Count == 0 ? 0 : board[0].id : -1 };
@@ -835,7 +922,7 @@ namespace Astra.Net
             if (State != Connection.Retrying) // whatever brought it, it is new
             {
                 lookedAt = clock.Milliseconds;
-                nextLook = lookedAt + (h.raidedUntil > 0 ? RaidedEveryMs : quiet ? QuietEveryMs : h.membership == null ? AloneEveryMs : LookEveryMs);
+                nextLook = lookedAt + (lined ? QuietEveryMs : h.raidedUntil > 0 ? RaidedEveryMs : quiet ? QuietEveryMs : h.membership == null ? AloneEveryMs : LookEveryMs);
                 nextSend = unsent.Count > 0 ? Math.Min(nextLook, SendDue) : nextLook;
             }
             if (confirmed != null && h.revision < confirmed.revision) return;
@@ -1218,7 +1305,8 @@ namespace Astra.Net
             if (method == "POST" && !path.EndsWith("/orders")) headers["Town"] = mark ?? "none";
             bool again = method == "GET" && looks.ContainsKey(path);
             if (again) headers["Has"] = looks[path].sum;
-            HttpReply reply = await transport.Send(method, path, text, headers);
+            HttpReply reply = (Lined && method == "POST" ? await line.Ask(path, text, headers.TryGetValue("Town", out string named) ? named : "none") : null)
+                ?? await transport.Send(method, path, text, headers); // what the line does not carry, or had not brought through: a repeat changes nothing
             if (State == Connection.Stopped) throw new RequestFailed(RequestFailed.NoAnswer); // too late
             if (reply.status == 304 && again && looks.TryGetValue(path, out (string sum, string text) had)) return had.text; // still the same
             if (reply.status >= 200 && reply.status < 300)
@@ -1253,6 +1341,7 @@ namespace Astra.Net
         {
             if (State == s || State == Connection.Stopped) return;
             State = s;
+            if (s is not (Connection.Online or Connection.Retrying or Connection.Connecting)) line?.Close();
             if (s is not (Connection.Retrying or Connection.Connecting or Connection.Offline)) outSince = 0;
             Changed?.Invoke();
         }

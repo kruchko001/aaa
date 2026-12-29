@@ -45,7 +45,7 @@ class KeepTest extends OnServer {
     /** Battles of a World War that is still being fought are never in danger. */
     @Test
     void nothingIsKeptForLessThanAWeek() {
-        assertEquals(7, new AstraServer.Settings(0, false, 0, 0, 0, 0, 0, 0, true, 1, "", null, null, null, null).keepDays());
+        assertEquals(7, new AstraServer.Settings(0, false, 0, 0, 0, 0, 0, 0, true, 1, true, "", null, null, null, null).keepDays());
         assertEquals(30, settings.keepDays());
     }
 

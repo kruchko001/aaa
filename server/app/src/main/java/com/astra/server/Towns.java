@@ -70,13 +70,15 @@ public class Towns {
     private final Watch watch;
     private final Clock clock;
     private final TransactionTemplate together;
+    private final Bell bell;
     private final Boards boards;
     private final Crowd crowd;
     private final Stored stored;
     private final Around around;
 
     Towns(JdbcClient db, Json json, VillageRules rules, Content content, Live live, Seasons seasons, Watch watch, Clock clock,
-          TransactionTemplate together, Boards boards, Crowd crowd, Stored stored, Around around) {
+          TransactionTemplate together, Boards boards, Crowd crowd, Stored stored, Around around, Bell bell) {
+        this.bell = bell;
         this.db = db;
         this.json = json;
         this.rules = rules;
@@ -199,21 +201,36 @@ public class Towns {
      * this moment: whoever looks for an opponent has a town of their own locked and never waits for another one.
      */
     boolean hold(long town, long by, long until, long now) {
-        return db.sql("SELECT account_id FROM village WHERE account_id = ? AND shield_until <= ? AND raided_until <= ? FOR UPDATE SKIP LOCKED").params(town, now, now)
+        boolean held = db.sql("SELECT account_id FROM village WHERE account_id = ? AND shield_until <= ? AND raided_until <= ? FOR UPDATE SKIP LOCKED").params(town, now, now)
                 .query(Long.class).optional().isPresent()
                 && db.sql("UPDATE village SET raided_until = ?, held_by = ?, scouted = TRUE WHERE account_id = ?").params(until, by, town).update() > 0;
+        if (held) {
+            bell.town(town);
+        }
+        return held;
     }
 
     /** Whoever scouted it is gone. If its row is needed elsewhere at this moment, the time simply runs out. */
     void release(long town, long by) {
         if (db.sql("SELECT account_id FROM village WHERE account_id = ? AND held_by = ? AND scouted FOR UPDATE SKIP LOCKED").params(town, by).query(Long.class).optional().isPresent()) {
             db.sql("UPDATE village SET raided_until = 0, held_by = 0, scouted = FALSE WHERE account_id = ?").param(town).update();
+            bell.town(town);
         }
+    }
+
+    /** Writes a town down that somebody else has changed, and tells its owner. */
+    void saveTheirs(Held h) {
+        save(h);
+        bell.town(h.id);
+    }
+
+    void tell(long account) {
+        bell.town(account);
     }
 
     /** Something outside the town has changed. Devices take an answer only if its revision is not older. */
     void touch(long account) {
-        save(lock(account));
+        saveTheirs(lock(account));
     }
 
     /** What this player's alliance means for the town, or null. */

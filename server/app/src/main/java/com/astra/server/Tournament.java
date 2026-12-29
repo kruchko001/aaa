@@ -25,8 +25,10 @@ public class Tournament {
     private final Seasons seasons;
     private final Glory ladder;
     private final Clock clock;
+    private final Bell bell;
 
-    Tournament(JdbcClient db, Content content, Seasons seasons, Clock clock) {
+    Tournament(JdbcClient db, Content content, Seasons seasons, Clock clock, Bell bell) {
+        this.bell = bell;
         this.db = db;
         this.def = content.alliances.tournament;
         this.seasons = seasons;
@@ -45,6 +47,7 @@ public class Tournament {
 
     private void news(long alliance, long now, String kind, int star) {
         db.sql("INSERT INTO alliance_news (alliance_id, at, kind, who, other, n) VALUES (?, ?, ?, '', '', ?)").params(alliance, now, kind, star).update();
+        bell.alliance(alliance, Bell.BOARD);
     }
 
     // ------------------------------------------------------------------ gauntlets

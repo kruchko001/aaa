@@ -35,7 +35,7 @@ connects the players. Astra is built the same way:
 | Battle | Steps of 0.13 seconds. A replay is computed again from the first state, a seed and the orders | [The battle](#the-battle-c10) |
 | Pictures and sound | They show what the rules have decided and cannot change it. They are installed with the app and never come from the server | `TownView`, `BattleView`, [The OBB file](#pictures-and-sounds-in-a-file-of-their-own-obb) |
 | Actions | They appear at once and are sent soon after, several together | [Saving](#saving-c14) |
-| Regular questions | No permanent connection. The town every 30 seconds (60 without an alliance), with the war and the messages; those every 20 and 10 seconds while the player looks at them. Only what has changed comes back | [The rhythm](#the-rhythm) |
+| Regular questions | A line stays open beside HTTP, and the server rings on it when others have done something; the app then asks for it. Without a line it asks by itself: the town every 30 seconds (60 without an alliance), with the war and the messages; those every 20 and 10 seconds while the player looks at them. Only what has changed comes back | [The line](#the-line-lines-bell-socketline), [The rhythm](#the-rhythm) |
 | Attacks | On a stored copy of the other town. The phone computes the battle and reports it | [Who decides](#who-decides-c15) |
 | Serious errors | The game stops and loads the town from the server | [Serious errors](#serious-errors) |
 
@@ -573,7 +573,8 @@ fly where it hits. Below 80 % the tower burns, and when nothing is left of it, r
 
 ### The rhythm
 
-While the town is on the screen the app asks by itself (`GameClient.Tick`). In a battle it only sends orders.
+While the town is on the screen the app asks by itself (`GameClient.Tick`). In a battle it only sends orders. With an open line it asks when the bell rings, and otherwise every 90 seconds for everything
+together, in case a ring got lost. This is how it asks without one:
 
 | What | At home | With the window of the alliance or the war open | Nobody has touched the phone for a minute |
 |---|---|---|---|
@@ -591,6 +592,54 @@ While the town is on the screen the app asks by itself (`GameClient.Tick`). In a
 - After 20 minutes without a touch the app stops asking and says so; one tap takes the player back. Its town counts as asleep then and can be attacked.
 
 The older routes `GET /v1/war/sign` and `GET /v1/alliance/news` still answer; the app does not use them.
+
+### The line (`Lines`, `Bell`, `SocketLine`)
+
+Since 2026-12-29 the app and the server talk in two ways. The researched game has both too: requests over HTTP as the base, and a WebSocket beside it that a switch of the server turns on.
+
+| | HTTP | The line (WebSocket, `/v1/line`) |
+|---|---|---|
+| What | signing in, game data, everything a window shows, looking for a battle, its start and its end, alliances, rewards | actions, looks at the town, war and board, orders of a battle, and the bell |
+| Who begins | always the app | the app asks, and the server rings |
+| If it is missing | the game cannot go on ([when the connection is lost](#when-the-connection-is-lost)) | HTTP does all of it, in the rhythm above. The player notices only that news comes later |
+
+- **It is no second door.** A line is opened like any request, with the key of the session, and passes the same gate. What comes over it goes through the same code as `POST /v1/actions` and
+  `POST /v1/battles/{id}/orders` and is answered with the same status and the same words (`Lines.java` describes the messages). There is one line for each player; a new one takes the place of the last.
+- **The bell says only where to look**, in one byte: the town, the board, the war. The app then asks as always and gets what has changed. So nobody has to know on the way out what an app already has, a lost
+  ring does no harm, and there is only one way in which a town reaches the phone.
+- **When it rings** (`Bell`): somebody scouts or attacks the town, and when it is over; messages, calls, requests, help, donations, laws and ranks in the alliance; every step and every attack of a World War; the
+  result of a Friendly Challenge; and when another device signs in, so the first one says so at once. Never before the transaction is through, never for whoever did it, and all that happens within 50
+  milliseconds rings once. What has no bell comes with the next look, after 90 seconds at the latest: letters to everybody, the beginning of an event, a friend who has reached an age.
+- **It rings once until the app has looked.** The app looks at most once in a second, and at the board every ten seconds and at the war every twenty unless the player has them open.
+- **Nothing is lost when it breaks.** The research describes a mistake of the other game: a message counted as sent although the socket was not ready, and then took no other way (HZ-16). Here an action counts as
+  sent only when the server has answered it. If the line breaks the same request goes out over HTTP at once; its numbers make a repeat harmless. If no answer comes within 5 seconds the line is given up.
+  `LineTests.HoweverOftenItBreaksNothingIsLostOrDoubled` loses requests, answers and lines at random.
+- **A new line** is tried after 2 seconds, then after twice as long, up to 10 minutes, and never by all apps in the same moment. Where a network lets no WebSocket through, that is all it costs.
+- When the app is put aside it hangs up. The server gives up a line on which nothing was said for 200 seconds.
+- **Several servers.** Nobody knows which server has the line to a player. So a server that is not alone also writes its rings into the table `ring`, and each looks there twice a second (`V19__bells.sql`). They
+  find out by themselves whether there are others. The entrance has to pass a WebSocket on; `server/entrance.conf` and `tools/units.py` do.
+- `ASTRA_LINE=false` turns it off for everybody, without a new app. Apps from before know nothing of it and go on as they did: the protocol is still 16.
+
+Measured on 2026-12-29 with 12,000 players at once for 40 seconds, after all had signed in: 100,000 towns, seven players in ten in an alliance with eleven others who are there, one server with 3 cores, MySQL
+with 4, on a computer with 16 cores that had other work as well. Each player acts every 20 seconds, writes to the alliance every five minutes and fights every ten.
+
+| | HTTP alone | With the line |
+|---|---|---|
+| half of the messages reach an ally after | 18.9 s | 0.12 s |
+| requests and answers with their headers, a second | 369 KB | 246 KB |
+| requests a second / rings a second | 941 / none | 1,193 / 241 |
+| half of the actions answered in / 95 % | 36 / 85 ms | 35 / 91 ms |
+| cores in use: server / MySQL | 2.21 / 0.59 | 2.43 / 0.63 |
+| memory of the server | 0.9 GB | 1.3 GB |
+
+So the line is quicker and carries a third less, and costs the server a tenth more work, because allies look when it rings. All 12,000 lines stayed open. Whoever is in a battle hears of the rest after it. Bytes are counted
+without those of TCP and TLS. A line that is silent takes 16 KB of the server's memory and an HTTP connection 7 KB. With Tomcat's own buffers of 8 KB it was 50 and 19 KB, and with them the first try with 12,000 lines ended
+because 2 GB were not enough (`AstraServer.LINE_BUFFER`, `smallBuffers`).
+
+Tried on 2026-12-29 with the app itself in an Android emulator, two servers on one database and `server/entrance.conf` before them. An ally writes on the other server: the phone shows it within about a second.
+The server with the line stops: three seconds later the app has a line to the other one. It is killed in the middle of a battle: the battle goes on and counts, with the same result on both sides. Aside and back:
+the line closes and opens. `ASTRA_LINE=false`: the app plays over HTTP and shows the message with its next look. The same line over TLS (`wss`), with a certificate made for the trial. Not tried: a real phone, and networks
+of phone companies, whose proxies may let no WebSocket through; then it is HTTP alone.
 
 ### Only what has changed
 

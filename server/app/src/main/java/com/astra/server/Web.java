@@ -449,18 +449,27 @@ public final class Web {
             }
             String token = header.substring(7);
             Accounts.Session session = path.equals(ACTIONS) || ORDERS.matcher(path).matches() ? accounts.suppose(token) : accounts.require(token);
+            request.setAttribute(ACCOUNT, session.account());
+            request.setAttribute(TOKEN, token);
+            admit(session, path, ANY_CONTENT.matcher(path).matches());
+            return true;
+        }
+
+        private void admit(Accounts.Session session, String path, boolean anyContent) {
             checkProtocol(session.protocol());
-            long account = session.account();
-            if (!limits.take(account)) {
-                watch.note(account, Watch.FLOOD, path.substring(0, Math.min(100, path.length())));
+            if (!limits.take(session.account())) {
+                watch.note(session.account(), Watch.FLOOD, path.substring(0, Math.min(100, path.length())));
                 throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "TOO_MANY");
             }
-            request.setAttribute(ACCOUNT, account);
-            request.setAttribute(TOKEN, token);
-            if (!content.version.equals(session.content()) && !ANY_CONTENT.matcher(path).matches()) {
+            if (!anyContent && !content.version.equals(session.content())) {
                 throw ApiException.conflict("CONTENT_STALE");
             }
-            return true;
+        }
+
+        /** What comes over a line that is open already: actions and looks, or orders. Both prove themselves whose they are. */
+        void admit(String token, boolean orders) {
+            doors.pause(orders);
+            admit(accounts.suppose(token), Lines.PATH, orders);
         }
 
         @Override
@@ -477,6 +486,18 @@ public final class Web {
         private static final Logger LOG = LoggerFactory.getLogger(Failures.class);
         /** MySQL: an option forbids it (super_read_only), it is being shut down, or it is in the read-only mode. */
         private static final Set<Integer> READ_ONLY = Set.of(1290, 1053, 1836);
+
+        /** For answers that do not go out over HTTP. */
+        ResponseEntity<Api.Failure> of(Exception e) {
+            return switch (e) {
+                case ApiException a -> refused(a);
+                case PessimisticLockingFailureException p -> busy(p);
+                case CannotGetJdbcConnectionException c -> busy(c);
+                case CannotCreateTransactionException c -> busy(c);
+                case com.fasterxml.jackson.core.JsonProcessingException j -> unreadable(j);
+                default -> other(e);
+            };
+        }
 
         @ExceptionHandler
         ResponseEntity<Api.Failure> refused(ApiException e) {

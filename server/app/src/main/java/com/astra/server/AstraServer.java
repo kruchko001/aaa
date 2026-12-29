@@ -13,6 +13,8 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
+import org.springframework.boot.web.embedded.tomcat.TomcatServletWebServerFactory;
+import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
@@ -20,12 +22,16 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @EnableScheduling
 @ConfigurationPropertiesScan
 public class AstraServer {
+    /** Three of them for every line, and Tomcat reads their size once, from here. What is longer comes and goes in parts. */
+    static final int LINE_BUFFER = 1024;
+
     public static void main(String[] args) {
+        System.setProperty("org.apache.tomcat.websocket.DEFAULT_BUFFER_SIZE", "" + LINE_BUFFER);
         SpringApplication.run(AstraServer.class, args);
     }
 
     @ConfigurationProperties("astra")
-    public record Settings(int minProtocol, boolean paceCheck, long sweepMs, int townMemoryMb, int rowMemoryMb, long rememberMs, long gatherMs, long boardMs, boolean seenAtOnce, int keepDays, String contentFile, War war, Limit limit, Region region, Unit unit) {
+    public record Settings(int minProtocol, boolean paceCheck, long sweepMs, int townMemoryMb, int rowMemoryMb, long rememberMs, long gatherMs, long boardMs, boolean seenAtOnce, int keepDays, boolean line, String contentFile, War war, Limit limit, Region region, Unit unit) {
         /** A World War counts its battles when it ends, and nothing may leave before that. */
         private static final int KEPT_AT_LEAST = 7;
 
@@ -62,6 +68,15 @@ public class AstraServer {
     @Bean
     Jackson2ObjectMapperBuilderCustomizer shorter() {
         return b -> b.mixIn(Content.PlacedDef.class, Seldom.class).mixIn(BattleRecord.StructureStat.class, Seldom.class);
+    }
+
+    /** Most requests have 300 bytes and most answers less. With Tomcat's own 8 KB each way, 24,000 connections that wait would hold 400 MB. */
+    @Bean
+    WebServerFactoryCustomizer<TomcatServletWebServerFactory> smallBuffers() {
+        return tomcat -> tomcat.addConnectorCustomizers(c -> {
+            c.setProperty("socket.appReadBufSize", "2048");
+            c.setProperty("socket.appWriteBufSize", "2048");
+        });
     }
 
     @Bean

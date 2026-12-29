@@ -470,7 +470,7 @@ public class Battles {
             other.raidedUntil = deadline;
             other.heldBy = account;
             other.scouted = false;
-            towns.save(other);
+            towns.saveTheirs(other);
         }
         rules.settle(me.village, now);
         if (b.kind.equals(STRIKE)) {
@@ -746,7 +746,7 @@ public class Battles {
         if (both[1] != null) {
             both[1].raidedUntil = 0;
             both[1].heldBy = 0;
-            towns.save(both[1]);
+            towns.saveTheirs(both[1]);
         }
         if (!b.kind.equals(STRIKE) && !b.kind.equals(FRIENDLY)) {
             BattleResult untouched = new BattleResult();
@@ -854,7 +854,7 @@ public class Battles {
             stolen.putAll(loot);
             stolen.putAll(raids.plunder(other.village, battle, loot, now)); // of materials more is lost than anybody carries off
             rules.goods.served(other.village, false, now);
-            towns.save(other);
+            towns.saveTheirs(other);
             towns.book(other.id, b.id, "raided", stolen, -1, now);
         } else if (b.kind.equals(STRIKE) && b.host != null && result.stars == 0 && !strikeAwarded(b.host, now)) {
             award.put(Goods.CROWNS, (long) content.daily.strikes.perfect);
@@ -953,6 +953,9 @@ public class Battles {
                 UPDATE battle SET state = 'settled', settled_at = ?, outcome = ?, stars = ?, percent = ?, client_agreed = ?, award = ?, orders = ?
                 WHERE id = ?""")
                 .params(now, json.write(outcome), result.stars, result.percent, agreed, award.isEmpty() ? null : json.write(award), Packed.keepList(json.write(all.orders)), b.id).update();
+        if (b.host != null && (b.kind.equals(FRIENDLY) || !award.isEmpty())) {
+            towns.tell(b.host);
+        }
         if (change != 0 || theirs != 0) {
             Alliances.note(db, Stream.of(me.alliance, other.alliance).filter(Objects::nonNull).distinct().sorted().toList());
         }

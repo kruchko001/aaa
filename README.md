@@ -7,7 +7,7 @@ daily goals that never stop. In English, German, French and Spanish. Unity clien
 | Folder | What it is |
 |---|---|
 | `client/` | Unity project (6000.3.31f1). `Assets/Astra/Core` and `Art` are free of the engine, `Game` is what needs Unity |
-| `server/` | Java 21, Spring Boot. `core` holds the rules and the battle, `app` holds HTTP, MySQL and matchmaking |
+| `server/` | Java 21, Spring Boot. `core` holds the rules and the battle, `app` holds HTTP and the WebSocket beside it, MySQL and matchmaking |
 | `content/` | All names and numbers of the game: `build_content.py`, `campaign.py` for the campaign, `agequests.py` for the quests of each age, `library.py`, `university.py`, `council.py`, `museum.py` and `manufactory.py` for the ladders of the same names, `land.py` for the land between the buildings, `systems.py` for laws, expeditions, daily goals, events and seasons, `encyclopedia.py` for what the app explains, `preview.py` to see which events come when, and `words/` with the names in other languages |
 | `golden/` | Recorded battles, town actions and changes of documents which Java and C# must both reproduce exactly |
 | `tools/` | Test scripts, .NET projects that test the client without Unity, the art importer, and `twin.py`, which writes the C# copy of the rules |
@@ -70,12 +70,13 @@ Settings in `.env`:
 | `ASTRA_DB_POOL` | lines from one server to the database | 32 |
 | `ASTRA_DB_CONNECTIONS` | lines the database accepts. More than servers times `ASTRA_DB_POOL` | 600 |
 | `ASTRA_DB_LOG_SECONDS` | MySQL keeps its binary log for so long. Copies for a moment between two backups need it | 259200 (3 days) |
+| `ASTRA_LINE` | `false` turns the WebSocket off: the apps then ask every 30 to 90 seconds and hear of news later ([how](docs/ARCHITECTURE.md#the-line-lines-bell-socketline)) | true |
 | `ASTRA_KEEP_DAYS` | battles with their replays, World Wars and bookings leave so many days after they were over, 7 at least | 30 |
 | `ASTRA_TOWN_MEMORY_MB` | memory of one server for the towns of the players who are there: 12 KB for each player | 192 |
 | `ASTRA_JAVA_OPTIONS` | options for Java, for example `-Xmx4g`. Without it the server may take 70 % of the memory | |
 | `ASTRA_SERVERS` | how many servers `docker-compose.many.yml` starts | 2 |
 
-Without Docker, `ASTRA_CONNECTIONS` (100000) says how many connections one server keeps open, one for every player who is there. The system must allow as many open files (`ulimit -n`).
+Without Docker, `ASTRA_CONNECTIONS` (100000) says how many connections one server keeps open, two for every player who is there: the line, and one for HTTP. The system must allow as many open files (`ulimit -n`).
 
 Several servers behind one entrance, on one database:
 

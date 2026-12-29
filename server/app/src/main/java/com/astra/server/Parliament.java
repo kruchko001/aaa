@@ -173,7 +173,7 @@ public class Parliament {
         if (same) {
             rules.laws.shorten(other.village, o.kind, o.building, o.minutes * MINUTE, now);
             ends = rules.laws.workEnds(other.village, o.kind, o.building);
-            towns.save(other);
+            towns.saveTheirs(other);
         }
         if (!same || o.helpers == 1 || ends <= now) {
             db.sql("DELETE FROM help WHERE id = ?").param(request).update();

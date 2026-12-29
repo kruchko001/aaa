@@ -35,7 +35,7 @@ class Lean extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getRequestURI();
-        return !path.startsWith("/v1/") || path.startsWith("/v1/content/") || path.startsWith("/v1/words/");
+        return !path.startsWith("/v1/") || path.equals(Lines.PATH) || path.startsWith("/v1/content/") || path.startsWith("/v1/words/");
     }
 
     @Override

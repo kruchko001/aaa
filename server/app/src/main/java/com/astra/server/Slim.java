@@ -67,9 +67,11 @@ class Slim implements ResponseBodyAdvice<Object> {
                                   ServerHttpResponse response) {
         String has = request.getHeaders().getFirst(HEADER);
         Object account = request instanceof ServletServerHttpRequest r ? r.getServletRequest().getAttribute(Web.ACCOUNT) : null;
-        if (has == null || !(account instanceof Long id)) {
-            return body;
-        }
+        return has == null || !(account instanceof Long id) ? body : slim(body, id, has);
+    }
+
+    /** The same answer without what the device has already. */
+    Object slim(Object body, long id, String has) {
         if (body instanceof Api.Town town) {
             return slim(id, town, has);
         }

@@ -46,6 +46,9 @@ public class Alliances {
     private static final long CHAT_WITHIN_MS = 20_000;
     private static final String ROW = "id, name, emblem, doors, min_rating, xp, members, glory, wins, medals, motto, language";
 
+    /** After these every ally's town has something else to say of the alliance: calls, requests, letters, laws, standing, its name. */
+    private static final java.util.Set<String> COUNTED = java.util.Set.of("leave", "mail", "call", "send", "law", "askHelp", "help", "accept", "refuse", "edit", "raise", "lower", "handover");
+
     private record Place(long alliance, int standing) {}
 
     private final JdbcClient db;
@@ -60,13 +63,15 @@ public class Alliances {
     private final AllianceDef alliances;
     private final Clock clock;
     private final Boards boards;
+    private final Bell bell;
     private final Crowd crowd;
     private final Numbers numbers;
 
     private final Coach<Asked, List<Api.News>> board;
 
     Alliances(JdbcClient db, Towns towns, Wars wars, Neighbours neighbours, Parliament parliament, Tournament tournament, Letters letters, VillageRules rules, Content content,
-              Clock clock, Boards boards, Crowd crowd, Numbers numbers, AstraServer.Settings settings) {
+              Clock clock, Boards boards, Crowd crowd, Numbers numbers, Bell bell, AstraServer.Settings settings) {
+        this.bell = bell;
         this.db = db;
         this.towns = towns;
         this.wars = wars;
@@ -93,11 +98,13 @@ public class Alliances {
             return;
         }
         long now = clock.millis();
-        switch (verb) {
-            case "found" -> found(account, q, now);
-            case "join" -> join(account, q.target(), now);
-            default -> asMember(account, verb, q, now);
-        }
+        bell.by(account, () -> {
+            switch (verb) {
+                case "found" -> found(account, q, now);
+                case "join" -> join(account, q.target(), now);
+                default -> asMember(account, verb, q, now);
+            }
+        });
     }
 
     private void asMember(long account, String verb, Api.AllianceRequest q, long now) {
@@ -153,6 +160,9 @@ public class Alliances {
                 wars.stopSearch(me.alliance);
             }
             default -> throw ApiException.badRequest();
+        }
+        if (COUNTED.contains(verb)) {
+            bell.alliance(me.alliance, Bell.TOWN);
         }
     }
 
@@ -301,6 +311,7 @@ public class Alliances {
             wars.news(alliance, now, "joined", me.name, "", 0);
         } else {
             db.sql("INSERT IGNORE INTO alliance_ask (alliance_id, account_id, at) VALUES (?, ?, ?)").params(alliance, account, now).update();
+            bell.alliance(alliance, Bell.TOWN); // who may answer it sees that somebody waits
         }
     }
 
@@ -310,6 +321,7 @@ public class Alliances {
         }
         if (yes) {
             enter(alliance, account, ALLY, now);
+            towns.tell(account);
             wars.news(alliance, now, "joined", nameOf(account), by, 0);
         }
     }
@@ -523,6 +535,7 @@ public class Alliances {
         taker.count("received", q.count());
         towns.save(low);
         towns.save(high);
+        towns.tell(q.target());
         db.sql("UPDATE alliance_member SET sent = sent + ? WHERE account_id = ?").params(space, account).update();
         db.sql("UPDATE alliance_member SET call_open = call_open - ?, call_given = JSON_SET(COALESCE(call_given, JSON_OBJECT()), ?, ?) WHERE account_id = ?")
                 .params(space, mine, before + q.count(), q.target()).update();

@@ -40,11 +40,25 @@ UPSTREAM = """
 TAIL = """
     server {
         listen 8090 backlog=8192 reuseport;
-        # An app asks every 10 to 60 seconds and keeps its line open in between.
-        keepalive_timeout 75s;
+        # An app that has no line asks every 10 to 90 seconds and keeps its connection in between.
+        keepalive_timeout 110s;
         keepalive_requests 10000;
         location /actuator/ { return 404; }
         location /inside/ { return 404; }    # only between servers
+        # The line that stays open (docs/ARCHITECTURE.md, "The line"). The app says something every 90 seconds at least.
+        location = /v1/line {
+            proxy_pass http://$unit;
+            proxy_http_version 1.1;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection "upgrade";
+            proxy_set_header Host $host;
+            proxy_set_header Hops "";
+            proxy_set_header Inside-Key "";
+            proxy_connect_timeout 1s;
+            proxy_read_timeout 220s;
+            proxy_send_timeout 30s;
+            proxy_buffer_size 4k;
+        }
         location / {
             proxy_pass http://$unit;
             proxy_http_version 1.1;

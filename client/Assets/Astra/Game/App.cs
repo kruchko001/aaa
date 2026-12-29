@@ -188,7 +188,8 @@ namespace Astra.Game
             PhoneTrial.Look();
             if (PhoneTrial.Mode != null) return new GameClient(new PhoneTrial.Stage(), new PhoneTrial.Slate(), new SteadyClock());
 #endif
-            return new GameClient(new WebTransport(ServerAddress()), new FileStore(), new SteadyClock(), Texts.Language, Aboard);
+            string server = ServerAddress();
+            return new GameClient(new WebTransport(server), new FileStore(), new SteadyClock(), Texts.Language, Aboard, new SocketLine(server));
         }
 
         /// <summary>
@@ -865,7 +866,11 @@ namespace Astra.Game
             if (Client?.Shown == null || asleep || Client.State == Connection.Stopped) return;
             if (paused) Remind();
             else Phone.Forget();
-            if (Fighting) return;
+            if (Fighting)
+            {
+                if (paused) Client.HangUp();
+                return;
+            }
             if (Client.State == Connection.Online || Client.State == Connection.Retrying) _ = paused ? Client.Rest() : Client.Flush();
         }
     }

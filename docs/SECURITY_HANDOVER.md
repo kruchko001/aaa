@@ -7,7 +7,7 @@ general good practice. **Nobody qualified has reviewed it.** Nothing here should
 
 ## The system
 
-A Unity app talks JSON over HTTP to a Java service (Spring Boot), which owns a MySQL database. The service can run several times behind an nginx entrance (`server/entrance.conf`, `docker-compose.many.yml`). No other service, no payments, and
+A Unity app talks JSON over HTTP, and over a WebSocket beside it, to a Java service (Spring Boot), which owns a MySQL database. The service can run several times behind an nginx entrance (`server/entrance.conf`, `docker-compose.many.yml`). No other service, no payments, and
 accounts are anonymous guests with generated names. There are two free texts: the name of an alliance (up to 24 characters), which everybody can see, and since 2026-12-27 the
 **chat inside an alliance** (up to 160 characters). Players may write personal data into it. It can be deleted, reported and hidden, and a writer can be muted, but **nobody moderates
 either unless somebody is named for it**, and there is no filter for words. Messages are deleted after 30 days, complaints after 90. Crowns are a currency of the game that is only won; nothing can be bought for money.
@@ -15,6 +15,7 @@ either unless somebody is named for it**, and there is no filter for words. Mess
 | Where | What |
 |---|---|
 | `server/app/.../Web.java` | all routes, and the gate that checks session, protocol and content version |
+| `server/app/.../Lines.java`, `Bell.java` | the WebSocket `/v1/line`: actions, looks and orders over it pass the same gate as over HTTP, and the server says when to look |
 | `server/app/.../Accounts.java` | guest accounts, sign-in, sessions |
 | `server/app/.../Links.java` | Link Device: codes, and the keys of further devices |
 | `server/app/.../Towns.java` | town actions: numbered, repeatable, applied by the server's own rules |
@@ -128,6 +129,9 @@ or a changed client.
     hashes of its keys. The key and the packages go over plain HTTP: the servers need a private network, or TLS between them. The entrance refuses `/inside/` and removes the headers `Hops` and `Inside-Key`
     (`tools/units.py`). There is one key for all units, and changing it takes a restart of all.
 18. **Notes about a player stay partly behind when a town moves**: `watch` goes along, complaints about the chat and the ledger stay in the old database.
+19. **An open line outlives its session until the next message.** After another sign-in the old device can still notice that something has happened (one byte: town, board or war), but gets nothing: every message
+    is proven like a request, and with the refusal the line is taken from the bell. A line takes the key only in the header, which no web page can set. Each message counts for the limit of the account; how many
+    lines one address opens has to be limited in front, like everything else by address.
 
 ## Questions the research leaves to you
 
