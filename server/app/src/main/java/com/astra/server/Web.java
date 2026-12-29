@@ -4,9 +4,12 @@ import com.astra.content.Content;
 import com.astra.rules.Action;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -472,6 +475,8 @@ public final class Web {
     @RestControllerAdvice
     static class Failures {
         private static final Logger LOG = LoggerFactory.getLogger(Failures.class);
+        /** MySQL: an option forbids it (super_read_only), it is being shut down, or it is in the read-only mode. */
+        private static final Set<Integer> READ_ONLY = Set.of(1290, 1053, 1836);
 
         @ExceptionHandler
         ResponseEntity<Api.Failure> refused(ApiException e) {
@@ -493,6 +498,21 @@ public final class Web {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(new Api.Failure("BUSY"));
         }
 
+        private final AtomicLong told = new AtomicLong(System.nanoTime() - 5_000_000_001L);
+
+        /**
+         * The line to the database broke, or it only reads because another one takes its place. That passes, and it is no fault of the request:
+         * after a few SERVER_ERRORs the app would give up what it has not sent yet.
+         */
+        static boolean databaseAway(Throwable e) {
+            for (int deep = 0; e != null && deep < 20; e = e.getCause(), deep++) {
+                if (e instanceof SQLException s && (READ_ONLY.contains(s.getErrorCode()) || s.getSQLState() != null && s.getSQLState().startsWith("08"))) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         /** What was sent is no JSON, or a number in the address is none, or too long for one. */
         @ExceptionHandler({HttpMessageNotReadableException.class, TypeMismatchException.class})
         ResponseEntity<Api.Failure> unreadable(Exception e) {
@@ -503,6 +523,14 @@ public final class Web {
         ResponseEntity<Api.Failure> other(Exception e) {
             if (e instanceof ErrorResponse known) {
                 return ResponseEntity.status(known.getStatusCode()).body(new Api.Failure("BAD_REQUEST"));
+            }
+            if (databaseAway(e)) {
+                long now = System.nanoTime();
+                long last = told.get();
+                if (now - last > 5_000_000_000L && told.compareAndSet(last, now)) { // one line for thousands of requests
+                    LOG.warn("the database is away or only reads: {}", e.getMessage());
+                }
+                return busy(e);
             }
             LOG.error("request failed", e);
             return ResponseEntity.internalServerError().body(new Api.Failure("SERVER_ERROR"));

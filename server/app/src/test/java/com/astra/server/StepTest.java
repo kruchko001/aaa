@@ -378,4 +378,42 @@ class StepTest extends OnServer {
         h.setBearerAuth(p.token);
         return http.exchange("/v1/actions", HttpMethod.POST, new HttpEntity<>(body, h), byte[].class);
     }
+
+    @Autowired org.testcontainers.containers.MySQLContainer<?> mysql;
+
+    private void onlyReads(boolean yes) throws Exception {
+        try (java.sql.Connection root = java.sql.DriverManager.getConnection(mysql.getJdbcUrl(), "root", mysql.getPassword()); java.sql.Statement s = root.createStatement()) {
+            s.execute(yes ? "SET GLOBAL super_read_only = ON" : "SET GLOBAL read_only = OFF");
+        }
+    }
+
+    /** While another database takes the place of this one it only reads. The app has to try again then, not to give up what it has not sent yet. */
+    @Test
+    void aDatabaseThatOnlyReadsIsBusy() throws Exception {
+        Player p = new Player();
+        assertEquals("OK", p.act(move(p, 20)));
+        assertEquals("OK", p.act(move(p, 21)));
+        Action next = move(p, 22);
+        onlyReads(true);
+        try {
+            for (int i = 0; i < 5; i++) {
+                Reply r = p.post("/v1/actions", Map.of("actions", List.of(next)));
+                assertEquals(503, r.status());
+                assertEquals("BUSY", r.code());
+            }
+            assertEquals(21, at(p));
+            assertNotNull(p.town(), "looking still works");
+        } finally {
+            onlyReads(false);
+        }
+        assertEquals("OK", p.act(again(next)));
+        assertEquals(22, at(p));
+    }
+
+    @Test
+    void aBrokenLineIsNoFaultOfTheRequest() {
+        assertTrue(Web.Failures.databaseAway(new RuntimeException(new java.sql.SQLException("gone", "08S01"))));
+        assertFalse(Web.Failures.databaseAway(new RuntimeException(new java.sql.SQLException("twice", "23000", 1062))));
+        assertFalse(Web.Failures.databaseAway(new IllegalStateException(new java.sql.SQLException())));
+    }
 }

@@ -732,7 +732,19 @@ The research does not say how long the game it describes keeps such things; thes
 
 **How much disk**, calculated: towns and everything around them 5 GB. Battles 7.7 GB for each million, so 230 GB if there are a million a day. The binary log of three days about 80 GB. 500 GB leave room. If there are more battles, make `ASTRA_KEEP_DAYS` smaller.
 
-**Not built:** a second MySQL that takes over when the first one fails (MySQL's own replication does it). For a million towns that is the first thing to add.
+### A second database
+
+`tools/standby.sh` sets up a second MySQL with MySQL's own replication, watches it and lets it take over. How to use it is in the [README](../README.md#a-second-database).
+
+- **Nothing counts before both have it** (semi-synchronous replication). If the second one does not answer for a second, the game goes on without it, and `status` says so; from then on until it is back, a failure of the first one can lose something.
+- **The standby only reads** (`super_read_only`, kept over a new start), so nobody can write into the wrong one.
+- **A person decides to take over, not a program.** With only two databases none of them can know whether the other one is broken or only the line between them, and two that both write would each have other towns.
+- `begin` refuses to overwrite a database that holds towns and is no standby, unless told `--replace`. `takeover` on purpose lets the first one only read, waits until the second one has everything, and takes it back if that does not happen within two minutes.
+- While a database is away or only reads, the server answers `BUSY` and not `SERVER_ERROR` (`Web.Failures.databaseAway`). After four `SERVER_ERROR`s in a row an app gives up the actions it has not sent yet; with `BUSY` it keeps them.
+
+**Tried** on 2026-12-29 with 1,500 towns and simulated players on one computer: the main database was killed during play. All 2,651 numbers a second program had written one after the other and got confirmed were on the standby, and 12 seconds after the
+crash the game ran again, with the commands typed by a script. A switch on purpose took 1.3 seconds, plus the start of the servers. Not tried: two real computers with a network between them, a standby of a million towns, and
+how much longer an action takes when every change has to travel to the other computer first.
 
 ### Many units
 
@@ -781,8 +793,7 @@ With as many requests as 5,000 grown players make, the one core of MySQL was ful
 | servers | about 4 cores in use: two computers with 8, so that one can stop | 150 computers |
 | entrances | | 15 at 100,000 connections each, and some to spare, behind one address |
 
-Before that many players come, it has to be tried with computers of that kind: first one unit with 20,000, then ten. Three things are **not built**: a second database for each unit that takes over if the first one
-fails (MySQL's own replication; without it a broken database stops the 20,000 players of its unit), monitoring, and moving a town by hand to empty a unit.
+Before that many players come, it has to be tried with computers of that kind: first one unit with 20,000, then ten. Every unit needs [a second database](#a-second-database). Two things are **not built**: monitoring, and moving a town by hand to empty a unit.
 
 ### Serious errors
 

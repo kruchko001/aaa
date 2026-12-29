@@ -87,6 +87,27 @@ If one of them stops, the others take over its players. What was measured, and w
     java tools/load/Load.java found 127.0.0.1:8090 players.txt 2000        # founds 2,000 towns
     java tools/load/Load.java play  127.0.0.1:8090 players.txt 2000 60     # plays with them for a minute
 
+### A second database
+
+If the only MySQL breaks, the game stands still, and whatever came after the last backup is lost. A second one on another computer holds the same at every moment and can take over. It needs as much memory and disk as the first.
+
+1. On both computers the same `ASTRA_DB_ROOT_PASSWORD`, `ASTRA_DB_PASSWORD` and `ASTRA_DB_COPY_PASSWORD` in `.env`, and the address in your **private network** as `ASTRA_DB_BIND`. On the second one `ASTRA_DB_ID=2`.
+   Then on each: `docker compose up -d db`. Nobody outside may reach these ports.
+2. In `.env`, `ASTRA_DB_MAIN` and `ASTRA_DB_STANDBY` are the addresses with their ports, for example `10.0.0.5:3316` and `10.0.0.6:3316`.
+3. `tools/standby.sh begin` copies everything. The game goes on meanwhile.
+
+| | |
+|---|---|
+| `tools/standby.sh status` | is the second one up to date? Ends with 1 if not. Let something call it every minute and tell you |
+| `tools/standby.sh takeover` | the second one becomes the main database. After a failure, or on purpose, to work on the first one |
+
+After `takeover` start Astra's servers anew with the new address in `ASTRA_DB_URL`; the script says how. Players stay signed in, and what they did meanwhile waits on their phones.
+**It does not happen by itself:** somebody has to be told and has to decide. **If the first one failed, make sure that it stays off** until `tools/standby.sh begin --replace` has made it the new standby.
+
+A standby is no backup: what is deleted by mistake is deleted in both. Make backups from the standby, so that the game does not notice:
+
+    mysqldump -h 10.0.0.6 -P 3316 -u root -p --single-transaction --routines --triggers --set-gtid-purged=OFF astra | gzip > astra.sql.gz
+
 ### Many units
 
 For 1,000,000 towns and 12,000 players at once **this is not needed**. One database carries only so many players. For many more the game runs in several units, each with a MySQL and servers of its own. Players notice nothing of it. How it works, what was measured and how many computers it takes:

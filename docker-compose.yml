@@ -5,13 +5,17 @@ services:
   db:
     image: mysql:8.4
     # Memory for what is needed again and again: on a computer of its own about 70 % of it. A larger log and smaller entries in the binary log spare the disk.
-    command: ["--innodb-buffer-pool-size=${ASTRA_DB_MEMORY:-1G}", "--innodb-redo-log-capacity=2G", "--binlog-row-image=MINIMAL", "--binlog-expire-logs-seconds=${ASTRA_DB_LOG_SECONDS:-259200}", "--max-connections=${ASTRA_DB_CONNECTIONS:-600}"]
+    # The last line is for a second database that can take over: tools/standby.sh.
+    command: ["--innodb-buffer-pool-size=${ASTRA_DB_MEMORY:-1G}", "--innodb-redo-log-capacity=2G", "--binlog-row-image=MINIMAL", "--binlog-expire-logs-seconds=${ASTRA_DB_LOG_SECONDS:-259200}", "--max-connections=${ASTRA_DB_CONNECTIONS:-600}",
+      "--server-id=${ASTRA_DB_ID:-1}", "--gtid-mode=ON", "--enforce-gtid-consistency=ON", "--plugin-load-add=semisync_source.so;semisync_replica.so;mysql_clone.so"]
     environment:
       MYSQL_DATABASE: astra
       MYSQL_USER: astra
       MYSQL_PASSWORD: ${ASTRA_DB_PASSWORD:?set it in .env}
       MYSQL_ROOT_PASSWORD: ${ASTRA_DB_ROOT_PASSWORD:?set it in .env}
-    ports: ["127.0.0.1:${ASTRA_DB_PORT:-3316}:3306"]
+    ports: ["${ASTRA_DB_BIND:-127.0.0.1}:${ASTRA_DB_PORT:-3316}:3306"]
+    # also after it has copied another database, which it ends with a new start
+    restart: unless-stopped
     volumes: ["db:/var/lib/mysql"]
     healthcheck:
       # over TCP, because the first start of MySQL already answers on the socket before it is ready
@@ -22,7 +26,7 @@ services:
   server:
     build: {context: ., dockerfile: server/Dockerfile}
     environment:
-      ASTRA_DB_URL: jdbc:mysql://db:3306/astra
+      ASTRA_DB_URL: ${ASTRA_DB_URL:-jdbc:mysql://db:3306/astra}
       ASTRA_DB_USER: astra
       ASTRA_DB_PASSWORD: ${ASTRA_DB_PASSWORD:?set it in .env}
       ASTRA_CONTENT: /content/astra-content.json
