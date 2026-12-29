@@ -25,7 +25,14 @@ public class AstraServer {
     }
 
     @ConfigurationProperties("astra")
-    public record Settings(int minProtocol, boolean paceCheck, long sweepMs, int townMemoryMb, int rowMemoryMb, long rememberMs, long gatherMs, long boardMs, boolean seenAtOnce, String contentFile, War war, Limit limit, Region region, Unit unit) {}
+    public record Settings(int minProtocol, boolean paceCheck, long sweepMs, int townMemoryMb, int rowMemoryMb, long rememberMs, long gatherMs, long boardMs, boolean seenAtOnce, int keepDays, String contentFile, War war, Limit limit, Region region, Unit unit) {
+        /** A World War counts its battles when it ends, and nothing may leave before that. */
+        private static final int KEPT_AT_LEAST = 7;
+
+        public Settings {
+            keepDays = Math.max(KEPT_AT_LEAST, keepDays);
+        }
+    }
 
     /** How long the parts of a world war take, and how long an alliance looks for another one before barbarians step in. {@code smaller}: sizes the game does not offer, for tests. */
     public record War(long planningMs, long battleMs, long fallbackMs, List<Integer> smaller) {

@@ -429,9 +429,9 @@ public class Alliances {
                 .params(message, account, s.writer, me.alliance, s.words, s.at, now).update();
     }
 
-    /** What was written is kept for thirty days, and complaints about it for ninety. */
+    /** News are kept for thirty days, what was written as well, and complaints about it for ninety. */
     void tidy(long now) {
-        db.sql("DELETE FROM alliance_news WHERE kind IN ('chat', 'unsaid') AND at < ? LIMIT 5000").param(now - 30 * DAY_MS).update();
+        db.sql("DELETE FROM alliance_news WHERE at < ? ORDER BY at LIMIT 5000").param(now - 30 * DAY_MS).update();
         db.sql("DELETE FROM chat_report WHERE at < ? LIMIT 5000").param(now - 90 * DAY_MS).update();
     }
 

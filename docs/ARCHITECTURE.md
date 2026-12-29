@@ -547,7 +547,7 @@ fly where it hits. Below 80 % the tower burns, and when nothing is left of it, r
   phone's word has limits: no step is older than the last time the town was written, than the step before it, or than 3 minutes, and none lies in the future. Without `ago` a step counts as done now, so apps from before still work.
 - Unsent actions are kept on the device and survive the end of the app.
 - One device at a time. A second sign-in ends the first session, and the first device says so.
-- Town state is one JSON document per player. Everything that is not an ordinary action of the town is also booked in `ledger`.
+- Town state is one JSON document per player. Everything that is not an ordinary action of the town is also booked in `ledger` and stays there for 30 days.
 - Progress is worked out from start times and server time. The clock of the device is never used.
 - Town documents carry `SCHEMA` 10. Older ones are read and brought up to date: `OldNames` knows how everything was called up to schema 4, and pays back what a newer
   version has taken away. **Protocol 16 (2026-12-29)** came with the documentation of the research: buildings have their real sizes, prices are the
@@ -693,9 +693,50 @@ With few players an action waits some milliseconds longer than before, for other
 
 **The limit is the one database.** Servers can be added, but all of them ask the same MySQL. More memory and cores for it come first (`ASTRA_DB_MEMORY`). After that come more units.
 
+### A million towns
+
+Astra is laid out for **1,000,000 towns and about 12,000 players at the same time** (2026-12-29). One MySQL and one server carry that; units are not needed for it.
+
+**Measured** on 2026-12-29 with `tools/load/Load.java`: 1,000,000 towns of all ages, 350,000 of them in 7,000 alliances, 2,000,000 battles of the last 60 days, and 12,000 simulated players who asked as often as the app does.
+MySQL had at most 4 cores and 9 GB, the server 3 cores and 3 GB. Database, server and the simulated players were on one computer with 16 cores that was also busy with other work.
+
+| 12,000 players, after the rush of the beginning | Before | Now |
+|---|---|---|
+| MySQL / server, cores in use | 0.78 / 1.63 | 0.55 / 1.55 |
+| pages MySQL looked at in 47 seconds | 21.4 million | 3.4 million |
+| clean-up of battles, every 15 seconds | 3.6 s, and longer with every day | does not show |
+| half of the actions answered in | 31 ms | 33 ms |
+| requests in a second | 676 | 683 |
+| errors of the server | 0 | 0 |
+| one battle on the disk, with 40 orders | 16.9 KB | 7.7 KB |
+
+When all 12,000 sign in within 20 seconds, the server is short of processor time, and some wait up to 24 seconds. That is no ordinary case: whoever plays keeps the session when the server starts again. Of the simulated players,
+4 to 32 in a run gave up, before and after. About half of the searches ended with "no army", because the simulated players do not train new troops, so real players will fight more battles than these did. Nobody has tried this with real phones.
+
+**What is kept, and for how long.** Whatever is written down leaves again one day (`Sweeper`), so the database stops growing. It goes in portions, so that nobody waits for it:
+
+| What | Leaves after |
+|---|---|
+| battles with their replays, World Wars that have been paid out, bookings in `ledger` | 30 days (`ASTRA_KEEP_DAYS`); World Wars a day later |
+| news and messages of an alliance | 30 days; complaints 90 |
+| live events with everybody's points, letters | 30 days after the last day to claim |
+| answers in `action_log` | 14 days |
+| the ranks of a season | when the season after the next one begins |
+
+The research does not say how long the game it describes keeps such things; these are Astra's own numbers. Battles used to stay for ever without their replay, and bookings, wars and news for ever as they were.
+
+- **A battle is packed harder than a town** (`Packed.keep`), because it is written once and stays for weeks. Its orders are packed when it is over. A battle took a page of the disk of its own before, now two or three share one.
+- **One booking is one row** in `ledger`, with everything that changed hands in `amounts`, instead of one row for each kind of goods.
+- `V18__nothing_grows_for_ever.sql` brings an older database there. With a million towns, 2 million battles and 5 million bookings it took 2.5 minutes, and the server does not answer meanwhile. Make a backup before. Afterwards the
+  server clears away what is too old; 1 million battles took a few minutes.
+
+**How much disk**, calculated: towns and everything around them 5 GB. Battles 7.7 GB for each million, so 230 GB if there are a million a day. The binary log of three days about 80 GB. 500 GB leave room. If there are more battles, make `ASTRA_KEEP_DAYS` smaller.
+
+**Not built:** a second MySQL that takes over when the first one fails (MySQL's own replication does it). For a million towns that is the first thing to add.
+
 ### Many units
 
-The goal is **1,500,000 players at the same time** (2026-12-28). No single database carries that, so the players are spread over **units**. Each unit is a whole Astra with a MySQL of its own and one or more
+Only for far more players than [a million towns](#a-million-towns) bring. It was built when the goal was **1,500,000 players at the same time** (2026-12-28). No single database carries that, so the players are spread over **units**. Each unit is a whole Astra with a MySQL of its own and one or more
 servers. Raids, alliances and World Wars happen inside a unit, so none of them ever needs two databases. A second unit adds as much room as the first one has. The research says nothing about how the servers of
 the game it describes are divided; this is Astra's own.
 
@@ -1114,6 +1155,7 @@ These are Astra's own, and the first to look at when something feels wrong in a 
 - **Trade and gifts**: the days, prices and offers of Marco Polo, what is in the chests of daily goals, story, World War, Strikes, leagues, events and tournaments where no list is known, what a
   Museum chest holds, what a sold Artifact brings, and the price of an extra Strike.
 - **Leagues and search**: Medals won and lost, their limits for each league, how far apart opponents may be, seasons and events.
+- **How long things are kept**: battles, wars and news for 30 days, see [A million towns](#a-million-towns).
 - **War**: how strong a War Base is (`WarBase`, 54 steps after its age and its defenses), that an attack carries off half of what lies there, how much Glory is at stake beside the fixed part, one new star for each gauntlet,
   and how long peace stays hidden.
 - **Battle**: what an attacker of each kind brings out (`hosts` in `content/build_content.py` gives reach and pause where the research gives none).

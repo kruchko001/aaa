@@ -112,7 +112,7 @@ class SlimTest extends OnServer {
 
     @Test
     void theMemoryHasAnEnd() {
-        Slim small = new Slim(json, new AstraServer.Settings(8, false, 0, 1, 0, 0, 0, 0, true, "", null, null, null, null));
+        Slim small = new Slim(json, new AstraServer.Settings(8, false, 0, 1, 0, 0, 0, 0, true, 30, "", null, null, null, null));
         for (int account = 64; account <= 192; account += 64) { // these share a part of the memory
             small.remember(account, "m", new byte[6_000]);
             small.remembered(64, "m"); // is needed again and again

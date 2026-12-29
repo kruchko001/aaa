@@ -104,6 +104,11 @@ public class Json {
         return Packed.pack(bytes(value));
     }
 
+    /** For what is written once and kept for weeks. */
+    byte[] keep(Object value) {
+        return Packed.keep(bytes(value));
+    }
+
     /** A town out of its parts. {@code schema} is the one it was written with. */
     Village village(JsonNode town, int schema) {
         try {

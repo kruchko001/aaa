@@ -232,8 +232,8 @@ class RaidTest extends OnServer {
         assertEquals(done.get("stolen"), entry.get("loot"));
         assertEquals(r[0].id, entry.get("rival").asLong());
         assertEquals(d.id, log(r[0]).get(0).get("rival").asLong());
-        assertEquals(-20 * content.rules.raid.goods / 100, db.sql("SELECT amount FROM ledger WHERE battle_id = ? AND reason = 'raided' AND resource = ?")
-                .params(offer.get("battleId").asLong(), good).query(Integer.class).single());
+        assertEquals(-20 * content.rules.raid.goods / 100, db.sql("SELECT JSON_EXTRACT(amounts, CONCAT('$.', ?)) FROM ledger WHERE battle_id = ? AND reason = 'raided'")
+                .params(good, offer.get("battleId").asLong()).query(Integer.class).single());
     }
 
     /** Materials that wait in the Manufactory are lost with it, if the attackers win enough stars; they carry off only part of them. */

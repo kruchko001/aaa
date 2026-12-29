@@ -589,7 +589,7 @@ class WarTest extends OnServer {
             List<String> owned = p.village().bag.keySet().stream().filter(k -> k.startsWith("war-")).toList();
             assertEquals(chest.isEmpty() ? List.of() : List.of(chest), owned);
             if (!chest.isEmpty()) {
-                assertEquals(1, db.sql("SELECT COUNT(*) FROM ledger WHERE account_id = ? AND resource = ?").params(p.id, chest).query(Integer.class).single());
+                assertEquals(1, db.sql("SELECT COUNT(*) FROM ledger WHERE account_id = ? AND JSON_CONTAINS_PATH(amounts, 'one', CONCAT('$.\"', ?, '\"'))").params(p.id, chest).query(Integer.class).single());
                 assertEquals("OK", p.act(p.action("use", chest, 0, 0, 0, 1)));
                 assertFalse(p.village().bag.containsKey(chest));
                 assertEquals("NOTHING_THERE", p.act(p.action("use", chest, 0, 0, 0, 1)));

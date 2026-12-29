@@ -54,15 +54,15 @@ public class Sweeper {
                 LOG.info("settled an abandoned battle");
             }
             battles.tidy();
-            for (int i = 0; i < PER_RUN && battles.tidyAnswers(); i++) {
-                LOG.debug("more old answers");
-            }
             long now = clock.millis();
+            for (BooleanSupplier old : List.<BooleanSupplier>of(battles::tidyOld, battles::tidyBooks, battles::tidyAnswers, wars::tidyOne, live::tidyOne, () -> letters.tidyOne(now))) {
+                for (int i = 0; i < PER_RUN && old.getAsBoolean(); i++) {
+                    LOG.debug("more of long ago");
+                }
+            }
             parliament.tidy(now);
             alliances.tidy(now);
-            live.tidy(now);
             seasons.tidy(now);
-            letters.tidy(now);
             links.tidy(now);
             limits.tidy(now);
             watch.write();

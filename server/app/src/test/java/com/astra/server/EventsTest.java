@@ -216,7 +216,7 @@ class EventsTest extends OnServer {
         assertEquals("NOTHING_THERE", prize(me, "claim", id, "all").code());
         assertTrue(live.turn());
         assertEquals("countdown", event(me, "quick").get("phase").asText(), "the next one of the lane");
-        assertEquals(5, db.sql("SELECT COUNT(DISTINCT resource) FROM ledger WHERE account_id = ? AND reason = 'event' AND amount > 0").param(me.id)
+        assertEquals(5, db.sql("SELECT COUNT(DISTINCT k.what) FROM ledger l JOIN JSON_TABLE(JSON_KEYS(l.amounts), '$[*]' COLUMNS (what VARCHAR(24) PATH '$')) k WHERE l.account_id = ? AND l.reason = 'event' AND JSON_EXTRACT(l.amounts, CONCAT('$.\"', k.what, '\"')) > 0").param(me.id)
                 .query(Integer.class).single(), "food, gold, Crowns, Rubies and the artifact");
     }
 

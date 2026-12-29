@@ -141,7 +141,7 @@ class ChatTest extends OnServer {
     @Autowired Alliances alliances;
 
     @Test
-    void oldMessagesGo() {
+    void oldNewsGo() {
         Player a = alliance(1).get(0);
         ok(write(a, "old"));
         clock.forward(29 * 24 * HOUR);
@@ -149,7 +149,6 @@ class ChatTest extends OnServer {
         clock.forward(2 * 24 * HOUR);
         alliances.tidy(clock.now);
         assertEquals(List.of("new"), board(a).findValuesAsText("words"));
-        assertTrue(board(a).size() > 1, "what has happened stays");
     }
 
     // ------------------------------------------------------------------ who gets in
@@ -210,7 +209,7 @@ class ChatTest extends OnServer {
     }
 
     private Doors doors(String header, String blocked) {
-        return new Doors(db, clock, new AstraServer.Settings(0, true, 0, 0, 0, 0, 0, 0, true, "", null, null, new AstraServer.Region(header, blocked), null));
+        return new Doors(db, clock, new AstraServer.Settings(0, true, 0, 0, 0, 0, 0, 0, true, 30, "", null, null, new AstraServer.Region(header, blocked), null));
     }
 
     private static MockHttpServletRequest from(String region) {

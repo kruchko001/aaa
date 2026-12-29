@@ -181,8 +181,11 @@ public class Live {
         return null;
     }
 
-    void tidy(long now) {
-        db.sql("DELETE FROM live_event WHERE claim_until < ? LIMIT 1").param(now - KEPT_MS).update();
+    /** An event of long ago, first its players in portions: there can be hundreds of thousands. True if there is more. */
+    boolean tidyOne() {
+        Long event = db.sql("SELECT id FROM live_event WHERE claim_until < ? ORDER BY claim_until LIMIT 1").param(clock.millis() - KEPT_MS).query(Long.class).optional().orElse(null);
+        return event != null && (db.sql("DELETE FROM live_player WHERE event_id = ? LIMIT 2000").param(event).update() == 2000
+                || db.sql("DELETE FROM live_event WHERE id = ?").param(event).update() == 1);
     }
 
     // ------------------------------------------------------------------ goals

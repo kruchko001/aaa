@@ -1,6 +1,7 @@
 package com.astra.server;
 
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.zip.DataFormatException;
 import java.util.zip.Deflater;
 import java.util.zip.Inflater;
@@ -12,12 +13,35 @@ import java.util.zip.Inflater;
 final class Packed {
     /** Quick rather than small: what is written with every step of a player is soon written again. */
     private static final int LEVEL = 3;
+    /** For what is written once and kept for weeks: a quarter smaller, for a millisecond more. Higher levels hardly save more. */
+    private static final int KEPT = 6;
+    /** Shorter texts stay as they are. */
+    private static final int SHORT = 200;
     private static final int HEAD = 4;
 
     private Packed() {}
 
     static byte[] pack(byte[] text) {
-        Deflater zip = new Deflater(LEVEL);
+        return pack(text, LEVEL);
+    }
+
+    /** Smaller, but slower. */
+    static byte[] keep(byte[] text) {
+        return pack(text, KEPT);
+    }
+
+    /** A list in JSON that may be packed or not: with a packed one the fourth byte is 0, which no text has. */
+    static byte[] keepList(String text) {
+        byte[] plain = text.getBytes(StandardCharsets.UTF_8);
+        return plain.length < SHORT ? plain : keep(plain);
+    }
+
+    static String list(byte[] kept) {
+        return new String(kept.length > HEAD && kept[HEAD - 1] == 0 ? unpack(kept) : kept, StandardCharsets.UTF_8);
+    }
+
+    private static byte[] pack(byte[] text, int level) {
+        Deflater zip = new Deflater(level);
         try {
             zip.setInput(text);
             zip.finish();

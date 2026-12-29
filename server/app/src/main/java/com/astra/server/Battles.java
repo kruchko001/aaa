@@ -59,7 +59,6 @@ public class Battles {
     private static final long HELD_MS = 30_000;
     private static final long DAY_MS = 86_400_000L;
     /** So long a battle can be watched again. */
-    private static final int REPLAY_DAYS = 30;
     private static final String MISSION = "mission";
     private static final String RAID = "raid";
     private static final String BARBARIAN = "barbarian";
@@ -378,7 +377,7 @@ public class Battles {
         db.sql("""
                 INSERT INTO battle (id, attacker_id, defender_id, host_id, request_id, kind, source, opponent, state, deadline,
                   created_at, record, sim, steps, step_ms, orders) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'offered', ?, ?, ?, ?, ?, ?, '[]')""")
-                .params(id, me.id, defender, host, request.requestId(), kind, source, opponent, deadline, now, json.pack(record), record.simVersion, record.maxTicks, record.tickMs)
+                .params(id, me.id, defender, host, request.requestId(), kind, source, opponent, deadline, now, json.keep(record), record.simVersion, record.maxTicks, record.tickMs)
                 .update();
         return new Api.Offer(id, kind, opponent, deadline, scouted(record), bonus, 0, 0, null, null);
     }
@@ -765,12 +764,21 @@ public class Battles {
         db.sql("UPDATE battle SET state = ?, settled_at = ? WHERE id = ?").params(state, now, b.id).update();
     }
 
-    @Transactional
-    public void tidy() {
-        long now = clock.millis();
-        db.sql("DELETE FROM battle WHERE state = 'offered' AND deadline < ? LIMIT 5000").param(now - 600_000).update();
-        // nobody can call up a replay that has long left the Battle Log; what is left of the battle is counted on
-        db.sql("UPDATE battle SET record = '', orders = '[]', sim = 0 WHERE settled_at < ? AND sim > 0 LIMIT 500").param(now - REPLAY_DAYS * DAY_MS).update();
+    void tidy() {
+        db.sql("DELETE FROM battle WHERE state = 'offered' AND deadline < ? LIMIT 5000").param(clock.millis() - 600_000).update();
+    }
+
+    /** Battles that have been over for so long leave, with their replays. They are by far the most of what the database holds. True if there are more. */
+    boolean tidyOld() {
+        return db.sql("DELETE FROM battle WHERE settled_at < ? ORDER BY settled_at LIMIT 500").param(clock.millis() - settings.keepDays() * DAY_MS).update() == 500;
+    }
+
+    /** Bookings of so long ago. They are numbered in the order of time, so the first ones tell. True if there are more. */
+    boolean tidyBooks() {
+        long before = clock.millis() - settings.keepDays() * DAY_MS;
+        List<Long> first = db.sql("SELECT IF(at < ?, id, 0) FROM ledger ORDER BY id LIMIT 5000").param(before).query(Long.class).list();
+        long last = first.stream().mapToLong(id -> id).max().orElse(0);
+        return last > 0 && db.sql("DELETE FROM ledger WHERE id <= ? AND at < ?").params(last, before).update() == 5000;
     }
 
     /** Answers no device can still be waiting for. True if there are more. */
@@ -942,9 +950,9 @@ public class Battles {
         }
         Api.Outcome outcome = new Api.Outcome(result, banked, firstClear, change, theirs, bonus, warLoot, triumph, goals, other == null ? null : stolen);
         db.sql("""
-                UPDATE battle SET state = 'settled', settled_at = ?, outcome = ?, stars = ?, percent = ?, client_agreed = ?, award = ?
+                UPDATE battle SET state = 'settled', settled_at = ?, outcome = ?, stars = ?, percent = ?, client_agreed = ?, award = ?, orders = ?
                 WHERE id = ?""")
-                .params(now, json.write(outcome), result.stars, result.percent, agreed, award.isEmpty() ? null : json.write(award), b.id).update();
+                .params(now, json.write(outcome), result.stars, result.percent, agreed, award.isEmpty() ? null : json.write(award), Packed.keepList(json.write(all.orders)), b.id).update();
         if (change != 0 || theirs != 0) {
             Alliances.note(db, Stream.of(me.alliance, other.alliance).filter(Objects::nonNull).distinct().sorted().toList());
         }
@@ -1125,7 +1133,7 @@ public class Battles {
                 + " LIMIT 1" + (lock ? " FOR UPDATE" : ""))
                 .params(params).query((r, n) -> new Row(r.getLong(1), r.getLong(2), r.getObject(3, Long.class), r.getString(4), r.getString(5),
                         r.getString(6), r.getString(7), r.getLong(8), r.getLong(9), r.getBytes(10),
-                        r.getString(11), r.getString(12), r.getLong(13), r.getInt(14), r.getInt(15), r.getInt(16), r.getObject(17, Long.class), r.getLong(18),
+                        Packed.list(r.getBytes(11)), r.getString(12), r.getLong(13), r.getInt(14), r.getInt(15), r.getInt(16), r.getObject(17, Long.class), r.getLong(18),
                         r.getInt(19), r.getInt(20), r.getInt(21), r.getInt(22), r.getInt(23))).optional().orElse(null);
     }
 }

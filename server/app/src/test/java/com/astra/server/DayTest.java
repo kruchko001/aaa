@@ -108,7 +108,7 @@ class DayTest extends OnServer {
         Village home = me.village();
         long goal = rules.daily.goals(8).stream().filter(g -> g.id.equals("striker") && home.goalsPaid.contains(g.id)).mapToLong(g -> rules.daily.reward(home, g)).sum();
         assertEquals(before.get("village").get("resources").path("sapphires").asLong() + sapphires + goal, home.amount("sapphires"), "and what the goal of the day pays");
-        assertEquals(sapphires, db.sql("SELECT amount FROM ledger WHERE battle_id = ? AND resource = 'sapphires'").param(id).query(Long.class).single());
+        assertEquals(sapphires, db.sql("SELECT amounts->'$.sapphires' FROM ledger WHERE battle_id = ? AND amounts->'$.sapphires' IS NOT NULL").param(id).query(Long.class).single());
         assertEquals(0, outcome.get("triumph").asInt());
         JsonNode town = done.get("town");
         assertEquals(before.get("village").get("stock"), town.get("village").get("stock"), "whoever fell stands there again");

@@ -54,7 +54,7 @@ class MigrationTest {
                 db.sql("INSERT INTO battle (attacker_id, request_id, kind, source, opponent, state, deadline, created_at, record, orders) VALUES (1, ?, ?, ?, 'x', ?, 0, 0, '{}', '[]')")
                         .params(b).update();
             }
-            db.sql("INSERT INTO ledger (account_id, reason, resource, amount, at) VALUES (1, 'loot', 'aether', 5, 0)").update();
+            db.sql("INSERT INTO ledger (account_id, reason, resource, amount, at) VALUES (1, 'loot', 'aether', 5, 0), (1, 'loot', 'harvest', 7, 0), (1, 'loot', 'harvest', 1, 0), (1, 'raided', 'alloy', -2, 0)").update();
             db.sql("INSERT INTO alliance (id, name, emblem, doors, min_rating, members, war_id, founded_at) VALUES (1, 'Old Friends', 1, 'open', 0, 1, 2, 0)").update();
             db.sql("INSERT INTO alliance (id, name, emblem, doors, min_rating, members, glory, founded_at) VALUES (2, 'Winners', 1, 'open', 0, 0, 170, 0)").update();
             for (int war = 1; war <= 2; war++) {
@@ -67,7 +67,8 @@ class MigrationTest {
 
             assertEquals(List.of("barbarian barbarian-7 settled", "raid  expired", "raid  expired"),
                     db.sql("SELECT CONCAT(kind, ' ', source, ' ', state) FROM battle ORDER BY id").query(String.class).list());
-            assertEquals("oil", db.sql("SELECT resource FROM ledger").query(String.class).single());
+            assertEquals(List.of("loot {\"oil\": 5, \"food\": 8}", "raided {\"gold\": -2}"),
+                    db.sql("SELECT CONCAT(reason, ' ', amounts) FROM ledger ORDER BY id").query(String.class).list());
             assertEquals(List.of(1L), db.sql("SELECT id FROM war").query(Long.class).list(), "a war under the old rules ends without a result");
             assertEquals("korea", db.sql("SELECT nation FROM war_member").query(String.class).single());
             assertEquals(List.of(1_000, 3_780 + 132), db.sql("SELECT glory FROM alliance ORDER BY id").query(Integer.class).list(), "before the first win, and as far into the third division as before");

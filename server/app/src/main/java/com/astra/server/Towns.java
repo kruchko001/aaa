@@ -443,13 +443,15 @@ public class Towns {
     }
 
     void book(long account, Long battle, String reason, Map<String, Long> amounts, int sign, long now) {
-        List<Object[]> lines = new ArrayList<>();
+        Map<String, Long> booked = new TreeMap<>();
         amounts.forEach((what, n) -> {
             if (n != 0) {
-                lines.add(new Object[] {account, battle, reason, what, sign * n, now});
+                booked.put(what, sign * n);
             }
         });
-        Many.insert(db, "INSERT INTO ledger (account_id, battle_id, reason, resource, amount, at) VALUES ", lines);
+        if (!booked.isEmpty()) {
+            db.sql("INSERT INTO ledger (account_id, battle_id, reason, amounts, at) VALUES (?, ?, ?, ?, ?)").params(account, battle, reason, json.write(booked), now).update();
+        }
     }
 
     /** The best players of this unit. */

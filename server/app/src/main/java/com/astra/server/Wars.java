@@ -535,7 +535,7 @@ public class Wars {
                 INSERT INTO battle (id, attacker_id, defender_id, request_id, kind, source, opponent, state, deadline, created_at, started_at, settled_at,
                   record, sim, steps, step_ms, orders, outcome, stars, percent, war_id, war_side, war_place, war_target)
                 VALUES (?, NULL, NULL, ?, 'war', ?, ?, 'settled', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)""")
-                .params(numbers.next(Numbers.BATTLE), java.util.UUID.randomUUID().toString().substring(0, 32), name, t.name, now, now, now, now, json.pack(record), record.simVersion, record.maxTicks, record.tickMs, json.write(orders),
+                .params(numbers.next(Numbers.BATTLE), java.util.UUID.randomUUID().toString().substring(0, 32), name, t.name, now, now, now, now, json.keep(record), record.simVersion, record.maxTicks, record.tickMs, Packed.keepList(json.write(orders)),
                         json.write(outcome), result.stars, result.percent, d.war, d.place, target).update();
         return true;
     }
@@ -620,6 +620,13 @@ public class Wars {
         }
         db.sql("UPDATE war SET state = 'over', over_at = ? WHERE id = ?").params(now, war).update();
         return true;
+    }
+
+    /** Wars that have been over for so long, once everybody has what they brought. Their battles have left before. True if there may be more. */
+    boolean tidyOne() {
+        Long war = db.sql("SELECT w.id FROM war w WHERE w.over_at < ? AND NOT EXISTS (SELECT 1 FROM war_member m WHERE m.war_id = w.id AND m.paid = FALSE AND m.account_id IS NOT NULL)"
+                + " ORDER BY w.over_at LIMIT 1").param(clock.millis() - (settings.keepDays() + 1) * 86_400_000L).query(Long.class).optional().orElse(null);
+        return war != null && db.sql("DELETE FROM war WHERE id = ?").param(war).update() == 1;
     }
 
     /** The War Chest for one's own attacks: all of them in a war that is won, all of them with stars, or one with stars. Empty for less. */

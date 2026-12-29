@@ -27,6 +27,9 @@ services:
       ASTRA_DB_PASSWORD: ${ASTRA_DB_PASSWORD:?set it in .env}
       ASTRA_CONTENT: /content/astra-content.json
       ASTRA_DB_POOL: ${ASTRA_DB_POOL:-32}
+      ASTRA_KEEP_DAYS: ${ASTRA_KEEP_DAYS:-30}
+      ASTRA_TOWN_MEMORY_MB: ${ASTRA_TOWN_MEMORY_MB:-192}
+      JAVA_TOOL_OPTIONS: ${ASTRA_JAVA_OPTIONS:-}
     # every player who is there holds one line
     ulimits: {nofile: 200000}
     # the game data: after a change, content/build_content.py and "docker compose restart server" bring them to every device

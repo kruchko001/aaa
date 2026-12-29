@@ -111,7 +111,10 @@ public class Letters {
         done(account, key.getKey().longValue(), now); // whoever wrote it knows it
     }
 
-    void tidy(long now) {
-        db.sql("DELETE FROM letter WHERE until_at < ? LIMIT 100").param(now - 30 * DAY).update();
+    /** A letter of long ago, first who has dealt with it, in portions: one to all has been read by everybody. True if there is more. */
+    boolean tidyOne(long now) {
+        Long letter = db.sql("SELECT id FROM letter WHERE until_at < ? ORDER BY until_at LIMIT 1").param(now - 30 * DAY).query(Long.class).optional().orElse(null);
+        return letter != null && (db.sql("DELETE FROM letter_done WHERE letter_id = ? LIMIT 2000").param(letter).update() == 2000
+                || db.sql("DELETE FROM letter WHERE id = ?").param(letter).update() == 1);
     }
 }

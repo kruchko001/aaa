@@ -676,7 +676,7 @@ class ServerTest extends OnServer {
                 .query(String.class).single(), BattleRecord.class));
         List<Reply> replies = together(6, () -> r[0].post("/v1/battles/" + one + "/finish", new Api.OrderBatch(0, orders, null)));
         assertTrue(replies.stream().anyMatch(x -> x.status() == 200));
-        assertEquals(1, db.sql("SELECT COUNT(*) FROM ledger WHERE battle_id = ? AND reason = 'raided' AND resource = 'food'")
+        assertEquals(1, db.sql("SELECT COUNT(*) FROM ledger WHERE battle_id = ? AND reason = 'raided' AND amounts->'$.food' IS NOT NULL")
                 .param(one).query(Integer.class).single());
         assertEquals(1_200, r[1].town().get("village").get("resources").get("food").asLong());
         assertEquals(18_000 + 9_000, r[0].town().get("rating").asInt() + r[1].town().get("rating").asInt() + second.town().get("rating").asInt());

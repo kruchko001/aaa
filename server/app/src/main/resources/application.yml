@@ -45,10 +45,12 @@ astra:
   sweep-ms: 15000
   # Leaderboards and the list of events are read once in so long and shown to everybody. 0: every time.
   board-ms: 10000
+  # Battles with their replays, World Wars and bookings leave so many days after they were over, 7 at least. Battles are by far the most of what the database holds.
+  keep-days: ${ASTRA_KEEP_DAYS:30}
   # Who is there is written down every two seconds, for everybody together. Only automated tests need it at once.
   seen-at-once: false
   # So many megabytes for the towns that devices have at the moment, to send them only what has changed: about 6 KB each, two for every player who is there.
-  town-memory-mb: ${ASTRA_TOWN_MEMORY_MB:128}
+  town-memory-mb: ${ASTRA_TOWN_MEMORY_MB:192}
   # So many megabytes for towns as they lie in the database, so that it need not send them again and again: about 5 KB each. 0: none.
   row-memory-mb: ${ASTRA_ROW_MEMORY_MB:128}
   # The answer to an ordinary action may repeat what was found out so long ago about everything outside the town. Regular looks always ask. 0: every time.

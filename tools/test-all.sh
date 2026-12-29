@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Every check there is, side by side. Needs JDK 21, Maven, .NET SDK 8, Python 3 and Docker, and about 10 GB of free memory:
+# Every check there is, side by side. Needs JDK 21, Maven, .NET SDK 8, Python 3 and Docker. With 18 GB of free memory twelve run at once:
 # each part of the server's tests has a process and a database of its own.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -7,7 +7,14 @@ export PYTHONDONTWRITEBYTECODE=1
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 declare -A jobs
-start() { local name=$1; shift; "$@" >"$logs/$name" 2>&1 & jobs[$name]=$!; }
+# As many at once as there is memory for, about 1.5 GB each, and 12 at most. ASTRA_AT_ONCE sets another number.
+free=$(awk '/^MemAvailable/ {print int($2 / 1572864)}' /proc/meminfo 2>/dev/null); free=${free:-8}
+at_once=${ASTRA_AT_ONCE:-$((free < 1 ? 1 : free > 12 ? 12 : free))}
+start() {
+  local name=$1; shift
+  while (( $(jobs -rp | wc -l) >= at_once )); do sleep 0.5; done
+  "$@" >"$logs/$name" 2>&1 & jobs[$name]=$!
+}
 failed=0
 finish() {
   if wait "${jobs[$1]}"; then echo "ok      $1"; else echo "FAILED  $1"; tail -60 "$logs/$1"; failed=1; fi

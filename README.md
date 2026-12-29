@@ -52,7 +52,17 @@ With `docker compose` they must be added under `environment` of the server. `AST
 
 ## Many players
 
-The game has no limit for them. Settings in `.env`:
+The game has no limit for them. It is laid out for **1,000,000 towns and 12,000 players at the same time**, with one MySQL and one server:
+
+| | Processor cores | Memory | Disk |
+|---|---|---|---|
+| MySQL | 4 | 12 GB, `ASTRA_DB_MEMORY=8G` | 500 GB SSD |
+| Astra's server | 4 | 6 GB, `ASTRA_JAVA_OPTIONS=-Xmx4g` | 20 GB |
+
+A second server behind the entrance is worth it, so that one can stop. The disk is mostly for battles and their replays; `ASTRA_KEEP_DAYS` says how long they stay. How this was measured and calculated:
+[ARCHITECTURE.md](docs/ARCHITECTURE.md#a-million-towns).
+
+Settings in `.env`:
 
 | Variable | Meaning | Default |
 |---|---|---|
@@ -60,6 +70,9 @@ The game has no limit for them. Settings in `.env`:
 | `ASTRA_DB_POOL` | lines from one server to the database | 32 |
 | `ASTRA_DB_CONNECTIONS` | lines the database accepts. More than servers times `ASTRA_DB_POOL` | 600 |
 | `ASTRA_DB_LOG_SECONDS` | MySQL keeps its binary log for so long. Copies for a moment between two backups need it | 259200 (3 days) |
+| `ASTRA_KEEP_DAYS` | battles with their replays, World Wars and bookings leave so many days after they were over, 7 at least | 30 |
+| `ASTRA_TOWN_MEMORY_MB` | memory of one server for the towns of the players who are there: 12 KB for each player | 192 |
+| `ASTRA_JAVA_OPTIONS` | options for Java, for example `-Xmx4g`. Without it the server may take 70 % of the memory | |
 | `ASTRA_SERVERS` | how many servers `docker-compose.many.yml` starts | 2 |
 
 Without Docker, `ASTRA_CONNECTIONS` (100000) says how many connections one server keeps open, one for every player who is there. The system must allow as many open files (`ulimit -n`).
@@ -76,7 +89,7 @@ If one of them stops, the others take over its players. What was measured, and w
 
 ### Many units
 
-One database carries only so many players. For more, up to 1,500,000 at once, the game runs in several units, each with a MySQL and servers of its own. Players notice nothing of it. How it works, what was measured and how many computers it takes:
+For 1,000,000 towns and 12,000 players at once **this is not needed**. One database carries only so many players. For many more the game runs in several units, each with a MySQL and servers of its own. Players notice nothing of it. How it works, what was measured and how many computers it takes:
 [ARCHITECTURE.md](docs/ARCHITECTURE.md#many-units).
 
 Two units on one computer, to try it out. `.env` needs `ASTRA_INSIDE_KEY`, for example from `openssl rand -hex 24`:
@@ -106,7 +119,7 @@ The servers must reach each other, and nobody else may reach them except through
 **Looking after several units:** a number divided by 1,000,000,000,000 is the unit a town was founded in. If `account.away` is set there, it lives in that unit now. Maintenance and letters to everybody have to be written into every database. Write the same
 words and the same `from_at` everywhere: then somebody who moves does not get the gift twice. Live events come from unit 0, by themselves.
 
-**Update server and app together**: an app with an older protocol is asked to update. The first start of a server from 2026-12-27 or later packs every town in the database, so make a backup before.
+**Update server and app together**: an app with an older protocol is asked to update. The first start of a server from 2026-12-27 or later packs every town in the database, so make a backup before. The first start from 2026-12-29 on rewrites bookings and battles: with a million towns it took 2.5 minutes.
 
 ## Look after the game
 
