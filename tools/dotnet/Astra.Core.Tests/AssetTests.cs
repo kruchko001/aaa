@@ -10,6 +10,17 @@ using Astra.Rules;
 using Newtonsoft.Json.Linq;
 using Xunit;
 
+/// <summary>A test that opens the pictures and sounds themselves. The public repository does not have them: there it is skipped, and says so.</summary>
+public sealed class PictureFactAttribute : FactAttribute
+{
+    public PictureFactAttribute()
+    {
+        DirectoryInfo d = new(AppContext.BaseDirectory);
+        while (!Directory.Exists(Path.Combine(d.FullName, "golden"))) d = d.Parent;
+        if (!Directory.Exists(Path.Combine(d.FullName, "client/Assets/Astra/Bundled"))) Skip = "the pictures and sounds are not here";
+    }
+}
+
 /// <summary>Finds missing pictures and words before a player does.</summary>
 public class AssetTests
 {
@@ -37,7 +48,7 @@ public class AssetTests
     private static readonly HashSet<string> Keys = File.ReadAllLines(Path.Combine(Client, "Resources/texts-en.txt"))
         .Where(l => l.Contains('=') && l[0] != '#').Select(l => l.Substring(0, l.IndexOf('=')).Trim()).ToHashSet();
     /// <summary>Several files with a number at the end are one sound that is not always the same.</summary>
-    private static readonly HashSet<string> Sounds = Directory.GetFiles(Path.Combine(Client, "Bundled/Sound"), "*.ogg")
+    private static readonly HashSet<string> Sounds = (Directory.Exists(Path.Combine(Client, "Bundled/Sound")) ? Directory.GetFiles(Path.Combine(Client, "Bundled/Sound"), "*.ogg") : [])
         .Select(f => Regex.Replace(Path.GetFileNameWithoutExtension(f), @"-\d+$", "")).ToHashSet();
 
     private static string FindRoot()
@@ -163,7 +174,7 @@ public class AssetTests
         }
     }
 
-    [Fact]
+    [PictureFact]
     public void TheArtBookIsWhole()
     {
         Assert.False(string.IsNullOrEmpty(Book.source) || string.IsNullOrEmpty(Book.licence));
@@ -285,7 +296,7 @@ public class AssetTests
     }
 
     /// <summary>Whatever the client names of its windows is there, and nothing lies around that nobody shows: parts, pressed buttons, backgrounds.</summary>
-    [Fact]
+    [PictureFact]
     public void EveryPartOfAWindowIsThereAndShown()
     {
         HashSet<string> named = Inside("Part").Concat(Inside("Dress")).Concat(Inside("Pictures.High")).ToHashSet();
@@ -325,7 +336,7 @@ public class AssetTests
         return (At(16), At(20));
     }
 
-    [Fact]
+    [PictureFact]
     public void EverySoundExists()
     {
         List<string> wanted = Regex.Matches(Sources, @"Sound\.(?:Play|Music)\(([^;]*)\);|\bsound = ([^;]*);").SelectMany(m => Results(m.Groups[1].Value + m.Groups[2].Value)).ToList();
