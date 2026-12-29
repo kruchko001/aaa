@@ -713,7 +713,7 @@ MySQL had at most 4 cores and 9 GB, the server 3 cores and 3 GB. Database, serve
 When all 12,000 sign in within 20 seconds, the server is short of processor time, and some wait up to 24 seconds. That is no ordinary case: whoever plays keeps the session when the server starts again. Of the simulated players,
 4 to 32 in a run gave up, before and after. Nobody has tried this with real phones.
 
-In this table most of the towns had hardly any troops, so there were few battles. **With a full army in every town**, measured again on the same day without old battles: about 20 battles began in a second, no search was refused for want of an army, and the server
+In this table most of the towns had hardly any troops, so there were few battles. **With a full army in every town**, measured again on the same day without old battles: about 16 battles began in a second on average, no search was refused for want of an army, and the server
 made no errors. MySQL used 0.59 cores and the server 1.70.
 
 **What is kept, and for how long.** Whatever is written down leaves again one day (`Sweeper`), so the database stops growing. It goes in portions, so that nobody waits for it:
@@ -752,7 +752,7 @@ With **a million towns** and 12,000 players, over a line made slower on purpose 
 
 | | One database | With a standby |
 |---|---|---|
-| half of the actions answered in | 43 ms | 51 ms |
+| half of the actions answered in, the rush of the beginning included | 43 ms | 51 ms |
 | one commit | 5.3 ms | 10.7 ms |
 | MySQL / server, cores in use | 0.59 / 1.70 | 0.57 / 1.73 |
 | cores of the standby | | about 0.2 |
