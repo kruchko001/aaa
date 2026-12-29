@@ -758,7 +758,7 @@ With **a million towns** and 12,000 players, over a line made slower on purpose 
 | cores of the standby | | about 0.2 |
 
 Copying everything to the standby took 16 seconds, and after a crash the game ran again in 8. The standby was never more than a second behind while they played. A backup was started as a database of its own: every town was the same, and the game ran on it.
-`tools/watch.sh` tells somebody when a server, the standby or a disk is in trouble. Tried with every failure once: the standby stopped, the main database killed, the server gone, a disk too full; and each time it was well again.
+`tools/watch.sh` tells somebody when a server, the standby or a disk is in trouble. Tried once each: the standby stopped and came back, the main database was killed and came back, the server was gone, a disk was too full.
 Not tried: two real computers with a network between them, and a copy with a month of battles.
 
 ### Many units
