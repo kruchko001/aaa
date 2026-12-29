@@ -1,0 +1,5 @@
+<linker>
+  <!-- Newtonsoft fills these classes by reflection: IL2CPP must not strip their fields and constructors. -->
+  <assembly fullname="Astra.Core" preserve="all"/>
+  <assembly fullname="Astra.Art" preserve="all"/>
+</linker>

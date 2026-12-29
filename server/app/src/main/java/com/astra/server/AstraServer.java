@@ -1,0 +1,90 @@
+package com.astra.server;
+
+import com.astra.content.Content;
+import com.astra.rules.Raids;
+import com.astra.rules.RecordBuilder;
+import com.astra.rules.VillageRules;
+import com.astra.sim.BattleRecord;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import java.time.Clock;
+import java.util.List;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
+import org.springframework.context.annotation.Bean;
+import org.springframework.scheduling.annotation.EnableScheduling;
+
+@SpringBootApplication
+@EnableScheduling
+@ConfigurationPropertiesScan
+public class AstraServer {
+    public static void main(String[] args) {
+        SpringApplication.run(AstraServer.class, args);
+    }
+
+    @ConfigurationProperties("astra")
+    public record Settings(int minProtocol, boolean paceCheck, long sweepMs, int townMemoryMb, int rowMemoryMb, long rememberMs, long gatherMs, long boardMs, boolean seenAtOnce, String contentFile, War war, Limit limit, Region region, Unit unit) {}
+
+    /** How long the parts of a world war take, and how long an alliance looks for another one before barbarians step in. {@code smaller}: sizes the game does not offer, for tests. */
+    public record War(long planningMs, long battleMs, long fallbackMs, List<Integer> smaller) {
+        public War {
+            smaller = smaller == null ? List.of() : smaller;
+        }
+    }
+
+    /** Requests of one account: so many come back in a second, and so many can be used up at once. 0: no limit. */
+    public record Limit(int perSecond, int burst) {}
+
+    /** The header in which the proxy in front says from which region somebody comes, and the regions where the game is not offered, separated by commas. */
+    public record Region(String header, String blocked) {}
+
+    /**
+     * Which of many units this server belongs to, the file with the addresses of all, the key they know each other by, and with how many players at once a unit
+     * is full: from then on new towns are founded in the next one.
+     */
+    public record Unit(int number, String file, String key, int players) {}
+
+    /** Said only about the few buildings that are being upgraded, not about each one that is not. */
+    private abstract static class Seldom {
+        @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+        public boolean busy;
+    }
+
+    @Bean
+    Jackson2ObjectMapperBuilderCustomizer shorter() {
+        return b -> b.mixIn(Content.PlacedDef.class, Seldom.class).mixIn(BattleRecord.StructureStat.class, Seldom.class);
+    }
+
+    @Bean
+    GameData gameData(Settings settings) {
+        return GameData.load(settings.contentFile());
+    }
+
+    @Bean
+    Content content(GameData data) {
+        return data.content();
+    }
+
+    @Bean
+    VillageRules villageRules(Content content) {
+        return new VillageRules(content);
+    }
+
+    @Bean
+    RecordBuilder recordBuilder(Content content, VillageRules rules) {
+        return new RecordBuilder(content, rules);
+    }
+
+    @Bean
+    Raids raids(Content content, VillageRules rules) {
+        return new Raids(content, rules);
+    }
+
+    /** The only time authority. No time from a device is ever used. */
+    @Bean
+    Clock clock() {
+        return Clock.systemUTC();
+    }
+}

@@ -1,0 +1,6 @@
+{
+    "name": "Astra.Game",
+    "rootNamespace": "Astra.Game",
+    "references": ["Astra.Core", "Astra.Art", "UnityEngine.UI"],
+    "autoReferenced": true
+}

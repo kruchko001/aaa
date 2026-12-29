@@ -1,0 +1,38 @@
+# Database and server for development: copy .env.example to .env, then "docker compose up --build".
+# Only the database: "docker compose up -d db" (reachable on port 3316).
+name: astra
+services:
+  db:
+    image: mysql:8.4
+    # Memory for what is needed again and again: on a computer of its own about 70 % of it. A larger log and smaller entries in the binary log spare the disk.
+    command: ["--innodb-buffer-pool-size=${ASTRA_DB_MEMORY:-1G}", "--innodb-redo-log-capacity=2G", "--binlog-row-image=MINIMAL", "--binlog-expire-logs-seconds=${ASTRA_DB_LOG_SECONDS:-259200}", "--max-connections=${ASTRA_DB_CONNECTIONS:-600}"]
+    environment:
+      MYSQL_DATABASE: astra
+      MYSQL_USER: astra
+      MYSQL_PASSWORD: ${ASTRA_DB_PASSWORD:?set it in .env}
+      MYSQL_ROOT_PASSWORD: ${ASTRA_DB_ROOT_PASSWORD:?set it in .env}
+    ports: ["127.0.0.1:${ASTRA_DB_PORT:-3316}:3306"]
+    volumes: ["db:/var/lib/mysql"]
+    healthcheck:
+      # over TCP, because the first start of MySQL already answers on the socket before it is ready
+      test: ["CMD-SHELL", "mysql -h127.0.0.1 -uastra -p\"$$MYSQL_PASSWORD\" -e 'SELECT 1' astra"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+  server:
+    build: {context: ., dockerfile: server/Dockerfile}
+    environment:
+      ASTRA_DB_URL: jdbc:mysql://db:3306/astra
+      ASTRA_DB_USER: astra
+      ASTRA_DB_PASSWORD: ${ASTRA_DB_PASSWORD:?set it in .env}
+      ASTRA_CONTENT: /content/astra-content.json
+      ASTRA_DB_POOL: ${ASTRA_DB_POOL:-32}
+    # every player who is there holds one line
+    ulimits: {nofile: 200000}
+    # the game data: after a change, content/build_content.py and "docker compose restart server" bring them to every device
+    volumes: ["./content:/content:ro"]
+    ports: ["${ASTRA_BIND:-127.0.0.1}:${ASTRA_PORT:-8090}:8090"]
+    depends_on:
+      db: {condition: service_healthy}
+volumes:
+  db:

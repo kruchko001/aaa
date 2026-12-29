@@ -1,0 +1,7 @@
+# While a test turns the clock by hand, everything is written down and read at once.
+astra:
+  board-ms: 0
+  seen-at-once: true
+  remember-ms: 0
+  gather-ms: 0
+  war.smaller: 1, 2, 3, 5

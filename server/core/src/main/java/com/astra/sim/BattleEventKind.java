@@ -1,0 +1,5 @@
+package com.astra.sim;
+
+public enum BattleEventKind {
+    STRIKE, SHOT, LOB, BURST, PULSE, STRUCTURE_HIT, STRUCTURE_DOWN, UNIT_HIT, UNIT_MENDED, UNIT_DOWN, SPRUNG, RALLY, TURNED, DRONE_DOWN
+}

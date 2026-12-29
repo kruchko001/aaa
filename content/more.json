@@ -1,0 +1,4001 @@
+{
+"directiveChestSeconds": 604800,
+"houseHealth": [
+350,
+370,
+405,
+440,
+735,
+1105,
+1385,
+2025,
+2190,
+2425,
+3000,
+3900,
+4900,
+6100,
+7625,
+9750,
+12500,
+16250
+],
+"minutemen": [
+2,
+3,
+3,
+3,
+4,
+4,
+4,
+4,
+4,
+4,
+4,
+4,
+4,
+4
+],
+"powers": {
+"brandenburggate": [
+{
+"amount": "12",
+"targetType": "disabled_by_blitzkrieg",
+"type": "halt_defender_production"
+}
+],
+"colosseum": [
+{
+"amount": "10",
+"attackSpeedBonus": "0.5",
+"damageBonus": "2",
+"radius": "3",
+"type": "empower"
+}
+],
+"spaceshuttle": [
+{
+"radius": "7",
+"targetType": "trap",
+"type": "reveal"
+}
+]
+},
+"rally": [
+{
+"amount": "3",
+"radius": "99",
+"speedBonus": "2.0",
+"targetType": "rally_speed_high",
+"type": "speed_boost"
+},
+{
+"amount": "3",
+"radius": "99",
+"speedBonus": "2.0",
+"targetType": "rally_speed_low",
+"type": "speed_boost"
+},
+{
+"amount": "6",
+"radius": "99",
+"speedBonus": "2.5",
+"targetType": "rally_speed_ultra",
+"type": "speed_boost"
+},
+{
+"amount": "6",
+"damageBonus": "0.9",
+"radius": "99",
+"targetType": "rally_damage_received_reduction",
+"type": "protection"
+},
+{
+"amount": "6",
+"attackSpeedBonus": ".5",
+"damageBonus": "2",
+"radius": "99",
+"targetType": "rally_attack_damage_boost",
+"type": "empower"
+}
+],
+"roadHealth": [
+40,
+50,
+70,
+80,
+90,
+100,
+120,
+140,
+160,
+180,
+200,
+220,
+240,
+260,
+280,
+282,
+284,
+286,
+288,
+290,
+292,
+294,
+296,
+298,
+300
+],
+"troops": {
+"coalitioncannon": {
+"entity_speed": 1e-05,
+"levels": [
+{
+"against": {
+"troop": 300
+},
+"beat": 2,
+"cost": {},
+"damage": 316,
+"era": 1,
+"hp": 650,
+"likes": "troop",
+"name": "Cannon",
+"reach": 8,
+"seconds": 0,
+"space": 12,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"troop": 300
+},
+"beat": 2,
+"cost": {},
+"damage": 437,
+"era": 2,
+"hp": 749,
+"likes": "troop",
+"name": "Cannon",
+"reach": 8,
+"seconds": 0,
+"space": 12,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"troop": 300
+},
+"beat": 2,
+"cost": {},
+"damage": 559,
+"era": 3,
+"hp": 848,
+"likes": "troop",
+"name": "Cannon",
+"reach": 8,
+"seconds": 0,
+"space": 12,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"troop": 300
+},
+"beat": 2,
+"cost": {},
+"damage": 680,
+"era": 4,
+"hp": 946,
+"likes": "troop",
+"name": "Cannon",
+"reach": 8,
+"seconds": 0,
+"space": 12,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"troop": 300
+},
+"beat": 2,
+"cost": {},
+"damage": 753,
+"era": 5,
+"hp": 1115,
+"likes": "troop",
+"name": "Cannon",
+"reach": 8,
+"seconds": 0,
+"space": 12,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"troop": 300
+},
+"beat": 2,
+"cost": {},
+"damage": 825,
+"era": 6,
+"hp": 1284,
+"likes": "troop",
+"name": "Cannon",
+"reach": 8,
+"seconds": 0,
+"space": 12,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"troop": 300
+},
+"beat": 2,
+"cost": {},
+"damage": 898,
+"era": 7,
+"hp": 1453,
+"likes": "troop",
+"name": "Cannon",
+"reach": 8,
+"seconds": 0,
+"space": 12,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"troop": 300
+},
+"beat": 2,
+"cost": {},
+"damage": 1020,
+"era": 8,
+"hp": 1791,
+"likes": "troop",
+"name": "Cannon",
+"reach": 8,
+"seconds": 0,
+"space": 12,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"troop": 300
+},
+"beat": 2,
+"cost": {},
+"damage": 1148,
+"era": 9,
+"hp": 3195,
+"likes": "troop",
+"name": "Cannon",
+"reach": 8,
+"seconds": 0,
+"space": 12,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"troop": 300
+},
+"beat": 2,
+"cost": {},
+"damage": 1412,
+"era": 10,
+"hp": 3679,
+"likes": "troop",
+"name": "Cannon",
+"reach": 8,
+"seconds": 0,
+"space": 12,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"troop": 300
+},
+"beat": 2,
+"cost": {},
+"damage": 1640,
+"era": 11,
+"hp": 4235,
+"likes": "troop",
+"name": "Cannon",
+"reach": 8,
+"seconds": 0,
+"space": 12,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"troop": 300
+},
+"beat": 2,
+"cost": {},
+"damage": 1829,
+"era": 12,
+"hp": 4490,
+"likes": "troop",
+"name": "Cannon",
+"reach": 8,
+"seconds": 0,
+"space": 12,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"troop": 300
+},
+"beat": 2,
+"cost": {},
+"damage": 1921,
+"era": 13,
+"hp": 4716,
+"likes": "troop",
+"name": "Cannon",
+"reach": 8,
+"seconds": 0,
+"space": 12,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"troop": 300
+},
+"beat": 2,
+"cost": {},
+"damage": 2036,
+"era": 14,
+"hp": 5078,
+"likes": "troop",
+"name": "Cannon",
+"reach": 8,
+"seconds": 0,
+"space": 12,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"troop": 300
+},
+"beat": 2,
+"cost": {},
+"damage": 2240,
+"era": 15,
+"hp": 5585,
+"likes": "troop",
+"name": "Cannon",
+"reach": 8,
+"seconds": 0,
+"space": 12,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"troop": 300
+},
+"beat": 2,
+"cost": {},
+"damage": 2457,
+"era": 16,
+"hp": 6071,
+"likes": "troop",
+"name": "Cannon",
+"reach": 8,
+"seconds": 0,
+"space": 12,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"troop": 300
+},
+"beat": 2,
+"cost": {},
+"damage": 2622,
+"era": 17,
+"hp": 6513,
+"likes": "troop",
+"name": "Cannon",
+"reach": 8,
+"seconds": 0,
+"space": 12,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"troop": 300
+},
+"beat": 2,
+"cost": {},
+"damage": 3370,
+"era": 18,
+"hp": 7628,
+"likes": "troop",
+"name": "Cannon",
+"reach": 8,
+"seconds": 0,
+"space": 12,
+"study": {},
+"train": 0,
+"xp": 0
+}
+],
+"tags": [
+"away_selectable",
+"barracks_troop",
+"coalition_cannon_troop",
+"defender",
+"ground_unit",
+"knockback_immune",
+"uses_stationary_troop_ai"
+]
+},
+"eventmarine": {
+"entity_speed": 1,
+"levels": [
+{
+"against": {
+"defender_infantry": 25
+},
+"beat": 1,
+"cost": {},
+"damage": 100,
+"era": 1,
+"hp": 500,
+"likes": "",
+"name": "Marine",
+"reach": 1.5,
+"seconds": 0,
+"space": 2,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_infantry": 25
+},
+"beat": 1,
+"cost": {},
+"damage": 270,
+"era": 2,
+"hp": 702,
+"likes": "",
+"name": "Marine",
+"reach": 1.5,
+"seconds": 0,
+"space": 2,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_infantry": 25
+},
+"beat": 1,
+"cost": {},
+"damage": 384,
+"era": 7,
+"hp": 728,
+"likes": "",
+"name": "Marine",
+"reach": 1.5,
+"seconds": 0,
+"space": 2,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_infantry": 25
+},
+"beat": 1,
+"cost": {},
+"damage": 400,
+"era": 8,
+"hp": 780,
+"likes": "",
+"name": "Marine",
+"reach": 1.5,
+"seconds": 0,
+"space": 2,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_infantry": 25
+},
+"beat": 1,
+"cost": {},
+"damage": 478,
+"era": 9,
+"hp": 1040,
+"likes": "",
+"name": "Marine",
+"reach": 1.5,
+"seconds": 0,
+"space": 2,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_infantry": 25
+},
+"beat": 1,
+"cost": {},
+"damage": 526,
+"era": 10,
+"hp": 1200,
+"likes": "",
+"name": "Marine",
+"reach": 1.5,
+"seconds": 0,
+"space": 2,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_infantry": 25
+},
+"beat": 1,
+"cost": {},
+"damage": 580,
+"era": 11,
+"hp": 1500,
+"likes": "",
+"name": "Marine",
+"reach": 1.5,
+"seconds": 0,
+"space": 2,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_infantry": 25
+},
+"beat": 1,
+"cost": {},
+"damage": 667,
+"era": 12,
+"hp": 1725,
+"likes": "",
+"name": "Marine",
+"reach": 1.5,
+"seconds": 0,
+"space": 2,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_infantry": 25
+},
+"beat": 1,
+"cost": {},
+"damage": 754,
+"era": 13,
+"hp": 1950,
+"likes": "",
+"name": "Marine",
+"reach": 1.5,
+"seconds": 0,
+"space": 2,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_infantry": 25
+},
+"beat": 1,
+"cost": {},
+"damage": 846,
+"era": 14,
+"hp": 2165,
+"likes": "",
+"name": "Marine",
+"reach": 1.5,
+"seconds": 0,
+"space": 2,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_infantry": 25
+},
+"beat": 1,
+"cost": {},
+"damage": 938,
+"era": 15,
+"hp": 2380,
+"likes": "",
+"name": "Marine",
+"reach": 1.5,
+"seconds": 0,
+"space": 2,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_infantry": 25
+},
+"beat": 1,
+"cost": {},
+"damage": 1050,
+"era": 16,
+"hp": 2590,
+"likes": "",
+"name": "Marine",
+"reach": 1.5,
+"seconds": 0,
+"space": 2,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_infantry": 25
+},
+"beat": 1,
+"cost": {},
+"damage": 1180,
+"era": 17,
+"hp": 2835,
+"likes": "",
+"name": "Marine",
+"reach": 1.5,
+"seconds": 0,
+"space": 2,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_infantry": 25
+},
+"beat": 1,
+"cost": {},
+"damage": 1320,
+"era": 18,
+"hp": 3113,
+"likes": "",
+"name": "Marine",
+"reach": 1.5,
+"seconds": 0,
+"space": 2,
+"study": {},
+"train": 0,
+"xp": 0
+}
+],
+"tags": [
+"away_selectable",
+"barracks_troop",
+"can_rally",
+"event_marine",
+"event_troop",
+"ground_unit",
+"rally_speed_high",
+"retarget_to_attacking_defender",
+"troop",
+"vulnerable_to_armoredcars"
+]
+},
+"hannibalelephant": {
+"entity_speed": 1,
+"levels": [
+{
+"against": {
+"defender": 400
+},
+"beat": 1,
+"cost": {},
+"damage": 211,
+"era": 1,
+"hp": 2340,
+"likes": "defender",
+"name": "War Elephant",
+"reach": 0.75,
+"seconds": 0,
+"space": 9,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 1,
+"cost": {},
+"damage": 235,
+"era": 2,
+"hp": 2640,
+"likes": "defender",
+"name": "War Elephant",
+"reach": 0.75,
+"seconds": 0,
+"space": 9,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 1,
+"cost": {},
+"damage": 322,
+"era": 7,
+"hp": 3480,
+"likes": "defender",
+"name": "War Elephant",
+"reach": 0.75,
+"seconds": 0,
+"space": 9,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 1,
+"cost": {},
+"damage": 383,
+"era": 8,
+"hp": 3780,
+"likes": "defender",
+"name": "War Elephant",
+"reach": 0.75,
+"seconds": 0,
+"space": 9,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 1,
+"cost": {},
+"damage": 445,
+"era": 9,
+"hp": 4080,
+"likes": "defender",
+"name": "War Elephant",
+"reach": 0.75,
+"seconds": 0,
+"space": 9,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 1,
+"cost": {},
+"damage": 512,
+"era": 10,
+"hp": 4695,
+"likes": "defender",
+"name": "War Elephant",
+"reach": 0.75,
+"seconds": 0,
+"space": 9,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 1,
+"cost": {},
+"damage": 564,
+"era": 11,
+"hp": 5400,
+"likes": "defender",
+"name": "War Elephant",
+"reach": 0.75,
+"seconds": 0,
+"space": 9,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 1,
+"cost": {},
+"damage": 621,
+"era": 12,
+"hp": 5940,
+"likes": "defender",
+"name": "War Elephant",
+"reach": 0.75,
+"seconds": 0,
+"space": 9,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 1,
+"cost": {},
+"damage": 684,
+"era": 13,
+"hp": 6480,
+"likes": "defender",
+"name": "War Elephant",
+"reach": 0.75,
+"seconds": 0,
+"space": 9,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 1,
+"cost": {},
+"damage": 746,
+"era": 14,
+"hp": 7020,
+"likes": "defender",
+"name": "War Elephant",
+"reach": 0.75,
+"seconds": 0,
+"space": 9,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 1,
+"cost": {},
+"damage": 812,
+"era": 15,
+"hp": 7660,
+"likes": "defender",
+"name": "War Elephant",
+"reach": 0.75,
+"seconds": 0,
+"space": 9,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 1,
+"cost": {},
+"damage": 874,
+"era": 16,
+"hp": 8280,
+"likes": "defender",
+"name": "War Elephant",
+"reach": 0.75,
+"seconds": 0,
+"space": 9,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 1,
+"cost": {},
+"damage": 958,
+"era": 17,
+"hp": 9060,
+"likes": "defender",
+"name": "War Elephant",
+"reach": 0.75,
+"seconds": 0,
+"space": 9,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 1,
+"cost": {},
+"damage": 1042,
+"era": 18,
+"hp": 9852,
+"likes": "defender",
+"name": "War Elephant",
+"reach": 0.75,
+"seconds": 0,
+"space": 9,
+"study": {},
+"train": 0,
+"xp": 0
+}
+],
+"tags": [
+"barracks_troop",
+"can_rally",
+"event_hannibal_elephant",
+"event_troop",
+"ground_unit",
+"knockback_immune",
+"preferred_target_range_limited",
+"rally_speed_low",
+"retarget_to_attacking_defender",
+"scan_for_defenders",
+"troop"
+]
+},
+"minuteman": {
+"entity_speed": 1,
+"levels": [
+{
+"against": {
+"defender": 400
+},
+"beat": 2,
+"cost": {},
+"damage": 86,
+"era": 1,
+"hp": 470,
+"likes": "",
+"name": "Minuteman",
+"reach": 4,
+"seconds": 0,
+"space": 8,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 2,
+"cost": {},
+"damage": 96,
+"era": 2,
+"hp": 530,
+"likes": "",
+"name": "Minuteman",
+"reach": 4,
+"seconds": 0,
+"space": 8,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 2,
+"cost": {},
+"damage": 130,
+"era": 7,
+"hp": 700,
+"likes": "",
+"name": "Minuteman",
+"reach": 4,
+"seconds": 0,
+"space": 8,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 2,
+"cost": {},
+"damage": 156,
+"era": 8,
+"hp": 760,
+"likes": "",
+"name": "Minuteman",
+"reach": 4,
+"seconds": 0,
+"space": 8,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 2,
+"cost": {},
+"damage": 180,
+"era": 9,
+"hp": 820,
+"likes": "",
+"name": "Minuteman",
+"reach": 4,
+"seconds": 0,
+"space": 8,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 2,
+"cost": {},
+"damage": 200,
+"era": 10,
+"hp": 940,
+"likes": "",
+"name": "Minuteman",
+"reach": 4,
+"seconds": 0,
+"space": 8,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 2,
+"cost": {},
+"damage": 226,
+"era": 11,
+"hp": 1080,
+"likes": "",
+"name": "Minuteman",
+"reach": 4,
+"seconds": 0,
+"space": 8,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 2,
+"cost": {},
+"damage": 260,
+"era": 12,
+"hp": 1242,
+"likes": "",
+"name": "Minuteman",
+"reach": 4,
+"seconds": 0,
+"space": 8,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 2,
+"cost": {},
+"damage": 294,
+"era": 13,
+"hp": 1404,
+"likes": "",
+"name": "Minuteman",
+"reach": 4,
+"seconds": 0,
+"space": 8,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 2,
+"cost": {},
+"damage": 336,
+"era": 14,
+"hp": 1582,
+"likes": "",
+"name": "Minuteman",
+"reach": 4,
+"seconds": 0,
+"space": 8,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 2,
+"cost": {},
+"damage": 378,
+"era": 15,
+"hp": 1726,
+"likes": "",
+"name": "Minuteman",
+"reach": 4,
+"seconds": 0,
+"space": 8,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 2,
+"cost": {},
+"damage": 413,
+"era": 16,
+"hp": 1908,
+"likes": "",
+"name": "Minuteman",
+"reach": 4,
+"seconds": 0,
+"space": 8,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 2,
+"cost": {},
+"damage": 455,
+"era": 17,
+"hp": 2123,
+"likes": "",
+"name": "Minuteman",
+"reach": 4,
+"seconds": 0,
+"space": 8,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender": 400
+},
+"beat": 2,
+"cost": {},
+"damage": 508,
+"era": 18,
+"hp": 2354,
+"likes": "",
+"name": "Minuteman",
+"reach": 4,
+"seconds": 0,
+"space": 8,
+"study": {},
+"train": 0,
+"xp": 0
+}
+],
+"tags": [
+"away_selectable",
+"barracks_troop",
+"can_rally",
+"event_minuteman",
+"event_troop",
+"ground_unit",
+"rally_attack_damage_boost",
+"rally_damage_received_reduction",
+"rally_speed_ultra",
+"retarget_to_attacking_defender",
+"troop",
+"vulnerable_to_armoredcars"
+]
+},
+"spartan": {
+"entity_speed": 1.5,
+"levels": [
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 532,
+"era": 1,
+"hp": 960,
+"likes": "",
+"name": "Spartan",
+"reach": 1.6,
+"seconds": 0,
+"space": 5,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 954,
+"era": 2,
+"hp": 1440,
+"likes": "",
+"name": "Spartan",
+"reach": 1.6,
+"seconds": 0,
+"space": 5,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 1350,
+"era": 7,
+"hp": 2040,
+"likes": "",
+"name": "Spartan",
+"reach": 1.6,
+"seconds": 0,
+"space": 5,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 1404,
+"era": 8,
+"hp": 2160,
+"likes": "",
+"name": "Spartan",
+"reach": 1.6,
+"seconds": 0,
+"space": 5,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 1468,
+"era": 9,
+"hp": 2280,
+"likes": "",
+"name": "Spartan",
+"reach": 1.6,
+"seconds": 0,
+"space": 5,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 1612,
+"era": 10,
+"hp": 2640,
+"likes": "",
+"name": "Spartan",
+"reach": 1.6,
+"seconds": 0,
+"space": 5,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 1774,
+"era": 11,
+"hp": 3000,
+"likes": "",
+"name": "Spartan",
+"reach": 1.6,
+"seconds": 0,
+"space": 5,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 2040,
+"era": 12,
+"hp": 3450,
+"likes": "",
+"name": "Spartan",
+"reach": 1.6,
+"seconds": 0,
+"space": 5,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 2305,
+"era": 13,
+"hp": 3899,
+"likes": "",
+"name": "Spartan",
+"reach": 1.6,
+"seconds": 0,
+"space": 5,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 2568,
+"era": 14,
+"hp": 4338,
+"likes": "",
+"name": "Spartan",
+"reach": 1.6,
+"seconds": 0,
+"space": 5,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 2814,
+"era": 15,
+"hp": 4772,
+"likes": "",
+"name": "Spartan",
+"reach": 1.6,
+"seconds": 0,
+"space": 5,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 3147,
+"era": 16,
+"hp": 5116,
+"likes": "",
+"name": "Spartan",
+"reach": 1.6,
+"seconds": 0,
+"space": 5,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 3494,
+"era": 17,
+"hp": 5548,
+"likes": "",
+"name": "Spartan",
+"reach": 1.6,
+"seconds": 0,
+"space": 5,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 3877,
+"era": 18,
+"hp": 6060,
+"likes": "",
+"name": "Spartan",
+"reach": 1.6,
+"seconds": 0,
+"space": 5,
+"study": {},
+"train": 0,
+"xp": 0
+}
+],
+"tags": [
+"barracks_troop",
+"can_rally",
+"event_spartan",
+"event_troop",
+"ground_unit",
+"rally_speed_high",
+"retarget_to_attacking_defender",
+"troop",
+"uses_extended_soldier_ai",
+"vulnerable_to_armoredcars"
+]
+},
+"swordsaint": {
+"entity_speed": 1.3,
+"levels": [
+{
+"against": {
+"defender_cavalry": 200
+},
+"beat": 1.7,
+"cost": {},
+"damage": 399,
+"era": 1,
+"hp": 1056,
+"likes": "",
+"name": "Sword Saint",
+"reach": 1.6,
+"seconds": 0,
+"space": 10,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_cavalry": 200
+},
+"beat": 1.7,
+"cost": {},
+"damage": 716,
+"era": 2,
+"hp": 1584,
+"likes": "",
+"name": "Sword Saint",
+"reach": 1.6,
+"seconds": 0,
+"space": 10,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_cavalry": 200
+},
+"beat": 1.7,
+"cost": {},
+"damage": 1013,
+"era": 7,
+"hp": 2244,
+"likes": "",
+"name": "Sword Saint",
+"reach": 1.6,
+"seconds": 0,
+"space": 10,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_cavalry": 200
+},
+"beat": 1.7,
+"cost": {},
+"damage": 1053,
+"era": 8,
+"hp": 2376,
+"likes": "",
+"name": "Sword Saint",
+"reach": 1.6,
+"seconds": 0,
+"space": 10,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_cavalry": 200
+},
+"beat": 1.7,
+"cost": {},
+"damage": 1101,
+"era": 9,
+"hp": 2508,
+"likes": "",
+"name": "Sword Saint",
+"reach": 1.6,
+"seconds": 0,
+"space": 10,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_cavalry": 200
+},
+"beat": 1.7,
+"cost": {},
+"damage": 1209,
+"era": 10,
+"hp": 2904,
+"likes": "",
+"name": "Sword Saint",
+"reach": 1.6,
+"seconds": 0,
+"space": 10,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_cavalry": 200
+},
+"beat": 1.7,
+"cost": {},
+"damage": 1330,
+"era": 11,
+"hp": 3300,
+"likes": "",
+"name": "Sword Saint",
+"reach": 1.6,
+"seconds": 0,
+"space": 10,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_cavalry": 200
+},
+"beat": 1.7,
+"cost": {},
+"damage": 1530,
+"era": 12,
+"hp": 3795,
+"likes": "",
+"name": "Sword Saint",
+"reach": 1.6,
+"seconds": 0,
+"space": 10,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_cavalry": 200
+},
+"beat": 1.7,
+"cost": {},
+"damage": 1733,
+"era": 13,
+"hp": 4303,
+"likes": "",
+"name": "Sword Saint",
+"reach": 1.6,
+"seconds": 0,
+"space": 10,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_cavalry": 200
+},
+"beat": 1.7,
+"cost": {},
+"damage": 1965,
+"era": 14,
+"hp": 4864,
+"likes": "",
+"name": "Sword Saint",
+"reach": 1.6,
+"seconds": 0,
+"space": 10,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_cavalry": 200
+},
+"beat": 1.7,
+"cost": {},
+"damage": 2194,
+"era": 15,
+"hp": 5402,
+"likes": "",
+"name": "Sword Saint",
+"reach": 1.6,
+"seconds": 0,
+"space": 10,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_cavalry": 200
+},
+"beat": 1.7,
+"cost": {},
+"damage": 2400,
+"era": 16,
+"hp": 6050,
+"likes": "",
+"name": "Sword Saint",
+"reach": 1.6,
+"seconds": 0,
+"space": 10,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_cavalry": 200
+},
+"beat": 1.7,
+"cost": {},
+"damage": 2660,
+"era": 17,
+"hp": 6744,
+"likes": "",
+"name": "Sword Saint",
+"reach": 1.6,
+"seconds": 0,
+"space": 10,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"defender_cavalry": 200
+},
+"beat": 1.7,
+"cost": {},
+"damage": 2961,
+"era": 18,
+"hp": 7546,
+"likes": "",
+"name": "Sword Saint",
+"reach": 1.6,
+"seconds": 0,
+"space": 10,
+"study": {},
+"train": 0,
+"xp": 0
+}
+],
+"tags": [
+"barracks_troop",
+"can_be_trampled",
+"can_rally",
+"event_sword_saint",
+"event_troop",
+"ground_unit",
+"rally_speed_high",
+"retarget_to_attacking_defender",
+"soldier",
+"troop",
+"vulnerable_to_armoredcars"
+]
+}
+},
+"waves": {
+"apc": [
+{
+"each": 2,
+"every": 9,
+"first": 5,
+"level": 1,
+"most": 6,
+"near": 0,
+"unit": "soldier",
+"unitLevel": 11
+},
+{
+"each": 2,
+"every": 9,
+"first": 4,
+"level": 2,
+"most": 6,
+"near": 0,
+"unit": "soldier",
+"unitLevel": 11
+},
+{
+"each": 2,
+"every": 9,
+"first": 4,
+"level": 3,
+"most": 6,
+"near": 0,
+"unit": "soldier",
+"unitLevel": 12
+},
+{
+"each": 2,
+"every": 9,
+"first": 3,
+"level": 4,
+"most": 6,
+"near": 0,
+"unit": "soldier",
+"unitLevel": 12
+},
+{
+"each": 2,
+"every": 9,
+"first": 3,
+"level": 5,
+"most": 6,
+"near": 0,
+"unit": "soldier",
+"unitLevel": 13
+},
+{
+"each": 2,
+"every": 9,
+"first": 3,
+"level": 6,
+"most": 6,
+"near": 0,
+"unit": "soldier",
+"unitLevel": 13
+},
+{
+"each": 2,
+"every": 9,
+"first": 3,
+"level": 7,
+"most": 6,
+"near": 0,
+"unit": "soldier",
+"unitLevel": 14
+},
+{
+"each": 2,
+"every": 9,
+"first": 3,
+"level": 8,
+"most": 6,
+"near": 0,
+"unit": "soldier",
+"unitLevel": 14
+},
+{
+"each": 2,
+"every": 9,
+"first": 3,
+"level": 9,
+"most": 6,
+"near": 0,
+"unit": "soldier",
+"unitLevel": 15
+},
+{
+"each": 2,
+"every": 9,
+"first": 3,
+"level": 10,
+"most": 6,
+"near": 0,
+"unit": "soldier",
+"unitLevel": 15
+},
+{
+"each": 2,
+"every": 9,
+"first": 3,
+"level": 11,
+"most": 6,
+"near": 0,
+"unit": "soldier",
+"unitLevel": 16
+},
+{
+"each": 2,
+"every": 9,
+"first": 3,
+"level": 12,
+"most": 6,
+"near": 0,
+"unit": "soldier",
+"unitLevel": 16
+},
+{
+"each": 2,
+"every": 9,
+"first": 3,
+"level": 13,
+"most": 6,
+"near": 0,
+"unit": "soldier",
+"unitLevel": 17
+},
+{
+"each": 2,
+"every": 9,
+"first": 3,
+"level": 14,
+"most": 6,
+"near": 0,
+"unit": "soldier",
+"unitLevel": 18
+},
+{
+"each": 2,
+"every": 9,
+"first": 3,
+"level": 15,
+"most": 6,
+"near": 0,
+"unit": "soldier",
+"unitLevel": 19
+},
+{
+"each": 2,
+"every": 9,
+"first": 3,
+"level": 16,
+"most": 6,
+"near": 0,
+"unit": "soldier",
+"unitLevel": 20
+},
+{
+"each": 2,
+"every": 9,
+"first": 3,
+"level": 17,
+"most": 6,
+"near": 0,
+"unit": "soldier",
+"unitLevel": 21
+},
+{
+"each": 2,
+"every": 9,
+"first": 3,
+"level": 18,
+"most": 6,
+"near": 0,
+"unit": "soldier",
+"unitLevel": 22
+},
+{
+"each": 2,
+"every": 9,
+"first": 3,
+"level": 19,
+"most": 6,
+"near": 0,
+"unit": "soldier",
+"unitLevel": 23
+},
+{
+"each": 2,
+"every": 9,
+"first": 3,
+"level": 20,
+"most": 6,
+"near": 0,
+"unit": "soldier",
+"unitLevel": 24
+},
+{
+"each": 2,
+"every": 9,
+"first": 3,
+"level": 21,
+"most": 6,
+"near": 0,
+"unit": "soldier",
+"unitLevel": 25
+},
+{
+"each": 2,
+"every": 9,
+"first": 3,
+"level": 22,
+"most": 6,
+"near": 0,
+"unit": "soldier",
+"unitLevel": 26
+},
+{
+"each": 2,
+"every": 9,
+"first": 3,
+"level": 23,
+"most": 6,
+"near": 0,
+"unit": "soldier",
+"unitLevel": 27
+},
+{
+"each": 2,
+"every": 9,
+"first": 3,
+"level": 24,
+"most": 6,
+"near": 0,
+"unit": "soldier",
+"unitLevel": 28
+}
+],
+"hannibal": [
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 1,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 1
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 2,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 1
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 3,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 1
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 4,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 1
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 5,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 2
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 6,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 2
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 7,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 2
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 8,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 2
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 9,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 2
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 10,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 3
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 11,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 3
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 12,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 3
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 13,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 3
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 14,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 3
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 15,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 3
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 16,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 3
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 17,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 3
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 18,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 3
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 19,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 3
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 20,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 4
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 21,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 5
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 22,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 5
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 23,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 5
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 24,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 5
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 25,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 5
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 26,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 5
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 27,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 5
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 28,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 5
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 29,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 5
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 30,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 5
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 31,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 6
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 32,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 6
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 33,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 6
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 34,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 6
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 35,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 6
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 36,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 6
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 37,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 6
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 38,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 6
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 39,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 6
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 40,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 6
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 41,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 7
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 42,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 7
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 43,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 7
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 44,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 7
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 45,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 7
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 46,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 7
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 47,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 7
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 48,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 7
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 49,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 7
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 50,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 7
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 51,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 8
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 52,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 8
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 53,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 8
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 54,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 8
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 55,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 8
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 56,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 8
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 57,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 8
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 58,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 8
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 59,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 8
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 60,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 8
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 61,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 9
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 62,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 9
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 63,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 9
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 64,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 9
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 65,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 9
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 66,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 9
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 67,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 9
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 68,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 9
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 69,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 9
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 70,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 9
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 71,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 10
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 72,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 10
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 73,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 10
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 74,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 10
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 75,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 10
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 76,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 10
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 77,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 10
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 78,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 10
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 79,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 10
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 80,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 11
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 81,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 11
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 82,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 11
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 83,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 11
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 84,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 11
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 85,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 11
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 86,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 11
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 87,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 11
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 88,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 11
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 89,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 11
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 90,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 11
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 91,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 12
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 92,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 12
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 93,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 12
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 94,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 12
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 95,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 12
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 96,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 12
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 97,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 12
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 98,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 12
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 99,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 12
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 100,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 12
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 101,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 13
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 102,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 13
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 103,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 13
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 104,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 13
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 105,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 13
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 106,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 13
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 107,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 13
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 108,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 13
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 109,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 13
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 110,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 13
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 111,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 14
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 112,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 14
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 113,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 14
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 114,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 14
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 115,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 14
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 116,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 14
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 117,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 14
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 118,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 14
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 119,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 14
+},
+{
+"each": 2,
+"every": 9,
+"first": 1,
+"level": 120,
+"most": 2,
+"near": 0,
+"unit": "event_hannibal_elephant",
+"unitLevel": 14
+}
+],
+"transport": [
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 1,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 1
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 2,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 2
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 3,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 3
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 4,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 4
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 5,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 5
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 6,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 6
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 7,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 7
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 8,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 8
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 9,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 9
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 10,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 10
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 11,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 11
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 12,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 12
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 13,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 13
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 14,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 14
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 15,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 15
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 16,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 16
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 17,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 17
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 18,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 18
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 19,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 19
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 20,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 20
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 21,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 21
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 22,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 22
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 23,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 23
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 24,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 24
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 25,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 25
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 26,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 26
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 27,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 27
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 28,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 28
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 29,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 29
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 30,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 30
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 31,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 31
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 32,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 32
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 33,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 33
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 34,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 34
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 35,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 35
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 36,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 36
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 37,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 37
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 38,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 38
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 39,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 39
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 40,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 40
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 41,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 41
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 42,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 42
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 43,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 43
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 44,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 44
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 45,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 45
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 46,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 46
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 47,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 47
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 48,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 48
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 49,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 49
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 50,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 50
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 51,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 51
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 52,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 52
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 53,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 53
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 54,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 54
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 55,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 55
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 56,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 56
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 57,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 57
+},
+{
+"each": 3,
+"every": 30,
+"first": 0,
+"level": 58,
+"most": 10,
+"near": 6,
+"unit": "paratrooper",
+"unitLevel": 58
+}
+]
+},
+"wonders": {
+"angkorwat": {
+"COLLECTIBLE": {
+"6": 3,
+"7": 3,
+"8": 4,
+"9": 5,
+"10": 6,
+"11": 7,
+"12": 7,
+"13": 7,
+"14": 7,
+"15": 7,
+"16": 7,
+"17": 7,
+"18": 7
+},
+"RANGE": 14,
+"wonder_battle_pulse": 2,
+"wonder_heal": {
+"7": 424,
+"8": 560,
+"9": 672,
+"10": 773,
+"11": 1010,
+"12": 1313,
+"13": 1630,
+"14": 1945,
+"15": 2334,
+"16": 2800,
+"17": 3390,
+"18": 3390
+}
+},
+"burjalarab": {
+"DEFENDER_LEVEL": {
+"15": 1,
+"16": 2,
+"17": 3,
+"18": 4
+},
+"NUM_DEFENDERS": 6,
+"RANGE": 8,
+"burj_total_upgrade_time_bonus": 0,
+"upgrade_time_per_house_bonus": 1
+},
+"colosseum": {
+"DEFENDERS": 8,
+"NUM_DEFENDERS": 8,
+"defender_soldier": 1,
+"wonder_colosseum_empower": 1
+},
+"forbiddencity": {
+"FOOD": {
+"4": 5000,
+"5": 5000,
+"6": 10000,
+"7": 15000,
+"8": 20000,
+"9": 25000,
+"10": 30000,
+"11": 35000,
+"12": 40000,
+"13": 45000,
+"14": 50000,
+"15": 55000,
+"16": 60000,
+"17": 65000,
+"18": 70000
+},
+"GOLD": 10000
+},
+"lotustemple": {
+"boost_harvest_food": 30,
+"boost_harvest_gold": 30,
+"boost_oil_harvest_time": 30,
+"boost_toll_bonus": 30,
+"wonder_temp_bonus": 21600,
+"wonder_treaty_bonus": 30
+},
+"notredame": {
+"GOLD": {
+"4": 5000,
+"5": 5000,
+"6": 10000,
+"7": 15000,
+"8": 20000,
+"9": 25000,
+"10": 30000,
+"11": 35000,
+"12": 40000,
+"13": 45000,
+"14": 50000,
+"15": 55000,
+"16": 60000,
+"17": 65000,
+"18": 70000
+},
+"TECH_COST_DISCOUNT": 10,
+"UNIT_UPGRADE_DISCOUNT": 10
+},
+"statueofliberty": {
+"AIRSTRIP_TROOP_ATTACK_BONUS": 20,
+"OIL": {
+"8": 150,
+"9": 250,
+"10": 350,
+"11": 450,
+"12": 550,
+"13": 650,
+"14": 750,
+"15": 850,
+"16": 950,
+"17": 1050,
+"18": 1150
+}
+},
+"tajmahal": {
+"STEALING_BONUS": 2,
+"mercenary": 1
+},
+"terracottaarmy": {
+"CONTAINED_TROOPS": 20,
+"RANGE": 8,
+"boost_barracks_hitpoints": 20,
+"boost_castle_hitpoints": 20,
+"terra_cotta_archer": 10,
+"terra_cotta_soldier": 10,
+"wonder_summon_terracottaarmy": 1
+},
+"unisphere": {
+"RUBIES": {
+"least": 10,
+"most": 30
+}
+},
+"unitednations": {
+"COALITION": {
+"10": 3,
+"11": 3,
+"12": 3,
+"13": 3,
+"14": 3,
+"15": 3,
+"16": 3,
+"17": 3,
+"18": 3
+}
+},
+"versailles": {
+"RANGE": 6,
+"SLOW": 40,
+"TECH_TROOP_HITPOINT_BONUS": 10
+}
+}
+}

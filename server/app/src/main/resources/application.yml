@@ -1,0 +1,82 @@
+spring:
+  application.name: astra
+  datasource:
+    url: ${ASTRA_DB_URL:jdbc:mysql://localhost:3316/astra}
+    username: ${ASTRA_DB_USER:astra}
+    password: ${ASTRA_DB_PASSWORD:}
+    # Lines to the database, for all players of this server together. Whoever gets none within the time is told to come again: better than a queue that only grows.
+    hikari.maximum-pool-size: ${ASTRA_DB_POOL:32}
+    hikari.connection-timeout: 5000
+    hikari.data-source-properties:
+      useServerPrepStmts: true
+      cachePrepStmts: true
+      prepStmtCacheSize: 250
+      prepStmtCacheSqlLimit: 8192
+      cacheServerConfiguration: true
+      useLocalSessionState: true
+      # Nothing here depends on it, and it would cost two questions for each one that only reads.
+      readOnlyPropagatesToServer: false
+    # Whoever has waited for a lock must see what the one before has written. MySQL's own default would show the state from before the wait.
+    hikari.transaction-isolation: TRANSACTION_READ_COMMITTED
+  jackson.deserialization.fail-on-unknown-properties: false
+# Thousands of players wait for an answer at once. A thread of its own costs next to nothing for each of them.
+spring.threads.virtual.enabled: true
+server:
+  port: ${ASTRA_PORT:8090}
+  address: ${ASTRA_ADDRESS:127.0.0.1}
+  shutdown: graceful
+  compression.enabled: true
+  compression.mime-types: application/json
+  # What is shorter gets longer by it: see Lean.java.
+  compression.min-response-size: 256B
+  tomcat.max-swallow-size: 1MB
+  # An app asks every 10 to 90 seconds. Whoever keeps the line open in between spares it the greeting, which costs more than the question.
+  tomcat.keep-alive-timeout: 110s
+  tomcat.max-keep-alive-requests: 10000
+  # Every app that is open holds one line, also while it is silent. The operating system has to allow as many open files (ulimit -n).
+  tomcat.max-connections: ${ASTRA_CONNECTIONS:100000}
+  tomcat.accept-count: 4096
+management.endpoints.web.exposure.include: health
+astra:
+  # Oldest client protocol that may still write. Older ones are refused before they touch a save.
+  min-protocol: 16
+  # An order may not come from a step the battle cannot have reached yet. Only automated tests switch this off.
+  pace-check: ${ASTRA_PACE_CHECK:true}
+  sweep-ms: 15000
+  # Leaderboards and the list of events are read once in so long and shown to everybody. 0: every time.
+  board-ms: 10000
+  # Who is there is written down every two seconds, for everybody together. Only automated tests need it at once.
+  seen-at-once: false
+  # So many megabytes for the towns that devices have at the moment, to send them only what has changed: about 6 KB each, two for every player who is there.
+  town-memory-mb: ${ASTRA_TOWN_MEMORY_MB:128}
+  # So many megabytes for towns as they lie in the database, so that it need not send them again and again: about 5 KB each. 0: none.
+  row-memory-mb: ${ASTRA_ROW_MEMORY_MB:128}
+  # The answer to an ordinary action may repeat what was found out so long ago about everything outside the town. Regular looks always ask. 0: every time.
+  remember-ms: 25000
+  # So long a question to the database waits for others that travel with it: see Coach.java. Below 0: everybody asks alone.
+  gather-ms: ${ASTRA_GATHER_MS:5}
+  # Requests of one account: the app needs one every few seconds, and two in a second at most for long. Limits by address belong in front of the service.
+  limit:
+    per-second: ${ASTRA_LIMIT_PER_SECOND:5}
+    burst: ${ASTRA_LIMIT_BURST:60}
+  # Where the game is not offered. This server does not know where somebody is: the proxy in front has to say so in a header (for example CN, KP), and must
+  # overwrite whatever a device itself writes there. Empty: open to all.
+  region:
+    header: ${ASTRA_REGION_HEADER:}
+    blocked: ${ASTRA_BLOCKED_REGIONS:}
+  # Newer game data than the server was built with, written by content/build_content.py. Read once, at the start.
+  content-file: ${ASTRA_CONTENT:}
+  # Many units, each with a database of its own, for more players than one database can carry: docs/ARCHITECTURE.md. Without a list this server is on its own.
+  unit:
+    number: ${ASTRA_UNIT:0}
+    # One unit in a line: its number, and the addresses of its servers. It is read again whenever it changes.
+    file: ${ASTRA_UNITS:}
+    key: ${ASTRA_INSIDE_KEY:}
+    players: ${ASTRA_UNIT_PLAYERS:20000}
+  # Planning Day lasts 23 hours, War Day 24. If no alliance fits for a while, barbarians take the other side.
+  war:
+    planning-ms: ${ASTRA_WAR_PLANNING_MS:82800000}
+    battle-ms: ${ASTRA_WAR_BATTLE_MS:86400000}
+    fallback-ms: ${ASTRA_WAR_FALLBACK_MS:900000}
+    # Sizes beside those of the game data. Only automated tests ask for them: they have no thirty players at hand.
+    smaller: ${ASTRA_WAR_SMALLER:}

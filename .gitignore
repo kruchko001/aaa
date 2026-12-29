@@ -1,0 +1,32 @@
+# secrets
+.env
+
+# Java
+target/
+
+# Python
+__pycache__/
+
+# .NET tools
+tools/dotnet/**/bin/
+tools/dotnet/**/obj/
+
+# Unity (keep .meta files and ProjectSettings)
+client/[Ll]ibrary/
+client/[Tt]emp/
+client/[Oo]bj/
+client/[Bb]uilds/
+client/[Ll]ogs/
+client/[Uu]ser[Ss]ettings/
+client/.utmp/
+client/*.csproj
+client/*.sln
+client/*.slnx
+client/.vs/
+client/.vscode/
+client/.idea/
+
+.DS_Store
+
+# Gradle
+.gradle/

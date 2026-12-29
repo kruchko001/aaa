@@ -1,0 +1,7 @@
+{
+    "name": "Astra.Editor",
+    "rootNamespace": "Astra.EditorTools",
+    "references": ["Astra.Core", "Astra.Art", "Astra.Game"],
+    "includePlatforms": ["Editor"],
+    "autoReferenced": true
+}

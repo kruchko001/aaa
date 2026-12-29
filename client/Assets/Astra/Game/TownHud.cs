@@ -1,0 +1,667 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Astra.Net;
+using Astra.Rules;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace Astra.Game
+{
+    /// <summary>What stays on screen in the town: stores, citizens, the next quest, the ways to everything else.</summary>
+    internal sealed class TownHud : MonoBehaviour
+    {
+        /// <summary>A store at the upper edge: its picture, how much is in it, and how full it is. Crowns have no store.</summary>
+        internal sealed class Stock
+        {
+            private static readonly Dictionary<string, Color> Colours = new() { ["gold"] = new(1, 0.82f, 0.18f), ["food"] = new(0.95f, 0.5f, 0.24f), ["oil"] = new(0.4f, 0.72f, 0.5f) };
+            public string id;
+            public RectTransform cell, fill, picture;
+            public Text amount;
+            /// <summary>What was in it when it was last shown, -1 for never.</summary>
+            public long shown = -1;
+
+            public static Stock Make(RectTransform row, string id)
+            {
+                bool kept = Colours.TryGetValue(id, out Color c);
+                (RectTransform cell, RectTransform picture, Text amount) = Counted(row, "sign/" + id, kept ? 136 : 108);
+                Stock s = new() { id = id, cell = cell, amount = amount, picture = picture };
+                if (kept) s.fill = Kit.Bar(Kit.Pin(Kit.Box(cell, "Bar"), 0, 1, 40, -26, 92, 16), c);
+                return s;
+            }
+        }
+
+        private sealed class Store
+        {
+            public Stock stock;
+            /// <summary>How much there is room for.</summary>
+            public Text most;
+        }
+
+        /// <summary>How far everything stays away from the edge of the screen, how wide a small round button is and how wide one of the two large ones, and how far apart those in a corner are.</summary>
+        private const float Edge = 8, Disc = 66, Large = 112, Gap = 5;
+        private const float Pulses = 0.5f;
+        private static readonly Color Learned = new(0.27f, 0.63f, 1);
+        /// <summary>The pictures on the round buttons for what can be done with a building, a thing or a piece of land; all others are pictures of the same name.</summary>
+        private static readonly Dictionary<string, string> Pictured = new()
+        {
+            ["info"] = "question", ["upgrade"] = "build", ["repair"] = "wrench", ["yard.raze"] = "clear", ["land.clear"] = "clear", ["place.here"] = "check", ["place.done"] = "check", ["place.stop"] = "cancel",
+            ["work.game"] = "hunt", ["work.finds"] = "gather", ["work.clear"] = "clear", ["work.camps"] = "mercflag", ["work.yard"] = "gather", ["work.drops"] = "chest", ["claim"] = "gather",
+            ["roads.more"] = "road", ["train"] = "raid", ["hire"] = "mercflag", ["facility.stronghold"] = "stronghold", ["membership"] = "allies", ["warLoot.fetch"] = "warloot", ["study"] = "anvil",
+            ["voyages"] = "anchor", ["coalitions"] = "visit", ["membership.tab.laws"] = "law", ["plan.war"] = "plan", ["plan.town"] = "plan", ["ship"] = "goods", ["hurry.finish"] = "timer", ["building.after"] = "next",
+            ["growth.enter." + Laws.LIBRARY] = "book", ["growth.enter." + Laws.UNIVERSITY] = "diploma", ["growth.enter." + Growth.CASTLE] = "helmet", ["growth.enter." + Council.HOUSE] = "councilor",
+            ["growth.enter." + Museum.HOUSE] = "museum", ["growth.enter." + Growth.MANUFACTORY] = "module", ["growth.enter." + Command.DRONES] = "drone",
+            ["depot.enter." + Depot.TEMPLE] = "laurel", ["depot.enter." + Depot.STOREHOUSE] = "store", ["depot.enter." + Depot.VAULT] = "vault", ["depot.enter." + Haste.ARCHIVE] = "speeds",
+        };
+
+        /// <summary>Pictures that swell for a moment, because there is more of what they stand for, and for how long still.</summary>
+        private readonly Dictionary<RectTransform, float> pulses = new();
+        private readonly List<Store> stores = new();
+        private App app;
+        private RectTransform root, dusk, handle, corner;
+        private Text who, home, xp, playerLevel, citizens, guide, link, guideGoText, shield, medals, warText, victoryText, envoyText;
+        /// <summary>The dots on the buttons.</summary>
+        private Text questsNews, eventsNews, asksNews, messagesNews, seasonNews, strikesNews, reportsNews, growthNews, nationNews, bagNews, studyNews, buildNews, armyNews, warNews, victoryNews, envoyNews;
+        private Key guideGo, tasks, events, membership, season, strikes, reports, treaty, ranks, war, victory, envoy, growth, nation, study, bag, army;
+        private GameObject guidePanel, linkPanel;
+        private RectTransform xpFill, star;
+        /// <summary>The town's XP when it was last shown, -1 for never.</summary>
+        private int shownXp = -1;
+        private string shownLooks = "";
+        private float nextLook;
+        /// <summary>The row below offers something else than it did when it was laid.</summary>
+        private bool stale;
+        /// <summary>What changes by itself on the buttons of the row below.</summary>
+        private readonly List<Action> live = new();
+
+        private GameClient Client => app.Client;
+
+        public static TownHud Make(App app)
+        {
+            RectTransform canvas = Kit.Canvas("Town HUD", 10, true);
+            TownHud h = canvas.gameObject.AddComponent<TownHud>();
+            h.app = app;
+            // it gets darker towards the upper edge, where numbers and names lie on the town
+            h.dusk = Kit.Part(canvas, "soft").rectTransform;
+            (h.dusk.anchorMin, h.dusk.offsetMin, h.dusk.offsetMax) = (new Vector2(0, 1), new Vector2(-40, -76), new Vector2(40, 60));
+            h.root = Kit.SafeArea(canvas);
+            h.Lay();
+            app.Town.Handled += h.RefreshHandle;
+            return h;
+        }
+
+        public void Show(bool on)
+        {
+            root.gameObject.SetActive(on);
+            dusk.gameObject.SetActive(on);
+        }
+
+        private void Lay()
+        {
+            RectTransform row = Kit.Pin(Kit.Row(root, 4, TextAnchor.UpperLeft), 0, 1, Edge, -5, 660, 58);
+            foreach (string id in new[] { "gold", "food", "oil", Goods.CROWNS })
+            {
+                Store s = new() { stock = Stock.Make(row, id) };
+                if (s.stock.fill != null) s.most = Kit.Pin(Kit.OneLine(Kit.Over(s.stock.cell, "", 13, TextAnchor.UpperLeft, Kit.Dim)), 0, 1, 45, -39, 92, 18);
+                stores.Add(s);
+            }
+            citizens = Counted(row, "sign/folk", 104).amount;
+
+            Image me = Kit.Pin(Kit.Panel(root, Color.clear), 1, 1, -Edge, -4, 250, 66);
+            me.name = "Button profile";
+            Button mine = me.gameObject.AddComponent<Button>();
+            mine.transition = Selectable.Transition.None;
+            mine.onClick.AddListener(() => app.Profile.Mine());
+            who = Kit.Pin(Kit.OneLine(Kit.Over(me.transform, "", 21, TextAnchor.UpperRight)), 1, 1, 0, 0, 250, 27);
+            who.fontStyle = FontStyle.Bold;
+            Image track = Kit.Pin(Kit.Track(me.transform), 1, 1, -34, -25, 160, 22);
+            xpFill = Kit.Meter(track.transform, Learned);
+            xp = Kit.Fill(Kit.Label(track.transform, "", 13, TextAnchor.MiddleCenter).rectTransform, 4, 5, 4, 2).GetComponent<Text>();
+            Kit.Rim(xp);
+            home = Kit.Pin(Kit.OneLine(Kit.Over(me.transform, "", 15, TextAnchor.UpperRight, Kit.Dim)), 1, 1, -40, -45, 210, 20);
+            star = Kit.Pin(Kit.Whole(me.transform, Icons.Of("sign/xp")), 1, 1, 6, -20, 48, 48);
+            playerLevel = Kit.Fill(Kit.Over(star, "", 17, TextAnchor.MiddleCenter).rectTransform, 0, 0, 0, 3).GetComponent<Text>();
+            playerLevel.fontStyle = FontStyle.Bold;
+
+            // on the left what has come in, on the right what the town has grown into
+            RectTransform left = Kit.Pin(Kit.Column(root, 0), 0, 1, Edge, -66, Disc, 530), right = Kit.Pin(Kit.Column(root, 0, TextAnchor.UpperRight), 1, 1, -Edge, -78, Disc, 510);
+            tasks = Small(left, "sign/star", "sign/quests", () => app.Quests.Open());
+            questsNews = Kit.Badge(tasks.transform, "");
+            events = Small(left, "sign/event", "sign/event", () => app.Events.Open());
+            eventsNews = Kit.Badge(events.transform, "");
+            membership = Flap(left, "alliance", "sign/allies", () => app.Alliance.Open(), false);
+            asksNews = Kit.Badge(membership.transform, "");
+            messagesNews = Kit.Badge(membership.transform, "", "badge-good", 1, 0); // in another colour: what others say is no work
+            season = Small(left, "sign/season", "sign/season", () => app.Events.OpenSeason());
+            seasonNews = Kit.Badge(season.transform, "");
+            strikes = Small(left, "sign/strike", "sign/strike-chest", () => app.Strikes.Open());
+            strikesNews = Kit.Badge(strikes.transform, "");
+            reports = Small(left, "sign/scroll", "sign/scroll", () => app.Reports.Open());
+            reportsNews = Kit.Badge(reports.transform, "!");
+            treaty = Small(left, "treaty", "sign/peace", () => app.Haste.Treaty(), " ");
+            shield = treaty.GetComponentInChildren<Text>();
+
+            growth = Small(right, "growth", "sign/f-sillagoldcrown", () => app.Growth.Overview());
+            growthNews = Kit.Badge(growth.transform, "", "badge", 0);
+            Flap(right, Texts.Get("settings.short"), "sign/gears", app.Settings.Open, true);
+            nation = Small(right, "nation", "sign/flag", () => app.Nation.Show());
+            nationNews = Kit.Badge(nation.transform, "!", "badge", 0);
+            study = Small(right, "study", "sign/anvil", () => app.TownWindows.Study());
+            studyNews = Kit.Badge(study.transform, "!", "badge", 0);
+            bag = Small(right, "sign/bag", "sign/chest", () => app.Trade.Bag());
+            bagNews = Kit.Badge(bag.transform, "", "badge", 0);
+
+            Big(0, Texts.Get("raid"), "sign/strike", app.FindRaid);
+            corner = Kit.Pin(Kit.Row(root, Gap, TextAnchor.LowerLeft), 0, 0, Edge + Large + Gap, 8, 4 * (Disc + Gap), Disc * Kit.Tall);
+            ranks = Small(corner, "sign/laurel", "sign/laurel", () => app.BattleWindows.Ranking(), " ");
+            medals = ranks.GetComponentInChildren<Text>();
+            Small(corner, Texts.Get("campaign"), "sign/flag", () => app.BattleWindows.Campaign(), Texts.Get("campaign"));
+            victory = Small(corner, "victory", "sign/laurel", () => app.BattleWindows.Victory(), " ");
+            victoryText = victory.GetComponentInChildren<Text>();
+            victoryNews = Kit.Badge(victory.transform, "!");
+            envoy = Small(corner, "envoy", "sign/envoy-1", ShowEnvoy, " ");
+            envoyText = envoy.GetComponentInChildren<Text>();
+            envoyNews = Kit.Badge(envoy.transform, "!");
+            war = Kit.Pin(Small(root, "war", "sign/visit", () => app.Alliance.Open("war"), " "), 0, 0, Edge + Large + Gap, 90, Disc, Disc * Kit.Tall);
+            warText = war.GetComponentInChildren<Text>();
+            warNews = Kit.Badge(war.transform, "");
+
+            buildNews = Kit.Badge(Big(1, Texts.Get("build"), "sign/build", () => app.TownWindows.Build()).transform, "", "badge", 0, 0.62f);
+            army = Kit.Pin(Small(root, Texts.Get("army"), "unit/soldier", () => app.TownWindows.Army(), Texts.Get("army")), 1, 0, -Edge - Large - Gap, 8, Disc, Disc * Kit.Tall);
+            armyNews = Kit.Badge(army.transform, "!", "badge", 0);
+            Kit.Pin(Kit.Round(root, "advisor", () => app.Advisor.Open(), Icons.Of("sign/list"), 48), 1, 0, -Edge - Large - Disc - 2 * Gap, 8, 48, 48 * Kit.Tall);
+
+            // the woman who shows a new player the way
+            RectTransform tells = Kit.Pin(Kit.Box(root, "Guide"), 0, 1, Edge + Disc + 6, -66, 430, 92);
+            guidePanel = tells.gameObject;
+            Image bubble = Kit.Part(tells, "bubble", true);
+            Kit.Fill(bubble.rectTransform, 44, 0, 0, 0);
+            guide = Kit.Label(tells, "", 17, TextAnchor.MiddleLeft, Kit.Brown);
+            Kit.Fill(guide.rectTransform, 96, 10, 116, 8);
+            guideGo = Kit.Pin(Kit.Button(tells, " ", GuidePressed, Kit.Go, null, 18), 1, 0.5f, -14, 1, 100, 62);
+            guideGoText = guideGo.GetComponentInChildren<Text>();
+            Kit.Pin(Kit.Whole(tells, Icons.Part("guide")), 0, 0.5f, 0, 0, 66, 92);
+
+            Image waits = Kit.Pin(Kit.Panel(root, new Color(0.05f, 0.06f, 0.14f, 0.8f), false), 0.5f, 1, 0, -166, 400, 40);
+            linkPanel = waits.gameObject;
+            link = Kit.Label(waits.transform, "", 17, TextAnchor.MiddleCenter);
+
+            handle = Kit.Pin(Kit.Box(root, "Chosen"), 0.5f, 0, 0, 0, 700, 100);
+        }
+
+        /// <summary>A picture and a number at the upper edge.</summary>
+        private static (RectTransform cell, RectTransform picture, Text amount) Counted(RectTransform row, string role, float wide)
+        {
+            RectTransform cell = Kit.Size(Kit.Box(row, "Counter"), wide, 58), picture = Kit.Pin(Kit.Whole(cell, Icons.Of(role)), 0, 1, 0, 0, 42, 42);
+            return (cell, picture, Kit.Pin(Kit.OneLine(Kit.Over(cell, "", 21, TextAnchor.MiddleLeft)), 0, 1, 45, -2, wide - 45, 27));
+        }
+
+        /// <summary>A small round button. words stand on its lower edge.</summary>
+        private static Key Small(RectTransform side, string name, string role, Action open, string words = null) => Kit.Round(side, name, open, Icons.Of(role), Disc, words);
+
+        /// <summary>One of the two large buttons, in the laurel that lies in the lower corners.</summary>
+        private Key Big(int side, string name, string role, Action open)
+        {
+            RectTransform laurel = Kit.Pin(Kit.Part(root, "laurel"), 0, 0, 0, 0, 181, 72).rectTransform;
+            if (side == 1)
+            {
+                laurel.anchorMin = laurel.anchorMax = new Vector2(1, 0);
+                laurel.localScale = new Vector3(-1, 1, 1);
+            }
+            return Kit.Pin(Kit.Round(root, name, open, Icons.Of(role), Large, name.ToUpper(), 21, over: Edge / 2), side, 0, side == 0 ? Edge : -Edge, 12, Large, Large * Kit.Tall);
+        }
+
+        /// <summary>A button at the edge of the screen, like the flap of a pocket.</summary>
+        private static Key Flap(RectTransform side, string name, string role, Action open, bool right)
+        {
+            const float Wide = 46, High = 106;
+            RectTransform place = Kit.Size(Kit.Box(side, "Flap"), Disc, High + 4);
+            Key k = Kit.Pin(Kit.Sign(place, name, open, Kit.Flap), 0.5f, 0.5f, 0, 0, Wide, High);
+            RectTransform r = (RectTransform)k.transform, picture = Kit.Pin(Kit.Whole(k.Face, Icons.Of(role)), 0.5f, 0.5f, -2, 0, 34, 34);
+            r.anchorMin = r.anchorMax = new Vector2(right ? 1 : 0, 0.5f);
+            r.anchoredPosition = new Vector2((right ? 1 : -1) * (Edge - Wide / 2), 0);
+            if (!right) return k;
+            r.localScale = picture.localScale = new Vector3(-1, 1, 1); // the picture itself is not turned round
+            return k;
+        }
+
+        /// <summary>Opens the chest that lies in the town, or says how long it takes until the next one comes.</summary>
+        private void ShowEnvoy()
+        {
+            Village v = Client.Shown;
+            Village.Thing drop = v.things.Find(t => t.brings.Length > 0);
+            if (drop != null) app.Town.OpenChest(drop.id);
+            else if (v.envoyAt > 0) app.Overlay.Notice(Texts.Get("envoy.next", Texts.Time(v.envoyAt - Client.Now)));
+        }
+
+        /// <summary>While somebody is on his way with a chest, or has left one.</summary>
+        private void RefreshEnvoy()
+        {
+            Village v = Client.Shown;
+            bool lies = v.things.Exists(t => t.brings.Length > 0), there = lies || v.envoyAt > 0;
+            if (envoy.gameObject.activeSelf != there) envoy.gameObject.SetActive(there);
+            if (!there) return;
+            Kit.Tell(envoyNews, lies ? 1 : 0, "!");
+            envoyText.text = lies ? Texts.Get("envoy.here") : Texts.Time(Math.Max(0, v.envoyAt - Client.Now));
+        }
+
+        private void GuidePressed()
+        {
+            Content.QuestDef g = app.Quests.Guide();
+            if (g == null) return;
+            if (app.Quests.Reached(g)) app.Quests.Claim(g);
+            else app.Quests.ShowWay(g);
+        }
+
+        // ---------------------------------------------------------------- refreshing
+
+        public void Refresh()
+        {
+            Village v = Client.Shown;
+            int era = Client.Rules.Era(v);
+            Content.NationDef of = Client.Content.Nation(v.nation);
+            nation.gameObject.SetActive(app.Nation.Open);
+            Kit.Tell(nationNews, of == null ? 1 : 0, "!");
+            string looks = v.nation + v.UnitLevel("soldier") + "," + (of == null ? 0 : v.UnitLevel(of.special.replaces));
+            if (shownLooks != looks)
+            {
+                shownLooks = looks;
+                Kit.Show(army.GetComponentInChildren<RawImage>(), Nations.UnitPicture(v.nation, "soldier", v.UnitLevel("soldier")));
+                if (of != null) Kit.Show(nation.GetComponentInChildren<RawImage>(), Nations.UnitPicture(of.id, of.special.replaces, v.UnitLevel(of.special.replaces)));
+            }
+            who.text = Client.Name;
+            home.text = (of == null ? "" : of.name + " - ") + Texts.Age(Client.Content, era);
+            Kit.Show(ranks.GetComponentInChildren<RawImage>(), Icons.Of(Client.Placed ? "sign/league-" + Client.Content.League(Client.Rating).id : "sign/laurel"));
+            medals.text = Texts.Number(Client.Rating);
+            citizens.text = Client.Rules.Citizens(v) - Client.Rules.BusyCitizens(v) + "/" + Client.Rules.Citizens(v);
+            ShowXp(v);
+            foreach (Store store in stores)
+            {
+                Stock s = store.stock;
+                long room = Client.Rules.Storage(v, s.id), has = v.Amount(s.id);
+                bool kept = s.fill != null;
+                s.cell.gameObject.SetActive(room > 0 || has > 0 || !kept);
+                s.amount.text = Texts.Number(has);
+                s.amount.color = kept && has >= room ? Kit.Gold : Kit.Ink;
+                if (kept)
+                {
+                    Kit.Share(s.fill, room == 0 ? 0 : has / (float)room);
+                    store.most.text = Texts.Get("store.most", Texts.Short(room));
+                }
+                if (s.shown >= 0 && has > s.shown)
+                {
+                    Pulse(s.picture);
+                    if (!kept) App.Sound.Play("gem");
+                }
+                s.shown = has;
+            }
+            Content.QuestDef g = app.Quests.Guide();
+            guidePanel.SetActive(g != null);
+            if (g != null)
+            {
+                bool reached = app.Quests.Reached(g);
+                guide.text = QuestWindows.Text(g) + "  " + app.Quests.Progress(g);
+                guideGoText.text = Texts.Get(reached ? "claim" : "show");
+                guideGoText.fontSize = 18;
+                Kit.Suit(guideGo, 100, 62);
+                guideGo.name = "Button " + guideGoText.text;
+                guideGo.Skin = reached ? Kit.Go : Kit.Plain;
+            }
+            Kit.Tell(questsNews, app.Quests.Waiting());
+            if (app.Quests.Guide() != null) Kit.Tell(questsNews, 1, "!"); // until the first steps are done there is always something
+            // kinds of buildings that this age has brought, and that the town does not have yet
+            Kit.Tell(buildNews, Client.Content.buildings.Count(d => d.group == 0 && d.maxByEra[era - 1] > 0 && (era == 1 || d.maxByEra[era - 2] == 0) && !v.buildings.Exists(b => b.type == d.id)));
+            Kit.Tell(reportsNews, Client.NewRaids + Client.Letters + Client.Recruits, "!");
+            growth.gameObject.SetActive(app.Growth.Begun);
+            Kit.Tell(growthNews, app.Growth.Waiting());
+            RefreshAlliance(era);
+            events.gameObject.SetActive(Client.Events.Count > 0);
+            Kit.Tell(eventsNews, Client.Events.Sum(e => e.ready));
+            season.gameObject.SetActive(Client.Season != null);
+            Kit.Tell(seasonNews, Client.Season?.ready ?? 0);
+            RefreshVictory();
+            RefreshEnvoy();
+            // what a town of the first ages has no use for is not there yet
+            tasks.gameObject.SetActive(era >= 2);
+            reports.gameObject.SetActive(era >= 2);
+            ranks.gameObject.SetActive(era >= Client.Content.rules.raid.era);
+            treaty.gameObject.SetActive(era >= Client.Content.rules.raid.era);
+            strikes.gameObject.SetActive(app.Strikes.Begun);
+            Kit.Tell(strikesNews, app.Strikes.Waiting());
+            bool free = Client.Rules.eventBuildings.Standing(v) == null; // what an event has brought can be put up
+            Kit.Tell(bagNews, Client.Content.items.Sum(i => i.chest.Count > 0 || free && i.builds.Length > 0 ? v.bag.Or(i.id, 0) : 0));
+            bag.gameObject.SetActive(era >= 3 || v.bag.Count > 0);
+            study.gameObject.SetActive(Client.Rules.ResearchLevel(v, VillageRules.BLACKSMITH) > 1);
+            Kit.Tell(studyNews, Client.Rules.Studied(v, Client.Now) ? 1 : 0, "!");
+            Kit.Tell(armyNews, app.Haste.Fallen ? 1 : 0, "!");
+            RefreshHandle();
+            Look();
+        }
+
+        /// <summary>The alliance has its flap. While it seeks a war or is in one there is a button for that as well, with the score.</summary>
+        private void RefreshAlliance(int era)
+        {
+            membership.transform.parent.gameObject.SetActive(era >= Client.Content.alliances.era);
+            Membership p = Client.Membership;
+            bool fight = p != null && p.war == "battle" && p.attacksLeft > 0, at = p != null && p.war.Length > 0;
+            Kit.Tell(asksNews, p == null ? 0 : p.asks + p.calls + p.helps + p.stars);
+            Kit.Tell(messagesNews, Client.Unread);
+            war.gameObject.SetActive(at);
+            if (!at) return;
+            WarSign sign = Client.War;
+            warText.text = sign != null && sign.state is "battle" or "tally" ? sign.stars + " : " + sign.theirs : Texts.Get("war.short." + p.war);
+            Kit.Tell(warNews, fight ? p.attacksLeft : 0);
+        }
+
+        /// <summary>The player level in the star, and beside it the XP on the way to the next one.</summary>
+        private void ShowXp(Village v)
+        {
+            int has = Client.Rules.Xp(v), level = Client.Rules.PlayerLevel(v), from = Client.Rules.XpFor(level), step = Client.Rules.XpFor(level + 1) - from;
+            playerLevel.text = level.ToString();
+            xp.text = Texts.Number(has - from) + " / " + Texts.Number(step);
+            Kit.Share(xpFill, (has - from) / (float)step);
+            if (shownXp >= 0 && has > shownXp) Pulse(star);
+            shownXp = has;
+        }
+
+        /// <summary>The Victory Chest is there as long as stars count for it.</summary>
+        private void RefreshVictory()
+        {
+            Village v = Client.Shown;
+            int most = Client.Rules.daily.VictoryStars(v);
+            bool there = Client.Rules.daily.HasVictoryChest(v) && v.victoryAt <= Client.Now, full = v.victoryStars >= most;
+            if (victory.gameObject.activeSelf != there) victory.gameObject.SetActive(there);
+            if (!there) return;
+            victoryText.text = full ? Texts.Get("victory.open") : v.victoryStars + " / " + most;
+            Kit.Tell(victoryNews, full ? 1 : 0, "!");
+        }
+
+        private void Pulse(RectTransform picture) => pulses[picture] = Pulses;
+
+        private void Update()
+        {
+            if (Client?.Shown != null && Time.unscaledTime >= nextLook) Look();
+            if (pulses.Count == 0) return;
+            foreach (RectTransform p in pulses.Keys.ToList())
+            {
+                float left = Mathf.Max(0, pulses[p] - Time.unscaledDeltaTime);
+                p.localScale = Vector3.one * (1 + Mathf.Sin(left / Pulses * Mathf.PI) * 0.35f);
+                if (left > 0) pulses[p] = left;
+                else pulses.Remove(p);
+            }
+        }
+
+        private void Look()
+        {
+            nextLook = Time.unscaledTime + 0.5f;
+            long left = Client.ShieldUntil - Client.Now;
+            shield.text = left > 0 ? Texts.Time(left) : "";
+            RefreshVictory();
+            RefreshEnvoy();
+            bool waiting = Client.OutFor >= App.QuietMs;
+            if (linkPanel.activeSelf != waiting) linkPanel.SetActive(waiting);
+            if (waiting) link.text = Texts.Get("link.waiting");
+            foreach (Action refresh in live) refresh();
+            if (!stale) return;
+            stale = false;
+            RefreshHandle();
+        }
+
+        // ---------------------------------------------------------------- the row for what is chosen
+
+        /// <summary>A round button of the row, the room it has there, and how high the row is with the line of prices below it.</summary>
+        private const float Wide = 78, Most = 96, Least = 74, RowHigh = 120;
+
+        /// <summary>What can be done with the chosen building, piece of land or thing on it, or with the building in hand.</summary>
+        private void RefreshHandle()
+        {
+            if (Client?.Shown == null) return;
+            for (int i = handle.childCount - 1; i >= 0; i--)
+            {
+                GameObject old = handle.GetChild(i).gameObject;
+                old.transform.SetParent(null, false);
+                Destroy(old);
+            }
+            live.Clear();
+            Content.BuildingDef placing = app.Town.Placing;
+            Village.Building b = app.Town.SelectedBuilding;
+            Village.Thing t = app.Town.SelectedThing;
+            if (placing == null && b == null && t == null && app.Town.Plot < 0) return;
+            RectTransform row = Kit.Row(handle, 0, TextAnchor.UpperCenter);
+            Text name = Kit.Over(handle, "", 24, TextAnchor.LowerCenter);
+            name.fontStyle = FontStyle.Bold;
+            string more = "";
+            Func<string> running = null;
+            if (app.Town.Plot >= 0) LandHandle(name, row, app.Town.Plot);
+            else if (t != null) more = ThingHandle(name, row, t);
+            else if (placing != null) PlaceHandle(name, row, placing);
+            else if (Client.Content.EventBuilding(b.type) != null) more = (running = GivenHandle(name, row, b))();
+            else
+            {
+                BuildingHandle(name, row, b);
+                running = Gifted(row, b) ?? Growing(b);
+                more = running?.Invoke() ?? "";
+            }
+            Village.Building next = placing == null && b != null ? app.Town.After(b) : null;
+            if (next != null) Way(row, "building.after", () => app.Town.GoTo(next));
+
+            // between the two corners if there is room, and over them if there is not
+            int beside = Enumerable.Range(0, corner.childCount).Count(i => corner.GetChild(i).gameObject.activeSelf);
+            float across = root.rect.width - 2 * (Edge + Large + Mathf.Max(beside * (Disc + Gap), Disc + 48 + 3 * Gap)) - 16, all = root.rect.width - 2 * (Edge + Disc) - 16;
+            int ways = row.childCount;
+            bool over = ways * Least > across;
+            float each = Mathf.Clamp((over ? all : across) / Mathf.Max(1, ways), Least, Most), y = over ? Large * Kit.Tall + 14 : 4, broad = Mathf.Max(ways * each, 560);
+            foreach (Transform way in row) way.GetComponent<LayoutElement>().minWidth = way.GetComponent<LayoutElement>().preferredWidth = each;
+            Kit.Pin(row, 0.5f, 0, 0, y, ways * each, RowHigh);
+            y += ways == 0 ? 8 : RowHigh + 6;
+            if (more.Length > 0)
+            {
+                Image plate = Kit.Panel(handle, new Color(0.05f, 0.06f, 0.14f, 0.75f), false);
+                Text lines = Kit.Label(plate.transform, more, 16, TextAnchor.MiddleCenter);
+                Kit.Fill(lines.rectTransform, 14, 5, 14, 5);
+                float high = Kit.High(lines, broad - 28) + 14;
+                Kit.Pin(plate, 0.5f, 0, 0, y, broad, high);
+                if (running != null) live.Add(() => lines.text = running());
+                y += high + 2;
+            }
+            Kit.Pin(name, 0.5f, 0, 0, y, broad + 100, Kit.High(name, broad + 100) + 4);
+        }
+
+        /// <summary>One way on: a round button with a picture, what it is called on its lower edge, and below that what it costs, red where there is too little.</summary>
+        private Key Way(RectTransform row, string key, Action open, Bag price = null, int workers = 0, string picture = null)
+        {
+            RectTransform cell = Kit.Size(Kit.Box(row, "Way"), Most, RowHigh);
+            Key b = Kit.Round(cell, Texts.Get(key), open, Icons.Of("sign/" + (picture ?? (Pictured.TryGetValue(key, out string p) ? p : key))), Wide, Texts.Get(key), 16);
+            Kit.Pin(b, 0.5f, 1, 0, 0, Wide, Wide * Kit.Tall);
+            Village v = Client.Shown;
+            List<(Pic look, long n, bool enough)> parts = Loot.Of(Client.Content, price).Select(x => (Loot.Picture(Client.Content, x.id), x.n, v.Amount(x.id) >= x.n)).ToList();
+            if (workers > 0) parts.Add((Icons.Of("sign/citizen"), workers, Client.Rules.Citizens(v) - Client.Rules.BusyCitizens(v) >= workers));
+            if (parts.Count > 0) Below(cell, parts);
+            return b;
+        }
+
+        /// <summary>The line of prices below a button.</summary>
+        private static Text Below(RectTransform cell, List<(Pic look, long n, bool enough)> parts)
+        {
+            RectTransform line = Kit.Row(cell, 2, TextAnchor.MiddleCenter);
+            Text number = null;
+            float wide = 0;
+            foreach ((Pic look, long n, bool enough) in parts)
+            {
+                number = Kit.Over(line, parts.Count == 1 ? Texts.Number(n) : Texts.Short(n), 17, TextAnchor.MiddleRight, enough ? Kit.Ink : Kit.Bad);
+                number.horizontalOverflow = HorizontalWrapMode.Overflow;
+                Kit.Size(Kit.Whole(line, look), 21, 21);
+                wide += number.preferredWidth + 30;
+            }
+            Kit.Pin(line, 0.5f, 1, 0, -Wide * Kit.Tall - 11, wide, 22);
+            return number;
+        }
+
+        private void LandHandle(Text name, RectTransform row, int plot)
+        {
+            Village v = Client.Shown;
+            if (Client.Rules.ClearingAt(v, plot) != null)
+            {
+                name.text = Texts.Get("land.busy");
+                Hurry(row, Haste.CLEARING, plot);
+                Way(row, "cancel", () => app.TownWindows.Stop(Texts.Get("land.clear"), new PlayerAction { type = "cancelLand", x = plot }));
+                return;
+            }
+            Bag price = Client.Rules.LandPrice(v);
+            if (price == null || !Client.Rules.CanClear(v, plot))
+            {
+                name.text = Texts.Get(Client.Content.rules.closedLand.Contains(plot) ? "land.closed" : price == null ? "land.era" : "land.far");
+                return;
+            }
+            name.text = Texts.Get("takes", Texts.Time(Client.Rules.LandMs(v))) + "   " + Texts.Get("xp.gain", Texts.Number(Client.Content.rules.landXp[Client.Rules.LandAdded(v)]));
+            Way(row, "land.clear", () => app.Try(new PlayerAction { type = "land", x = plot }, () => App.Sound.Play("chop")), price, Client.Rules.land.Clearers(v));
+        }
+
+        /// <summary>What it is, what it brings, and what it takes. Returns the lines below its name.</summary>
+        private string ThingHandle(Text name, RectTransform row, Village.Thing t)
+        {
+            Village v = Client.Shown;
+            Content c = Client.Content;
+            Content.ThingDef d = c.Thing(t.kind);
+            int id = t.id;
+            name.text = d.name + (d.uses > 1 ? "   " + t.left + " / " + d.uses : "");
+            Bag brings = Client.Rules.land.Brings(v, d, t.left <= 1);
+            if (d.goods > 0) brings[Loot.Goods] = d.goods;
+            string gives = d.armies > 0 ? Texts.Get("thing.armies", d.armies) : "+" + Texts.Amounts(c, brings);
+            if (t.errand != null) return d.info + "\n" + Texts.Get("thing.busy");
+            string way = Land.Hunted(d) ? Land.GAME : Land.Cleared(d) ? "clear" : d.group is "camps" or "drops" ? d.group : "finds";
+            Way(row, "work." + way, () => app.Town.Country.Work(id), Client.Rules.land.Price(v, d), d.workers);
+            return d.info + "\n" + gives + "     " + Texts.Get("takes", Texts.Time(Client.Rules.land.ErrandMs(v, d)));
+        }
+
+        /// <summary>The building of an event: what it is for. Returns the lines that say when there is something to fetch and how long it stays.</summary>
+        private Func<string> GivenHandle(Text name, RectTransform row, Village.Building b)
+        {
+            Content.BuildingDef def = Client.Content.Building(b.type);
+            int id = b.id;
+            long ready = Client.Rules.eventBuildings.ReadyAt(b);
+            bool waits = ready <= Client.Now;
+            name.text = def.name;
+            if (waits) Way(row, "claim", () => app.Town.Fetch(id), null, 0, Loot.Given(Client.Content, Client.Rules.Era(Client.Shown), b.type));
+            else if (Client.Rules.eventBuildings.Hurries(b)) Hurry(row, Haste.SENDING, id);
+            Way(row, "yard.raze", () => app.Windows.Ask(def.name, Texts.Get("given.raze.sure"), Texts.Get("yard.raze"),
+                () => app.Try(new PlayerAction { type = "raze", building = id }, () => App.Sound.Play("place"))));
+            return () =>
+            {
+                stale |= !waits && ready <= Client.Now;
+                return def.info + "\n" + (ready <= Client.Now ? Texts.Get("given.ready") : Texts.Get("given.next", Texts.Time(ready - Client.Now))) + "     " + Texts.Get("given.stays", Texts.Time(b.until - Client.Now));
+            };
+        }
+
+        private void PlaceHandle(Text name, RectTransform row, Content.BuildingDef placing)
+        {
+            Village v = Client.Shown;
+            int owned = v.buildings.Count(b => b.type == placing.id);
+            bool chain = placing.Is(Land.ROAD) || placing.Is("wall");
+            name.text = chain ? placing.name + "   " + owned + " / " + Client.Rules.Allowed(v, placing) : Texts.Get("place.where", placing.name);
+            Way(row, "place.here", app.Town.ConfirmPlacing, Client.Rules.land.PlacePrice(v, placing), Client.Rules.Workers(v, placing, 1));
+            if (placing.turns) Way(row, "rotate", app.Town.Rotate);
+            Way(row, chain ? "place.done" : "place.stop", app.Town.DropCarry);
+        }
+
+        /// <summary>What Crowns can do for work that is under way. The last minutes are free.</summary>
+        private void Hurry(RectTransform row, string what, int building)
+        {
+            RectTransform cell = (RectTransform)Way(row, "hurry.finish", () => app.Haste.Finish(what, building)).transform.parent;
+            Text price = Below(cell, new() { (Icons.Of("sign/" + Goods.CROWNS), 0, true) });
+            GameObject crown = price.transform.parent.GetChild(1).gameObject;
+            live.Add(() =>
+            {
+                long n = app.Haste.Price(what, building);
+                price.text = n == 0 ? Texts.Get("free") : Texts.Number(n);
+                if (crown.activeSelf != n > 0) crown.SetActive(n > 0);
+            });
+        }
+
+        /// <summary>What a wonder gives every day: a button when it is ready, and else how long it takes. Null if this one gives nothing.</summary>
+        private Func<string> Gifted(RectTransform row, Village.Building b)
+        {
+            Content.BuildingDef def = Client.Content.Building(b.type);
+            if (!Client.Rules.wonders.Gives(def) || b.level == 0 || b.job != null) return null;
+            int id = b.id;
+            long ready = Client.Rules.wonders.ReadyAt(Client.Shown, b);
+            bool waits = ready <= Client.Now;
+            if (waits) Way(row, "claim", () => app.Town.Unwrap(id), null, 0, Loot.Gift(def));
+            return () =>
+            {
+                stale |= !waits && ready <= Client.Now;
+                return ready <= Client.Now ? Texts.Get("given.ready") : Texts.Get("given.next", Texts.Time(ready - Client.Now));
+            };
+        }
+
+        /// <summary>When something can be collected here, for a tap brings nothing before that. Null if it is ready, or nothing grows here.</summary>
+        private Func<string> Growing(Village.Building b)
+        {
+            Content.BuildingLevel level = Client.Content.Building(b.type).At(Math.Max(1, b.level));
+            if (b.level == 0 || b.job != null || level.produces.Length == 0) return null;
+            long Left() => TownView.RipeIn(Client, b);
+            if (Left() is <= 0 or long.MaxValue) return null;
+            return () =>
+            {
+                long left = Left();
+                stale |= left <= 0;
+                return Texts.Get("given.next", Texts.Time(Math.Max(1000, left)));
+            };
+        }
+
+        private void BuildingHandle(Text name, RectTransform row, Village.Building b)
+        {
+            Village v = Client.Shown;
+            Content.BuildingDef def = Client.Content.Building(b.type);
+            int id = b.id;
+            void Way(string key, Action open, string picture = null) => this.Way(row, key, open, null, 0, picture);
+            void Remove(string sure) => Way("yard.raze", () =>
+            {
+                void Raze() => app.Try(new PlayerAction { type = "raze", building = id }, () => App.Sound.Play("place"));
+                if (sure == null) Raze();
+                else app.Windows.Ask(def.Called(b.level), Texts.Get(sure), Texts.Get("yard.raze"), Raze);
+            });
+            if (def.Is(Land.ROAD))
+            {
+                name.text = def.name + " (" + Texts.Get("level", v.paved) + ")";
+                Way(v.paving == null && v.paved < def.levels.Count ? "upgrade" : "info", app.Depot.Roads);
+                Way("roads.more", () => app.Town.BeginPlacing(Land.ROAD));
+                Remove(null);
+                return;
+            }
+            bool ruin = b.level == 0 && def.ruin;
+            name.text = def.Called(b.level) + " (" + (b.level > 0 ? Texts.Get("level", b.level) : Texts.Get(!ruin ? "building.first" : b.job == null ? "building.ruin" : "building.repair")) + ")";
+            if (b.job != null || b.level >= def.levels.Count) Way("info", () => app.TownWindows.Building(id));
+            else this.Way(row, ruin ? "repair" : "upgrade", () => app.TownWindows.Building(id), Client.Rules.BuildPrice(v, def, b.level + 1), Client.Rules.Workers(v, def, b.level + 1));
+            if (b.job != null)
+            {
+                Hurry(row, Haste.BUILDING, id);
+                Way("cancel", () => app.TownWindows.Stop(def.Called(b.level), new PlayerAction { type = "cancel", building = id }));
+            }
+            if (def.turns) Way("rotate", app.Town.Rotate);
+            if (b.level == 0) return;
+            if (def.Is(Land.YARD))
+            {
+                if (b.errand == null && Client.Rules.land.RipeAt(Client.Shown, b) <= Client.Now) Way("work.yard", () => app.Town.Gather(id), Client.Content.Thing(def.id)?.pays == "gold" ? "mine" : null);
+                Remove("yard.raze.sure");
+                return;
+            }
+            Content.BuildingLevel level = def.At(b.level);
+            if (GrowthWindows.IsHouse(b.type)) Way("growth.enter." + b.type, () => app.Growth.House(b.type));
+            if (DepotWindows.IsHouse(b.type)) Way("depot.enter." + b.type, () => app.Depot.House(b.type));
+            if (level.ships > 0) Way("ship", () => app.Depot.Ship(id));
+            if (level.facility.Length > 0) Way(b.type == Goods.STRONGHOLD ? "facility.stronghold" : level.facility == "mercenarycamp" ? "hire" : "train", () => app.TownWindows.Army(level.facility), level.facility == "waracademy" ? "tactics" : null);
+            if (level.guests > 0) Way("membership", () => app.Alliance.Open());
+            if (level.warLoot > 0 && v.warLoot.Count > 0) Way("warLoot.fetch", () => app.TownWindows.Fetch());
+            if (Client.Content.units.Any(u => u.trainable && Client.Rules.TeacherOf(u) == b.type)) Way("study", () => app.TownWindows.Study());
+            switch (b.type)
+            {
+                case Voyages.DOCK: Way("voyages", () => app.Trade.Dock()); break;
+                case Goods.EMBASSY: Way("coalitions", () => app.Trade.Embassy()); break;
+                case Laws.PARLIAMENT: Way("membership.tab.laws", () => app.Alliance.Open("laws")); break;
+                case WarBase.POST: Way("plan.war", () => app.EditBase(true)); break;
+            }
+            if (def.category == "core") Way("plan.town", () => app.EditBase(false));
+        }
+    }
+}

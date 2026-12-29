@@ -1,0 +1,1260 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Threading.Tasks;
+using Astra.Rules;
+using Astra.Sim;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using Newtonsoft.Json.Serialization;
+
+namespace Astra.Net
+{
+    public enum Connection
+    {
+        Offline,
+        Connecting,
+        Online,
+        /// <summary>The server does not answer; actions are kept and sent again.</summary>
+        Retrying,
+        /// <summary>Another device has signed in. Ends only by the player's choice.</summary>
+        SignedInElsewhere,
+        UpdateRequired,
+        /// <summary>The people who run the game have closed this town for a while.</summary>
+        TownClosed,
+        /// <summary>The game is being looked after. The app comes back by itself when it is over.</summary>
+        Maintenance,
+        /// <summary>The game is not offered where this device is.</summary>
+        RegionBlocked,
+        /// <summary>Something has happened that must not happen, so nothing here can be trusted any more. Final: the app begins anew.</summary>
+        Stopped,
+    }
+
+    /// <summary>A request the server refused, or that never got through.</summary>
+    public sealed class RequestFailed : Exception
+    {
+        public const string NoAnswer = "NO_ANSWER", UnknownAccount = "UNKNOWN_ACCOUNT";
+        public readonly string code;
+        /// <summary>In so many milliseconds it is worth trying again, 0 if nobody knows.</summary>
+        public readonly long millis;
+
+        public RequestFailed(string code, long millis = 0) : base(code) => (this.code, this.millis) = (code, millis);
+    }
+
+    /// <summary>
+    /// The client's side of the saving contract. One owner for each piece of state:
+    /// - <see cref="confirmed"/> is the server's truth, replaced as a whole by every answer;
+    /// - <see cref="unsent"/> are actions the server has not answered yet, kept on the device;
+    /// - <see cref="Shown"/> is the truth with the unanswered actions applied on top. It is always
+    ///   rebuilt from those two and never corrected by hand, so it cannot drift.
+    /// There is no permanent connection. What others do is asked for: the town every 30 seconds, with the war and the board of the alliance; those two every 20 and
+    /// every 10 while the player looks at them; the town once a minute without an alliance, for then hardly anybody can do anything to it; and all of it every one and a
+    /// half minutes while nobody touches the phone. Whatever is due goes out in one request, with the actions, and only what has changed comes back. Must be used from
+    /// one thread.
+    /// </summary>
+    public sealed class GameClient
+    {
+        public const int Protocol = 16;
+        /// <summary>Under this name the store keeps the key to the town. It must never get lost.</summary>
+        public const string AccountKey = "account";
+        private const string UnsentKey = "unsent";
+        private const string ContentKey = "content", WordsKey = "words";
+        private const string ReadKey = "read", HiddenKey = "hidden", TownKey = "town";
+        /// <summary>During maintenance the app looks again so often, for it may be over sooner than was said; and not every phone in the same second.</summary>
+        private const int LookAgainMs = 60_000, SpreadMs = 15_000;
+        /// <summary>Actions go out so long after the last one, together, but the first one waits no longer than that: the server's time counts for building and training.</summary>
+        private const long PauseMs = 2_000, LongestWaitMs = 6_000;
+        /// <summary>The server believes no step to be older.</summary>
+        private const long LongestAgoMs = 180_000;
+        private const long LookEveryMs = 30_000, AloneEveryMs = 60_000, WarEveryMs = 20_000, NewsEveryMs = 10_000;
+        /// <summary>
+        /// Nobody touches the phone. It has to stay well below the three minutes after which the server takes the player for gone, and below the time for which the server keeps
+        /// a silent line open: a new one costs more than all it carries.
+        /// </summary>
+        private const long QuietEveryMs = 90_000;
+        /// <summary>So long after Watch the player still looks at the war or the board.</summary>
+        private const long WatchedMs = 3_000;
+        /// <summary>While somebody attacks the town, the player waits for the end of it.</summary>
+        private const long RaidedEveryMs = 10_000;
+        /// <summary>What would be due so soon is asked for along with whatever goes out now.</summary>
+        private const long TogetherMs = 4_000;
+        /// <summary>After this time a request that somebody waits for is not repeated any more: they choose what to do.</summary>
+        private const long InsistMs = 15_000;
+        private const long FirstRetryMs = 1_000;
+        private const long LongestRetryMs = 30_000;
+        private const string Stale = "CONTENT_STALE";
+        private const int BoardLength = 40;
+        /// <summary>So many answers to look at are kept, in case they are asked for again, and none that is longer.</summary>
+        private const int ManyLooks = 8, LongestLook = 200_000;
+        /// <summary>So often the server may fail at the same actions before they are given up.</summary>
+        private const int MostServerErrors = 4;
+
+        private readonly ITransport transport;
+        private readonly IStore store;
+        private readonly ISteadyClock clock;
+        private readonly string language;
+        private readonly Func<string, string> aboard;
+
+        private string token;
+        private long seq;
+        private Town confirmed;
+        private List<PlayerAction> unsent = new();
+        private long offset;
+        private long nextSend, nextWar, nextNews;
+        /// <summary>When the town came last, and when it is due again if nothing is done until then.</summary>
+        private long lookedAt, nextLook;
+        /// <summary>When the first of the actions that wait was done, and the last one.</summary>
+        private long waitingSince = Never, doneAt = Never;
+        private long watchedAt = Never;
+        private const long Never = long.MinValue / 2;
+        private bool quiet;
+        /// <summary>The town as this device had it the last time, until the server has said what has changed since.</summary>
+        private Town kept;
+        private string keptMark;
+        /// <summary>The offer that was made last, as long as its battle has not begun.</summary>
+        private Offer offered;
+        private readonly Dictionary<string, (string sum, string text)> looks = new();
+        private long retryDelay;
+        private int serverErrors;
+        private long opensAt, lookAgainAt;
+        /// <summary>When the last request was sent, and when the first one that has had no answer since; 0 while the server answers.</summary>
+        private long askedAt, outSince;
+        /// <summary>The last Tick, and how long without one means that the app was away.</summary>
+        private long ticked;
+        private const long AwayMs = 5_000;
+        private HashSet<long> hidden;
+        private Task sending;
+        private readonly List<News> board = new();
+        /// <summary>The alliance whose board this is, 0 for none, and the last news on it that the player has seen; -1 if this device does not know.</summary>
+        private long boardOf, read = -1;
+        /// <summary>The game data that already speaks the player's language.</summary>
+        private Content translated;
+        /// <summary>The server calls towns that are nobody's by their English names. This is what they are called here.</summary>
+        private readonly Dictionary<string, string> places = new();
+        /// <summary>A sign-in was tried and its outcome is unknown: sign in again before sending anything.</summary>
+        private bool signInAgain;
+
+        public Content Content { get; private set; }
+        public VillageRules Rules { get; private set; }
+        public Village Shown { get; private set; }
+        public Connection State { get; private set; } = Connection.Offline;
+        /// <summary>The number of the player's account, 0 before there is one.</summary>
+        public long Account { get; private set; }
+        public string Name => confirmed.name;
+        public int Rating => confirmed.rating;
+        public long ShieldUntil => Shown.truceMs > 0 ? Now + Shown.truceMs * (100 + Rules.Bonus(Shown.nation, "shield")) / 100 // signed, and the server will say so soon
+            : confirmed.shieldUntil;
+        /// <summary>A Peace Treaty holds, or has just been signed.</summary>
+        public bool Peace => confirmed.shieldUntil > Now || Shown.truceMs > 0;
+        /// <summary>Somebody is attacking the town. It will be over by then at the latest.</summary>
+        public long RaidedUntil => confirmed.raidedUntil;
+        /// <summary>They have only looked around so far.</summary>
+        public bool Scouted => confirmed.scouted;
+        /// <summary>In a league: from the first attack on another player on.</summary>
+        public bool Placed => confirmed.placed;
+        public int NewRaids => confirmed.newRaids;
+        /// <summary>Letters nobody has dealt with, and rewards that recruited friends have brought.</summary>
+        public int Letters => confirmed.letters;
+        public int Recruits => confirmed.recruits;
+        /// <summary>The player's alliance as far as the town has to know it, null without one.</summary>
+        public Membership Membership => confirmed?.membership;
+        public IReadOnlyList<EventSign> Events => confirmed.events;
+        public SeasonSign Season => confirmed.season;
+        public int UnsentCount => unsent.Count;
+        /// <summary>How the World War stands. Null while there is none, or nothing is known yet.</summary>
+        public WarSign War { get; private set; }
+        /// <summary>The board of the alliance as the player wants to see it, the newest first.</summary>
+        public IReadOnlyList<News> Board => board.FindAll(n => n.kind != "unsaid" && !Hides(n));
+        /// <summary>Messages of others which have come since the player last saw the board.</summary>
+        public int Unread => read < 0 ? 0 : Board.Count(n => n.kind is "say" or "chat" && n.id > read && n.who != Name);
+        /// <summary>Writers whose messages the player does not want to read. Only this device knows of it.</summary>
+        public int HiddenWriters => Hidden.Count;
+        /// <summary>For so long the server has not answered, 0 while it does.</summary>
+        public long OutFor => outSince > 0 && State is Connection.Retrying or Connection.Connecting ? Math.Max(1, clock.Milliseconds - outSince) : 0;
+        /// <summary>A request is under way.</summary>
+        public bool Asking => sending != null;
+        /// <summary>So many actions were given up when another device took over.</summary>
+        public int GivenUp { get; private set; }
+        /// <summary>How long the maintenance still lasts, 0 if nobody knows.</summary>
+        public long OpensIn => opensAt == 0 ? 0 : Math.Max(0, opensAt - clock.Milliseconds);
+        /// <summary>It is maintenance, and time to see whether it is over.</summary>
+        public bool LookAgain => State == Connection.Maintenance && clock.Milliseconds >= lookAgainAt;
+        /// <summary>Why the game has stopped.</summary>
+        public string Broken { get; private set; }
+
+        /// <summary>The one change notification: whatever a window shows, it refreshes on this.</summary>
+        public event Action Changed;
+        /// <summary>There is game data, or other than before.</summary>
+        public event Action<Content> Learned;
+        /// <summary>How many changes of the town did not fit the town that is here. The server is asked again then, and sends it whole.</summary>
+        public int Misfits { get; private set; }
+
+        /// <summary>The server refused an action that was already shown. Carries the action and the reason.</summary>
+        public event Action<PlayerAction, string> TakenBack;
+        /// <summary>The app was closed during this battle, or its connection was lost. It has just been counted.</summary>
+        public event Action<long> CutOff;
+
+        /// <param name="aboard">What the app itself has brought along, by its name: astra-content, words-de and so on. Null if there is no such thing.</param>
+        public GameClient(ITransport transport, IStore store, ISteadyClock clock, string language = "en", Func<string, string> aboard = null)
+        {
+            this.language = language;
+            this.aboard = aboard ?? (_ => null);
+            this.transport = transport;
+            this.store = store;
+            this.clock = clock;
+        }
+
+        /// <summary>Server time, carried forward by the steady clock.</summary>
+        public long Now => clock.Milliseconds + offset;
+
+        // ---------------------------------------------------------------- connecting
+
+        /// <summary>Signs in, creating a guest account on first use. Throws RequestFailed if that is not possible now.</summary>
+        public async Task Connect()
+        {
+            SetState(Connection.Connecting);
+            signInAgain = true;
+            try
+            {
+                Registered me = KeptAccount();
+                if (me == null)
+                {
+                    me = await Ask<Registered>("POST", "/v1/accounts", null);
+                    if (me.secret == null) throw new RequestFailed(RequestFailed.NoAnswer);
+                    KeepAccount(me);
+                }
+                kept = confirmed == null ? KeptTown(me.accountId) : null;
+                SessionOpened open = await OpenSession(me);
+                token = open.token;
+                Account = me.accountId;
+                await LoadContent(open.contentVersion, open.contentSum);
+                await LoadWords(open.words);
+                signInAgain = false;
+                seq = 0;
+                unsent = KeptActions();
+                foreach (PlayerAction a in unsent) a.seq = ++seq; // same ids: what had arrived before is not done twice
+                if (unsent.Count > 0 && doneAt == Never) doneAt = clock.Milliseconds; // nobody knows how long the app was closed
+                retryDelay = 0;
+                nextWar = nextNews = 0;
+                waitingSince = Never;
+                long of = boardOf;
+                Take(open.town);
+                kept = null;
+                SetState(Connection.Online);
+                if (Membership != null && (of == boardOf || board.Count == 0)) Hear(open.war, open.news);
+            }
+            catch (RequestFailed e)
+            {
+                if (!Shut(e)) SetState(Connection.Offline);
+                throw;
+            }
+            if (confirmed.openBattle != 0) await SettleOpenBattle(confirmed.openBattle);
+        }
+
+        /// <summary>Nobody gets in for now, whatever is tried. False if it is something else.</summary>
+        private bool Shut(RequestFailed e)
+        {
+            Connection? why = e.code switch
+            {
+                "UPDATE_REQUIRED" => Connection.UpdateRequired,
+                "TOWN_CLOSED" => Connection.TownClosed,
+                "MAINTENANCE" => Connection.Maintenance,
+                "REGION_BLOCKED" => Connection.RegionBlocked,
+                _ => null,
+            };
+            if (why == null) return false;
+            if (why == Connection.Maintenance)
+            {
+                long now = clock.Milliseconds;
+                opensAt = e.millis > 0 ? now + e.millis : 0;
+                lookAgainAt = now + (e.millis > 0 ? Math.Min(e.millis, LookAgainMs) : LookAgainMs) + new Random().Next(SpreadMs);
+            }
+            SetState(why.Value);
+            return true;
+        }
+
+        /// <summary>If the answer to Unlink was lost, nobody knows which of the two keys the server has. This is where it turns out.</summary>
+        private async Task<SessionOpened> OpenSession(Registered me)
+        {
+            async Task<SessionOpened> With(string key)
+            {
+                SignIn who = new() { accountId = me.accountId, secret = key, look = new Look { war = true, news = board.Count == 0 ? 0 : board[0].id } };
+                try
+                {
+                    return await Ask<SessionOpened>("POST", "/v1/sessions", who);
+                }
+                catch (RequestFailed) when (kept is { mark: null })
+                {
+                    kept = null; // the town that was kept is not what it was: a whole one, then
+                    store.Delete(TownKey);
+                    return await Ask<SessionOpened>("POST", "/v1/sessions", who);
+                }
+            }
+            if (me.next == null) return await With(me.secret);
+            string fits = me.secret;
+            SessionOpened open;
+            try
+            {
+                open = await With(fits);
+            }
+            catch (RequestFailed e) when (e.code == RequestFailed.UnknownAccount)
+            {
+                open = await With(fits = me.next);
+            }
+            KeepAccount(new Registered { accountId = me.accountId, secret = fits });
+            return open;
+        }
+
+        private void KeepAccount(Registered me) => store.Write(AccountKey, JsonConvert.SerializeObject(me));
+
+        /// <summary>Gives up the town this device knows, so that the next Connect begins a new one. Only by the player's choice.</summary>
+        public void ForgetAccount()
+        {
+            store.Delete(AccountKey);
+            store.Delete(UnsentKey);
+            store.Delete(TownKey);
+        }
+
+        /// <summary>The town as it is here now, with its mark. The next start then has to hear only of what has changed.</summary>
+        private void KeepTown()
+        {
+            if (confirmed?.mark == null || confirmed.mark == keptMark) return;
+            string all = confirmed.all.ToString(Formatting.None);
+            store.Write(TownKey, Account + " " + confirmed.mark + " " + TownReader.Sum(all) + "\n" + all);
+            keptMark = confirmed.mark;
+        }
+
+        /// <summary>Null if there is none of this account, or if it is damaged.</summary>
+        private Town KeptTown(long account)
+        {
+            string text = store.Read(TownKey) ?? "";
+            int end = text.IndexOf('\n');
+            string[] head = end < 0 ? Array.Empty<string>() : text.Substring(0, end).Split(' ');
+            if (head.Length != 3 || head[0] != account.ToString()) return null;
+            string all = text.Substring(end + 1);
+            if (TownReader.Sum(all) != head[2]) return null;
+            try
+            {
+                return new Town { mark = keptMark = head[1], all = JsonConvert.DeserializeObject<JObject>(all, Plain) };
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>The key to the town. If it cannot be read, only the player may decide to begin a new one.</summary>
+        private Registered KeptAccount()
+        {
+            string kept = store.Read(AccountKey);
+            if (string.IsNullOrEmpty(kept)) return null;
+            try
+            {
+                if (JsonConvert.DeserializeObject<Registered>(kept) is { secret: not null } me) return me;
+            }
+            catch (JsonException) { }
+            throw new RequestFailed(RequestFailed.UnknownAccount);
+        }
+
+        /// <summary>What had not been sent when the app was closed. If it cannot be read, it is lost: the server's town counts.</summary>
+        private List<PlayerAction> KeptActions()
+        {
+            try
+            {
+                return (JsonConvert.DeserializeObject<List<PlayerAction>>(store.Read(UnsentKey) ?? "") ?? new()).Where(a => a?.id != null).ToList();
+            }
+            catch (JsonException)
+            {
+                return new();
+            }
+        }
+
+        private async Task LoadContent(string version, string sum)
+        {
+            if (Content != null && Content.version == version) return;
+            Content c = ContentAboard(sum) ?? KeptContent(version);
+            if (c == null)
+            {
+                string fresh = await Ask("GET", "/v1/content/" + version, null);
+                try { c = Content.Parse(fresh); }
+                catch (JsonException) { throw new RequestFailed(RequestFailed.NoAnswer); } // not from our server
+                store.Write(ContentKey, fresh);
+            }
+            Content = c;
+            Rules = new VillageRules(c);
+            Learned?.Invoke(c);
+        }
+
+        /// <summary>The content that came with the app, if the server has the very same. Another app may have changed that file on the phone, and then it is not.</summary>
+        private Content ContentAboard(string sum)
+        {
+            string text = aboard("astra-content");
+            if (text == null || TownReader.Sum(text) != sum) return null;
+            try
+            {
+                Content c = Content.Parse(text);
+                store.Delete(ContentKey);
+                return c;
+            }
+            catch (JsonException)
+            {
+                return null; // damaged
+            }
+        }
+
+        /// <summary>The content this device kept. Null if it is another version, or cannot be read: an older game wrote it in another form.</summary>
+        private Content KeptContent(string version)
+        {
+            string kept = store.Read(ContentKey);
+            if (string.IsNullOrEmpty(kept)) return null;
+            try
+            {
+                Content c = Content.Parse(kept);
+                return c.version == version ? c : null;
+            }
+            catch (Exception)
+            {
+                return null; // the server has a good one
+            }
+        }
+
+        /// <summary>The names of the game data in the player's language, if the server has them. Without them they are English until the next sign-in.</summary>
+        private async Task LoadWords(Dictionary<string, string> versions)
+        {
+            if (translated == Content || versions == null || !versions.TryGetValue(language, out string version)) return;
+            string head = language + " " + version + "\n", brought = aboard("words-" + language), kept = store.Read(WordsKey);
+            if (brought != null && Words.Version(brought) == version) kept = head + brought;
+            bool known = kept != null && kept.StartsWith(head, StringComparison.Ordinal);
+            try
+            {
+                if (!known) kept = head + await Ask("GET", "/v1/words/" + language + "/" + version, null);
+                Dictionary<string, string> words = JsonConvert.DeserializeObject<Dictionary<string, string>>(kept.Substring(head.Length));
+                places.Clear();
+                foreach (string name in Content.missions.Select(m => m.name).Concat(Content.bots.Select(b => b.name)))
+                    if (words.TryGetValue(name, out string said)) places[name] = said;
+                Words.Into(Content, words);
+                translated = Content;
+                if (!known) store.Write(WordsKey, kept);
+            }
+            catch (RequestFailed) { }
+            catch (JsonException) { store.Delete(WordsKey); }
+        }
+
+        /// <summary>The app was closed during a battle: the server settles it from the orders it has.</summary>
+        private async Task SettleOpenBattle(long battleId)
+        {
+            try
+            {
+                Settled s = await Ask<Settled>("POST", "/v1/battles/" + battleId + "/finish", null);
+                Take(s.town);
+                if (s.outcome == null) return; // nobody had been sent into battle
+            }
+            catch (RequestFailed)
+            {
+                return; // the server settles it by itself when its time is up
+            }
+            CutOff?.Invoke(battleId);
+        }
+
+        // ---------------------------------------------------------------- village actions: shown at once, confirmed later
+
+        /// <summary>Does something in the town. Returns OK or the reason why not; nothing is sent in that case.</summary>
+        public string Do(PlayerAction a)
+        {
+            if (Shown == null || State is not (Connection.Online or Connection.Retrying or Connection.Connecting or Connection.Offline))
+                return RequestFailed.NoAnswer;
+            if (Peace && Rules.goods.Signs(a)) return VillageRules.TREATY_RUNS; // the town itself does not know of its peace
+            string code = Rules.Apply(Shown, a, Now);
+            if (code != VillageRules.OK) return code;
+            a.id = NewId();
+            a.seq = ++seq;
+            a.ago = 0;
+            int since = unsent.Count == 0 ? 0 : (int)Math.Min(LongestAgoMs, clock.Milliseconds - doneAt);
+            foreach (PlayerAction w in unsent) w.ago = (int)Math.Min(LongestAgoMs, w.ago + since);
+            doneAt = clock.Milliseconds;
+            if (unsent.Count == 0) waitingSince = doneAt;
+            unsent.Add(a);
+            Keep();
+            if (State == Connection.Online) nextSend = Math.Min(nextLook, SendDue); // but a server that does not answer keeps its pause
+            Changed?.Invoke();
+            return VillageRules.OK;
+        }
+
+        /// <summary>What was missing for an action that Do has just refused as NOT_ENOUGH.</summary>
+        public Bag Lacking(PlayerAction a) => Rules.Lacks(Shown, a, Now);
+
+        /// <summary>Call every frame, but not while a battle runs. Sends what is due and asks the regular questions.</summary>
+        public void Tick()
+        {
+            long now = clock.Milliseconds;
+            if (now - ticked > AwayMs) Woke(now);
+            ticked = now;
+            if (State != Connection.Online && State != Connection.Retrying) return;
+            if (sending != null) return;
+            if (now >= nextSend) Send();
+            else if (State == Connection.Online && (NewsDue(now) && (nextNews == 0 || Watched) || WarDue(now) && (nextWar == 0 || Watched))) Send(aside: true);
+        }
+
+        /// <summary>The actions that wait go out then.</summary>
+        private long SendDue => Math.Min(doneAt + PauseMs, waitingSince + LongestWaitMs);
+
+        /// <summary>The player looks at the war or the board of the alliance. Call it again and again for as long as that is so.</summary>
+        public void Watch() => watchedAt = clock.Milliseconds;
+
+        private bool Watched => clock.Milliseconds - watchedAt < WatchedMs;
+
+        /// <summary>Nobody has touched the phone for a while. As soon as somebody does, what they see is no older than usual.</summary>
+        public bool Quiet
+        {
+            set
+            {
+                if (quiet == value) return;
+                quiet = value;
+                if (!quiet && State == Connection.Online && nextSend == nextLook) nextSend = nextLook = Math.Min(nextLook, lookedAt + CalmEveryMs);
+            }
+        }
+
+        /// <summary>Asks for the town as soon as nothing else is under way.</summary>
+        private void LookSoon() => nextSend = nextLook = 0;
+
+        /// <summary>So often the town is asked for while the player does nothing in it.</summary>
+        private long CalmEveryMs => Membership == null ? AloneEveryMs : LookEveryMs;
+
+        /// <summary>What others do in the alliance is only asked for as often as this if the player looks at it. Otherwise it comes with the town, also if that comes with an action.</summary>
+        private bool Due(long next, long every, long by) => by >= (next == 0 || Watched ? next : next - every + LookEveryMs);
+
+        private bool NewsDue(long by) => Membership != null && Due(nextNews, NewsEveryMs, by);
+
+        private bool WarDue(long by) => !string.IsNullOrEmpty(Membership?.war) && Due(nextWar, WarEveryMs, by);
+
+        private void Hear(WarSign sign, List<News> fresh)
+        {
+            if (fresh != null) Hear(fresh);
+            if (sign != null) Hear(sign);
+        }
+
+        private void Hear(List<News> fresh)
+        {
+            nextNews = clock.Milliseconds + NewsEveryMs;
+            board.InsertRange(0, fresh);
+            foreach (News gone in fresh.Where(n => n.kind == "unsaid")) board.RemoveAll(n => n.kind == "chat" && n.id == gone.n);
+            if (board.Count > BoardLength) board.RemoveRange(BoardLength, board.Count - BoardLength);
+            if (read < 0) KeepRead(); // what was there before this device knew the alliance is not new
+            if (fresh.Count > 0) Changed?.Invoke();
+        }
+
+        private void Hear(WarSign sign)
+        {
+            nextWar = clock.Milliseconds + WarEveryMs;
+            // the town knows more about it: it is asked for at once when something has happened
+            if (sign.state != Membership.war || sign.attacksLeft != Membership.attacksLeft) LookSoon();
+            bool same = War != null && War.state == sign.state && War.stars == sign.stars && War.theirs == sign.theirs;
+            War = sign.state == "" ? null : sign;
+            if (!same) Changed?.Invoke();
+        }
+
+        /// <summary>The player has the board before their eyes.</summary>
+        public void ReadBoard()
+        {
+            if (board.Count == 0 || board[0].id <= read) return;
+            bool some = Unread > 0;
+            KeepRead();
+            if (some) Changed?.Invoke();
+        }
+
+        private HashSet<long> Hidden
+        {
+            get
+            {
+                if (hidden != null) return hidden;
+                hidden = new();
+                foreach (string s in (store.Read(HiddenKey) ?? "").Split(' '))
+                    if (long.TryParse(s, out long who)) hidden.Add(who);
+                return hidden;
+            }
+        }
+
+        private bool Hides(News n) => n.kind == "chat" && Hidden.Contains(n.n);
+
+        /// <summary>Does not show any more what this member writes.</summary>
+        public void Hide(long writer)
+        {
+            if (!Hidden.Add(writer)) return;
+            store.Write(HiddenKey, string.Join(" ", Hidden));
+            Changed?.Invoke();
+        }
+
+        /// <summary>Shows again what everybody writes.</summary>
+        public void HideNobody()
+        {
+            Hidden.Clear();
+            store.Delete(HiddenKey);
+            Changed?.Invoke();
+        }
+
+        private void KeepRead()
+        {
+            read = board.Count == 0 ? 0 : board[0].id;
+            store.Write(ReadKey, boardOf + ":" + read);
+        }
+
+        /// <summary>Into an alliance, into another one, or out of it.</summary>
+        private void EnterAlliance(long id)
+        {
+            boardOf = id;
+            board.Clear();
+            War = null;
+            nextWar = nextNews = 0;
+            string[] kept = (store.Read(ReadKey) ?? "").Split(':');
+            read = kept.Length == 2 && kept[0] == id.ToString() && long.TryParse(kept[1], out long last) ? last : -1;
+        }
+
+        /// <summary>Whether the last look saw a troop level that waits to be claimed.</summary>
+        private bool claimed;
+
+        /// <summary>Brings Shown up to the present. True if something finished.</summary>
+        public bool Settle()
+        {
+            if (Shown == null) return false;
+            string before = Shown.Digest();
+            Rules.Settle(Shown, Now);
+            bool claims = Rules.Studied(Shown, Now); // that changes nothing in the town yet, but what there is to do
+            if (before == Shown.Digest() && claims == claimed) return false;
+            claimed = claims;
+            Changed?.Invoke();
+            return true;
+        }
+
+        /// <summary>Does not wait for the next try: the player asks for it, or the phone has its network back.</summary>
+        public void TryNow()
+        {
+            if (State == Connection.Retrying) (nextSend, retryDelay) = (0, 0);
+        }
+
+        /// <summary>The app was in the background, or in a battle: how long the server was silent meanwhile says nothing.</summary>
+        private void Woke(long now)
+        {
+            askedAt = now;
+            if (outSince > 0) outSince = Math.Max(1, now);
+            TryNow();
+        }
+
+        /// <summary>Sends everything now, for example when the app goes to the background.</summary>
+        public async Task Flush()
+        {
+            while (sending != null)
+            {
+                await sending;
+                if (unsent.Count == 0) return;
+            }
+            await Send();
+        }
+
+        /// <summary>The app is put aside: sends what is unsent, if there is anything, and keeps the town for the next start. At once, because nobody knows how long the app will still live; and again with the answer.</summary>
+        public async Task Rest()
+        {
+            KeepTown();
+            if (sending == null && unsent.Count == 0) return;
+            await Flush();
+            KeepTown();
+        }
+
+        /// <summary>aside: only the board or the war is due. The town comes along if it soon will be.</summary>
+        private Task Send(bool aside = false)
+        {
+            sending = SendOnce(aside);
+            if (sending.IsCompleted) sending = null;
+            return sending ?? Task.CompletedTask;
+        }
+
+        private async Task SendOnce(bool aside)
+        {
+            bool town = true;
+            askedAt = clock.Milliseconds;
+            try
+            {
+                if (signInAgain) await Connect();
+                List<PlayerAction> batch = unsent.GetRange(0, Math.Min(unsent.Count, Content.rules.maxBatch));
+                long soon = clock.Milliseconds + TogetherMs, of = boardOf;
+                bool all = batch.Count == unsent.Count;
+                town = !aside || batch.Count > 0 || soon >= nextSend;
+                Look look = new() { town = town, war = WarDue(soon), news = NewsDue(soon) ? board.Count == 0 ? 0 : board[0].id : -1 };
+                if (look.war) nextWar = clock.Milliseconds + WarEveryMs;
+                if (look.news >= 0) nextNews = clock.Milliseconds + NewsEveryMs;
+                BatchAnswer answer = await Ask<BatchAnswer>("POST", "/v1/actions",
+                    new ActionBatch { actions = batch.Count > 0 ? batch : null, look = look.town && !look.war && look.news < 0 ? null : look });
+                if (town && answer.town == null) throw new RequestFailed(RequestFailed.NoAnswer); // not from our server, or it would have sent the town
+                List<(PlayerAction, string)> refused = new();
+                foreach (PlayerAction a in batch)
+                {
+                    if (!unsent.Remove(a)) continue;
+                    string code = answer.answers?.Find(x => x.id == a.id)?.code ?? VillageRules.OK;
+                    if (code != VillageRules.OK) refused.Add((a, code));
+                }
+                if (batch.Count > 0) Keep();
+                if (all) waitingSince = askedAt; // what waits now was done after that
+                retryDelay = 0;
+                serverErrors = 0;
+                SetState(Connection.Online);
+                if (answer.town != null) Take(answer.town);
+                if (boardOf == of && Membership != null) Hear(answer.war, answer.news); // it may be another alliance by now
+                foreach ((PlayerAction action, string code) in refused) TakenBack?.Invoke(action, code);
+            }
+            catch (RequestFailed e)
+            {
+                if (!town && e.code != Stale) return; // nobody waits for that, and soon it is asked for again
+                if (e.code == "SERVER_ERROR" && !signInAgain && unsent.Count > 0 && ++serverErrors >= MostServerErrors && await WorksWithoutThem()) GiveUp();
+                else await Recover(e);
+            }
+            catch (Exception e)
+            {
+                Stop(e.ToString());
+            }
+            finally
+            {
+                sending = null;
+            }
+        }
+
+        /// <summary>The server has failed again and again at what this device sends. Is it the server, or what it is sent?</summary>
+        private async Task<bool> WorksWithoutThem()
+        {
+            try
+            {
+                await Ask<BatchAnswer>("POST", "/v1/actions", new ActionBatch());
+                return true;
+            }
+            catch (RequestFailed)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>These actions would keep everything after them from being saved, for ever.</summary>
+        private void GiveUp()
+        {
+            string what = string.Join(" ", unsent.Select(a => a.type));
+            unsent.Clear();
+            Keep();
+            Stop("The server cannot carry out: " + what);
+        }
+
+        /// <summary>One rule for every kind of failure, in one place.</summary>
+        private async Task Recover(RequestFailed e)
+        {
+            if (Shut(e)) return;
+            switch (e.code)
+            {
+                case "SESSION_ENDED":
+                    SignedOut();
+                    return;
+                case Stale:
+                case "SEQUENCE_GAP":
+                    await ConnectAgain();
+                    return;
+                case "BAD_REQUEST":
+                    // the server cannot even read them: sending them again would block everything after
+                    List<PlayerAction> dropped = new(unsent);
+                    unsent.Clear();
+                    Keep();
+                    Rebuild();
+                    foreach (PlayerAction a in dropped) TakenBack?.Invoke(a, e.code);
+                    await ConnectAgain();
+                    return;
+                default:
+                    SetState(Connection.Retrying);
+                    Later();
+                    return;
+            }
+        }
+
+        private async Task ConnectAgain()
+        {
+            try
+            {
+                await Connect();
+            }
+            catch (RequestFailed)
+            {
+                if (State != Connection.Offline) return; // the state says what it is
+                SetState(Connection.Retrying);
+                Later();
+            }
+        }
+
+        /// <summary>What this device had not sent is given up, visibly; the other device goes on from the server's truth.</summary>
+        private void SignedOut()
+        {
+            if (State == Connection.SignedInElsewhere) return;
+            GivenUp = unsent.Count;
+            unsent.Clear();
+            Keep();
+            SetState(Connection.SignedInElsewhere);
+        }
+
+        /// <summary>
+        /// For whatever must not happen. Nothing is shown, sent or taken any more: the app begins anew and gets the town from the server,
+        /// whose word counts. The server is told, so that the people who run the game hear of it.
+        /// </summary>
+        public void Stop(string why)
+        {
+            if (State == Connection.Stopped) return;
+            Broken = why;
+            SetState(Connection.Stopped);
+            _ = Tell("stopped", 0, why);
+        }
+
+        /// <summary>Tells the server that something has gone wrong here. Nobody waits for it.</summary>
+        public async Task Tell(string kind, long battle, string text)
+        {
+            if (token == null) return;
+            try
+            {
+                await transport.Send("POST", "/v1/report", JsonConvert.SerializeObject(new Report { kind = kind, battle = battle, text = text }), Headers());
+            }
+            catch (Exception) { } // it was only a message
+        }
+
+        private void Later()
+        {
+            if (outSince == 0) outSince = Math.Max(1, askedAt);
+            retryDelay = Math.Min(LongestRetryMs, retryDelay == 0 ? FirstRetryMs : retryDelay * 2);
+            nextSend = clock.Milliseconds + retryDelay;
+        }
+
+        private void Keep()
+        {
+            if (unsent.Count == 0) store.Delete(UnsentKey);
+            else store.Write(UnsentKey, JsonConvert.SerializeObject(unsent));
+        }
+
+        /// <summary>Takes the server's word. Older news than we have is ignored.</summary>
+        private void Take(Town h)
+        {
+            if (State != Connection.Retrying) // whatever brought it, it is new
+            {
+                lookedAt = clock.Milliseconds;
+                nextLook = lookedAt + (h.raidedUntil > 0 ? RaidedEveryMs : quiet ? QuietEveryMs : h.membership == null ? AloneEveryMs : LookEveryMs);
+                nextSend = unsent.Count > 0 ? Math.Min(nextLook, SendDue) : nextLook;
+            }
+            if (confirmed != null && h.revision < confirmed.revision) return;
+            confirmed = h;
+            offset = h.serverTime - clock.Milliseconds;
+            long alliance = h.membership?.id ?? 0;
+            if (alliance != boardOf) EnterAlliance(alliance);
+            if (string.IsNullOrEmpty(h.membership?.war)) War = null;
+            else if (War?.state != h.membership.war) nextWar = 0;
+            Rebuild();
+        }
+
+        private void Rebuild()
+        {
+            Village v = confirmed.all["village"].ToObject<Village>();
+            try
+            {
+                long at = Math.Min(Now, confirmed.serverTime);
+                foreach (PlayerAction a in unsent) // one that no longer fits is answered by the server soon
+                    Rules.Apply(v, a, at = Math.Max(at, Now - (clock.Milliseconds - doneAt) - a.ago));
+                Rules.Settle(v, Now);
+            }
+            catch (Exception e)
+            {
+                unsent.Clear(); // or the same would happen at every start
+                Keep();
+                Stop(e.ToString());
+                return;
+            }
+            Shown = v;
+            Changed?.Invoke();
+        }
+
+        // ---------------------------------------------------------------- battles: the server first
+
+        /// <summary>What a town is called here. In some battles the other side is always a player, and what players call themselves stays as it is.</summary>
+        private string Here(string town, string kind) => kind is "raid" or "war" or "friendly" || !places.TryGetValue(town, out string said) ? town : said;
+
+        /// <summary>Finds a town to raid or for a Strike, or prepares a mission, an attack in a war or a Friendly Challenge. Costs no army yet.</summary>
+        public async Task<Offer> FindBattle(BattleRequest what)
+        {
+            await SendEverything();
+            what.requestId = NewId();
+            what.after = offered?.told != null ? offered.battleId : 0;
+            Offer o = await Insist<Offer>("POST", "/v1/battles", what);
+            if (o.change != null && (o.told = Applied(offered?.told, o.change)) == null)
+            {
+                what.after = 0; // it does not fit. The same question brings the same offer once more, and whole
+                o = await Insist<Offer>("POST", "/v1/battles", what);
+            }
+            o.record = o.told?.ToObject<BattleRecord>();
+            offered = o;
+            if (o.town != null) Take(o.town);
+            o.opponent = Here(o.opponent, o.kind);
+            return o;
+        }
+
+        /// <summary>Null if the change does not fit.</summary>
+        private static JObject Applied(JObject record, JObject change)
+        {
+            if (record == null || change == null) return null;
+            try
+            {
+                return Change.Into(record.DeepClone(), change) as JObject;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>From here on the battle counts. Returns its whole record, with everything the scouts could not see.</summary>
+        public async Task<BattleRecord> BeginBattle(Offer offer)
+        {
+            await SendEverything();
+            string start = "/v1/battles/" + offer.battleId + "/start";
+            Started s = await Insist<Started>("POST", start, new StartRequest { change = offer.told != null });
+            offered = null;
+            Take(s.town);
+            BattleRecord record = s.record ?? Applied(offer.told, s.change)?.ToObject<BattleRecord>();
+            return record ?? (await Insist<Started>("POST", start, null)).record; // it has begun in any case, and a repeat brings all of it
+        }
+
+        /// <summary>Hands in the orders the server does not have yet. Returns how many it has.</summary>
+        public async Task<int> SendOrders(long battleId, int from, List<Order> orders)
+        {
+            OrdersTaken taken = await Ask<OrdersTaken>("POST", "/v1/battles/" + battleId + "/orders",
+                new OrderBatch(orders, from));
+            return taken.total;
+        }
+
+        /// <summary>The orders from this one on go along: so many the server has confirmed. Null if nobody was sent into battle.</summary>
+        public async Task<Outcome> FinishBattle(long battleId, int from, List<Order> orders, string hash)
+        {
+            Task<Settled> With(int first) => Insist<Settled>("POST", "/v1/battles/" + battleId + "/finish",
+                new OrderBatch(orders, first, hash));
+            Settled s;
+            try
+            {
+                s = await With(from);
+            }
+            catch (RequestFailed e) when (e.code == "ORDER_GAP" && from > 0)
+            {
+                s = await With(0); // it has lost some, for example because its database had to be brought back
+            }
+            Take(s.town);
+            return s.outcome;
+        }
+
+        public async Task<List<LogEntry>> BattleLog()
+        {
+            List<LogEntry> log = await Look<List<LogEntry>>("/v1/battles");
+            foreach (LogEntry e in log.Where(e => e.rival == 0)) e.opponent = Here(e.opponent, e.kind);
+            confirmed.newRaids = 0;
+            Changed?.Invoke();
+            return log;
+        }
+
+        /// <summary>Takes what there is for having held out.</summary>
+        public async Task ClaimAward(long battleId) => Take(await Insist<Town>("POST", "/v1/battles/" + battleId + "/award", null));
+
+        /// <summary>Somebody else's town, or their War Base.</summary>
+        public Task<Home> VisitTown(long account, bool war) => Look<Home>("/v1/towns/" + account + (war ? "?war=true" : ""));
+
+        public async Task<Replay> LoadReplay(long battleId)
+        {
+            Replay r = await Look<Replay>("/v1/battles/" + battleId + "/replay");
+            r.opponent = Here(r.opponent, r.kind);
+            return r;
+        }
+
+        public Task<Ranking> Ranking() => Look<Ranking>("/v1/ranking");
+
+        // ---------------------------------------------------------------- alliances and world war: only the server knows
+
+        /// <summary>Everything a member does. The id makes a repeat harmless.</summary>
+        public async Task AllianceDo(string verb, AllianceRequest q)
+        {
+            await SendEverything(); // it may cost what an unsent action has just brought in
+            q.id = NewId();
+            Take(await Insist<Town>("POST", "/v1/alliance/" + verb, q));
+            nextWar = nextNews = 0; // it may stand on the board already
+        }
+
+        public Task<Alliance> LoadAlliance() => Look<Alliance>("/v1/alliance");
+
+        /// <summary>Those whose name begins like this, that ask for at most so many Medals and have at least so much Glory; without any of it some that fit.</summary>
+        public Task<List<AllianceRow>> FindAlliances(string name, int medals = 0, int glory = 0) =>
+            Look<List<AllianceRow>>("/v1/alliances?name=" + Uri.EscapeDataString(name) + "&medals=" + medals + "&glory=" + glory);
+
+        /// <summary>The one alliance that a town without any is shown today, or none.</summary>
+        public Task<List<AllianceRow>> DailyAlliance() => Look<List<AllianceRow>>("/v1/alliances/daily");
+
+        /// <summary>By the Medals of their members, or by the Glory won in World Wars.</summary>
+        public Task<List<AllianceRow>> AllianceRanking(bool glory) => Look<List<AllianceRow>>("/v1/alliances/ranking?by=" + (glory ? "glory" : "medals"));
+
+        public Task<War> LoadWar() => Look<War>("/v1/war");
+
+        public Task<Scouted> ScoutWar(int place) => Look<Scouted>("/v1/war/" + place);
+
+        /// <summary>A War Base of one's own side, with what allies have donated.</summary>
+        public Task<Ally> VisitAlly(int place) => Look<Ally>("/v1/war/ally/" + place);
+
+        public Task<LawBook> LoadLaws() => Look<LawBook>("/v1/alliance/laws");
+
+        // ---------------------------------------------------------------- events and seasons: only the server knows
+
+        public Task<List<LiveEvent>> LoadEvents() => Look<List<LiveEvent>>("/v1/events");
+
+        public Task<EventRanks> EventRanking(long id) => Look<EventRanks>("/v1/events/" + id + "/ranks");
+
+        public Task<Season> LoadSeason() => Look<Season>("/v1/season");
+
+        /// <summary>Instead of the name of one reward: all that wait.</summary>
+        public const string Everything = "all";
+
+        /// <summary>Claims rewards of an event. Returns what they were; what does not fit into the Stronghold keeps waiting.</summary>
+        public Task<Bag> ClaimPrize(long id, string what) => Prize("/v1/event/claim", new PrizeRequest { @event = id, what = what });
+
+        /// <summary>Everything one's own rank and that of the alliance have brought in the season.</summary>
+        public Task<Bag> ClaimSeason() => Prize("/v1/season/claim", new PrizeRequest());
+
+        /// <summary>The rewards for every star the alliance has reached in this gauntlet.</summary>
+        public Task<Bag> ClaimGlory() => Prize("/v1/glory/claim", new PrizeRequest());
+
+        // ---------------------------------------------------------------- letters and friends
+
+        public Task<List<Letter>> LoadLetters(string language) => Look<List<Letter>>("/v1/letters?language=" + Uri.EscapeDataString(language));
+
+        /// <summary>The letter leaves the inbox. Returns what lay in it.</summary>
+        public Task<Bag> OpenLetter(long id) => Prize("/v1/letters/open", new PrizeRequest { @event = id });
+
+        public Task<Recruits> LoadRecruits() => Look<Recruits>("/v1/recruits");
+
+        /// <summary>Tells who has brought this town into the game.</summary>
+        public Task EnterRecruitCode(string code) => Prize("/v1/recruits/enter", new PrizeRequest { what = code });
+
+        /// <summary>What a friend brings for having reached this age.</summary>
+        public Task<Bag> ClaimRecruit(long friend, int era) => Prize("/v1/recruits/claim", new PrizeRequest { @event = friend, what = era.ToString() });
+
+        public Task BuyPass(long id) => Prize("/v1/event/pass", new PrizeRequest { @event = id });
+
+        private async Task<Bag> Prize(string path, PrizeRequest q)
+        {
+            await SendEverything();
+            q.id = NewId();
+            Take(await Insist<Town>("POST", path, q));
+            return Shown.cargo;
+        }
+
+        /// <summary>Until the server has answered everything that was done here. A battle, for example, must see the town as it is shown.</summary>
+        public async Task SendEverything()
+        {
+            if (sending != null) await sending;
+            for (int i = 0; unsent.Count > 0 && i < 20; i++)
+            {
+                await Flush();
+                if (State != Connection.Online) break;
+            }
+            if (unsent.Count > 0 || State != Connection.Online) throw new RequestFailed(RequestFailed.NoAnswer);
+        }
+
+        // ---------------------------------------------------------------- one town on several devices
+
+        /// <summary>A code with which another device gets this town. The last one is void.</summary>
+        public Task<Link> OfferLink() => Insist<Link>("POST", "/v1/link", null);
+
+        /// <summary>The town a code leads to.</summary>
+        public Task<Linked> LookAtLink(string code) => Insist<Linked>("POST", "/v1/link/look", new LinkCode { code = code });
+
+        /// <summary>
+        /// From now on this device has the key to that town, and none to its own any more. Everything here still shows the old one, so the app has to begin
+        /// anew. If the answer is lost, the code is used up and nothing else has happened.
+        /// </summary>
+        public async Task UseLink(string code)
+        {
+            await SendEverything(); // another device may go on with the town that is left here
+            Registered key = await Ask<Registered>("POST", "/v1/link/use", new LinkCode { code = code });
+            if (key.secret == null) throw new RequestFailed(RequestFailed.NoAnswer);
+            KeepAccount(key);
+        }
+
+        /// <summary>
+        /// Takes this town away from all other devices. This one gets a new key to it, because the backup of a phone takes the old one along to other phones.
+        /// The new key is written down before the server hears of it: the answer may get lost.
+        /// </summary>
+        public async Task<Link> Unlink()
+        {
+            Registered me = KeptAccount();
+            me.next ??= NewKey();
+            KeepAccount(me);
+            Link link = await Insist<Link>("POST", "/v1/link/alone", me);
+            KeepAccount(new Registered { accountId = me.accountId, secret = me.next });
+            return link;
+        }
+
+        /// <summary>256 random bits, written as the server writes its own keys.</summary>
+        private static string NewKey() => RandomText(32);
+
+        /// <summary>For something that must happen only once. It has to differ only from the others of the same account.</summary>
+        private static string NewId() => RandomText(6);
+
+        private static string RandomText(int bytes)
+        {
+            byte[] bits = new byte[bytes];
+            using RandomNumberGenerator random = RandomNumberGenerator.Create();
+            random.GetBytes(bits);
+            return Convert.ToBase64String(bits).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        }
+
+        // ---------------------------------------------------------------- requests
+
+        /// <summary>Somebody waits for a request that got no answer and is being repeated.</summary>
+        public bool Unanswered { get; private set; }
+
+        /// <summary>Repeats a request that got no answer or came with old game data. Only for requests that are safe to repeat.</summary>
+        private async Task<T> Insist<T>(string method, string path, object body)
+        {
+            long until = clock.Milliseconds + InsistMs;
+            try
+            {
+                for (int attempt = 1; ; attempt++)
+                {
+                    try
+                    {
+                        return await Ask<T>(method, path, body);
+                    }
+                    catch (RequestFailed e) when (attempt < 5 && (attempt == 1 || clock.Milliseconds < until) && e.code is RequestFailed.NoAnswer or "BUSY" or "TOO_MANY")
+                    {
+                        Unanswered = e.code == RequestFailed.NoAnswer;
+                        await Task.Delay(300 * attempt * attempt);
+                    }
+                    catch (RequestFailed e) when (attempt < 5 && e.code == Stale)
+                    {
+                        await Renew();
+                    }
+                }
+            }
+            finally
+            {
+                Unanswered = false;
+            }
+        }
+
+        /// <summary>Asks for something to show.</summary>
+        private async Task<T> Look<T>(string path)
+        {
+            try
+            {
+                return await Ask<T>("GET", path, null);
+            }
+            catch (RequestFailed e) when (e.code == Stale)
+            {
+                await Renew();
+                return await Ask<T>("GET", path, null);
+            }
+        }
+
+        /// <summary>The server has newer game data. Sending what is unsent, be it nothing, fetches them; the second time is for one that was already under way.</summary>
+        private async Task Renew()
+        {
+            string old = Content.version;
+            for (int i = 0; i < 2 && Content.version == old; i++) await Flush();
+            if (State != Connection.Online) throw new RequestFailed(RequestFailed.NoAnswer);
+        }
+
+        private async Task<T> Ask<T>(string method, string path, object body)
+        {
+            Town had = confirmed ?? kept;
+            string text = await Ask(method, path, body, had?.mark);
+            try
+            {
+                if (JsonConvert.DeserializeObject<T>(text, new JsonSerializerSettings { Converters = { new TownReader(had) }, DateParseHandling = DateParseHandling.None }) is T answer) return answer;
+            }
+            catch (JsonException) // the page of a hotel, for example, that wants a password first
+            {
+                if (had?.mark != null && text.Contains("\"mark\""))
+                {
+                    had.mark = null; // the next answer holds the whole town
+                    Misfits++;
+                }
+            }
+            throw new RequestFailed(RequestFailed.NoAnswer);
+        }
+
+        private static readonly JsonSerializerSettings Plain = new() { DateParseHandling = DateParseHandling.None };
+
+        /// <summary>Requests without what goes without saying: whatever is null, and in these classes whatever is as in a new one. The server assumes the same.</summary>
+        private static readonly JsonSerializerSettings Short = new() { NullValueHandling = NullValueHandling.Ignore, ContractResolver = new WithoutDefaults() };
+
+        private sealed class WithoutDefaults : DefaultContractResolver
+        {
+            protected override JsonObjectContract CreateObjectContract(Type type)
+            {
+                JsonObjectContract contract = base.CreateObjectContract(type);
+                if (type != typeof(PlayerAction) && type != typeof(Look) && type != typeof(BattleRequest) && type != typeof(OrderBatch)) return contract;
+                object fresh = Activator.CreateInstance(type);
+                foreach (JsonProperty p in contract.Properties)
+                {
+                    IValueProvider of = p.ValueProvider;
+                    object usual = of.GetValue(fresh);
+                    p.ShouldSerialize = thing => !Equals(of.GetValue(thing), usual);
+                }
+                return contract;
+            }
+        }
+
+        /// <summary>The server writes down with the session what the app speaks and which game data it has, so later requests need only the key to it.</summary>
+        private Dictionary<string, string> Headers(bool open = false) => open || token == null ? new() { ["X-Astra-Protocol"] = Protocol.ToString() } : new() { ["Authorization"] = "Bearer " + token };
+
+        private static bool Open(string path) => path is "/v1/accounts" or "/v1/sessions" || path.StartsWith("/v1/content/") || path.StartsWith("/v1/words/");
+
+        private async Task<string> Ask(string method, string path, object body, string mark = null)
+        {
+            if (State == Connection.Stopped) throw new RequestFailed(RequestFailed.NoAnswer);
+            // a POST always has a body: Unity would call an empty one a form, and the server takes no forms
+            string text = body != null ? JsonConvert.SerializeObject(body, Short) : method == "POST" ? "{}" : null;
+            string with = token;
+            Dictionary<string, string> headers = Headers(Open(path));
+            if (method == "POST" && !path.EndsWith("/orders")) headers["Town"] = mark ?? "none";
+            bool again = method == "GET" && looks.ContainsKey(path);
+            if (again) headers["Has"] = looks[path].sum;
+            HttpReply reply = await transport.Send(method, path, text, headers);
+            if (State == Connection.Stopped) throw new RequestFailed(RequestFailed.NoAnswer); // too late
+            if (reply.status == 304 && again && looks.TryGetValue(path, out (string sum, string text) had)) return had.text; // still the same
+            if (reply.status >= 200 && reply.status < 300)
+            {
+                if (method == "GET" && !Open(path) && reply.body.Length <= LongestLook)
+                {
+                    if (!looks.ContainsKey(path) && looks.Count >= ManyLooks) looks.Clear();
+                    looks[path] = (TownReader.Sum(reply.body), reply.body);
+                }
+                return reply.body;
+            }
+            string code = RequestFailed.NoAnswer;
+            long millis = 0;
+            if (reply.status != 0)
+            {
+                try
+                {
+                    Failure f = JsonConvert.DeserializeObject<Failure>(reply.body);
+                    (code, millis) = (f?.code ?? code, f?.millis ?? 0);
+                }
+                catch (JsonException) { } // a proxy answered, not our server
+            }
+            if (code == "SESSION_ENDED")
+            {
+                if (with != token) code = RequestFailed.NoAnswer; // this device has signed in again meanwhile
+                else if (State != Connection.Connecting) SignedOut();
+            }
+            throw new RequestFailed(code, millis);
+        }
+
+        private void SetState(Connection s)
+        {
+            if (State == s || State == Connection.Stopped) return;
+            State = s;
+            if (s is not (Connection.Retrying or Connection.Connecting or Connection.Offline)) outSince = 0;
+            Changed?.Invoke();
+        }
+    }
+}

@@ -1,0 +1,162 @@
+// Written by tools/twin.py from server/core/src/main/java/com/astra/rules/Wonders.java. Change that file, not this one.
+using System;
+using System.Collections.Generic;
+using static Astra.Rules.Content;
+
+namespace Astra.Rules
+{
+    /// <summary>What can be fetched from some wonders once a day and from the Drone Factory once a week, and how one wonder takes the place of another.</summary>
+    public sealed class Wonders {
+        /// <summary>Not something that is fetched: the gifts of all other wonders are ready at once.</summary>
+        public const string OTHERS = "wonders";
+        public const string MERCENARY = "mercenary";
+        public const string BLOOM = "bloom";
+        /// <summary>What the Lotus Temple gives for some hours, and once more if there is peace when it opens.</summary>
+        public const string LOTUS = "lotus";
+        public const string LOTUS_PEACE = "lotuspeace";
+        public const string DIRECTIVE = "directive";
+        /// <summary>A chest with one Charged Directive.</summary>
+        public const string DIRECTIVE_CHEST = "glory-directive";
+        private const string GOODS = "goods";
+        private const string NATIONAL = "national";
+
+        private readonly Content content;
+        private readonly VillageRules rules;
+
+        internal Wonders(Content content, VillageRules rules) {
+            this.content = content;
+            this.rules = rules;
+        }
+
+        public bool Gives(BuildingDef def) {
+            return def.daily.Count > 0;
+        }
+
+        /// <summary>When there is something to fetch again.</summary>
+        public long ReadyAt(Village v, Village.Building b) {
+            return b.since + Wait(v, content.Building(b.type));
+        }
+
+        /// <summary>From one gift to the next.</summary>
+        public long Wait(Village v, BuildingDef def) {
+            return def.group == 0 ? def.giftSeconds * 1000L : VillageRules.Portion(def.giftSeconds * 1000L, 100 - Math.Min(Growth.MOST_OFF, rules.growth.Sum(v, "wonders:time", false)));
+        }
+
+        /// <summary>What it was is noted in the cargo. peace: whether a Peace Treaty is running, which a town does not know by itself.</summary>
+        internal string Fetch(Village v, Village.Building b, bool peace, long now) {
+            if (b.level == 0 || now < ReadyAt(v, b)) {
+                return VillageRules.NOTHING_THERE;
+            }
+            if (b.job != null) {
+                return VillageRules.BUSY;
+            }
+            BuildingDef def = content.Building(b.type);
+            RewardDef sends = new RewardDef();
+            v.cargo.Clear();
+            foreach (KeyValuePair<string, List<int>> e in def.daily) {
+                string kind = e.Key;
+                int amount = e.Value[rules.Era(v) - 1];
+                if (kind == OTHERS) {
+                    if (!Hasten(v, b, now)) {
+                        return VillageRules.NOTHING_THERE;
+                    }
+                } else if (kind == BLOOM) {
+                    long until = now + amount * 60_000L;
+                    rules.goods.Grant(v, LOTUS, until, now);
+                    if (peace) {
+                        rules.goods.Grant(v, LOTUS_PEACE, until, now);
+                    }
+                } else if (kind == GOODS) {
+                    sends.goods = amount;
+                } else if (content.Item(kind) != null) {
+                    sends.items[kind] = amount;
+                } else if (kind == DIRECTIVE) {
+                    sends.items[DIRECTIVE_CHEST] = amount;
+                } else if (kind == NATIONAL) {
+                    sends.national = amount;
+                } else if (kind == MERCENARY) {
+                    string hired = AnyArmy(v);
+                    if (hired != "") {
+                        sends.items[hired] = amount;
+                        if (!rules.goods.Fits(v, sends)) {
+                            return VillageRules.CAPACITY;
+                        }
+                    }
+                } else {
+                    int more = def.dailyMore == 0 || v.luck == 0 ? 0 : rules.growth.Roll(v, def.dailyMore + 1);
+                    long taken = rules.Gather(v, kind, amount + more);
+                    if (taken == 0) {
+                        return VillageRules.STORAGE_FULL;
+                    }
+                    v.cargo[kind] = taken;
+                }
+            }
+            rules.goods.Earn(v, sends);
+            b.since = now;
+            v.Count("gifts", 1);
+            return VillageRules.OK;
+        }
+
+        /// <summary>Everybody else's gift is ready now. False if all of them are already.</summary>
+        private bool Hasten(Village v, Village.Building needle, long now) {
+            bool any = false;
+            foreach (Village.Building b in v.buildings) {
+                if (b.id != needle.id && b.level > 0 && content.Building(b.type).group > 0 && Gives(content.Building(b.type)) && ReadyAt(v, b) > now) {
+                    b.since = 0;
+                    any = true;
+                }
+            }
+            return any;
+        }
+
+        /// <summary>One of the armies that the Mercenary Camp has in this age, by chance; empty on a device, which cannot know.</summary>
+        private string AnyArmy(Village v) {
+            if (v.luck == 0) {
+                return "";
+            }
+            int era = rules.Era(v);
+            List<string> hosts = new();
+            foreach (TacticDef t in content.tactics) {
+                if (t.facility == Land.CAMP && t.costs.Count > 0 && t.era <= era && (t.houseTo == 0 || content.Building(Land.CAMP).At(t.houseTo).era >= era)) {
+                    hosts.Add(t.id);
+                }
+            }
+            return hosts.Count == 0 ? "" : hosts[rules.growth.Roll(v, hosts.Count)];
+        }
+
+        /// <summary>Nothing as long as it is not finished.</summary>
+        public Bag ReplacePrice(Village.Building wonder) {
+            return wonder.level < content.Building(wonder.type).levels.Count ? new() : content.rules.replaceCost;
+        }
+
+        /// <summary>target takes the place of the wonder building, with as many stages as that one had.</summary>
+        internal string Replace(Village v, PlayerAction a, long now) {
+            Village.Building b = v.At(a.building);
+            BuildingDef old = b == null ? null : content.Building(b.type);
+            BuildingDef def = content.Building(a.target);
+            if (old == null || def == null || old.group == 0 || def.group != old.group || def.id == old.id) {
+                return VillageRules.BAD_REQUEST;
+            }
+            if (b.job != null || b.errand != null) {
+                return VillageRules.BUSY;
+            }
+            if (!rules.Free(v, def, b.turn, b.x, b.y, b.id)) {
+                return VillageRules.NO_ROOM;
+            }
+            if (rules.BusyCitizens(v) + content.rules.replaceCitizens > rules.Citizens(v)) {
+                return VillageRules.NO_CITIZEN;
+            }
+            string gate = rules.Pay(v, ReplacePrice(b), 1);
+            if (gate != VillageRules.OK) {
+                return gate;
+            }
+            rules.land.Book(v, now);
+            rules.Keeping(v, now, () => {
+                b.type = def.id;
+                rules.museum.Tidy(v);
+            });
+            b.since = now;
+            return VillageRules.OK;
+        }
+    }
+}

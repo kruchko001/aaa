@@ -1,0 +1,19 @@
+{
+ "fine": 2,
+ "x": 120.0,
+ "y": 72.376,
+ "clips": {
+  "idle": {
+   "pictures": 6,
+   "rate": 5
+  },
+  "walk": {
+   "pictures": 8,
+   "rate": 8
+  },
+  "attack": {
+   "pictures": 8,
+   "rate": 11
+  }
+ }
+}
