@@ -98,7 +98,7 @@ If the only MySQL breaks, the game stands still, and whatever came after the las
 
 | | |
 |---|---|
-| `tools/standby.sh status` | is the second one up to date? Ends with 1 if not. Let something call it every minute and tell you |
+| `tools/standby.sh status` | is the second one up to date? Ends with 1 if not. [`tools/watch.sh`](#be-told-when-something-breaks) asks this for you |
 | `tools/standby.sh takeover` | the second one becomes the main database. After a failure, or on purpose, to work on the first one |
 
 After `takeover` start Astra's servers anew with the new address in `ASTRA_DB_URL`; the script says how. Players stay signed in, and what they did meanwhile waits on their phones.
@@ -117,6 +117,24 @@ place and delete old ones by hand. To play from such a folder:
 
 `mysqldump --single-transaction --routines --triggers --set-gtid-purged=OFF astra | gzip` works too and fits other versions of MySQL, but takes much longer: 1.5 minutes to write and 4 to read for a million towns without
 old battles, and hours with a month of them.
+
+### Be told when something breaks
+
+`tools/watch.sh` asks the servers, the second database and the disks every 30 seconds. When something is wrong twice in a row, when it is well again, and every hour in between, it gives a line of text to the command in
+`ASTRA_ALERT`. In `.env`:
+
+    ASTRA_WATCH_SERVERS=http://10.0.0.10:8090 http://10.0.0.11:8090
+    ASTRA_WATCH_DISKS=/
+    ASTRA_ALERT=mail -s Astra you@example.org
+
+`tools/watch.sh once` looks once and shows everything. Try `ASTRA_ALERT` before you rely on it: when it starts, the watcher sends a first line. Run it on a computer that is neither the server nor a database, because nobody
+is told when that computer itself stops. It sees only disks of its own computer, so run a second one with `ASTRA_WATCH_DISKS` where the databases are. So that it starts again by itself, for example `/etc/systemd/system/astra-watch.service`:
+
+    [Service]
+    ExecStart=/opt/astra/tools/watch.sh
+    Restart=always
+    [Install]
+    WantedBy=multi-user.target
 
 ### Many units
 

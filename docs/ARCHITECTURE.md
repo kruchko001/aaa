@@ -758,6 +758,7 @@ With **a million towns** and 12,000 players, over a line made slower on purpose 
 | cores of the standby | | about 0.2 |
 
 Copying everything to the standby took 16 seconds, and after a crash the game ran again in 8. The standby was never more than a second behind while they played. A backup was started as a database of its own: every town was the same, and the game ran on it.
+`tools/watch.sh` tells somebody when a server, the standby or a disk is in trouble. Tried with every failure once: the standby stopped, the main database killed, the server gone, a disk too full; and each time it was well again.
 Not tried: two real computers with a network between them, and a copy with a month of battles.
 
 ### Many units
@@ -807,7 +808,7 @@ With as many requests as 5,000 grown players make, the one core of MySQL was ful
 | servers | about 4 cores in use: two computers with 8, so that one can stop | 150 computers |
 | entrances | | 15 at 100,000 connections each, and some to spare, behind one address |
 
-Before that many players come, it has to be tried with computers of that kind: first one unit with 20,000, then ten. Every unit needs [a second database](#a-second-database). Two things are **not built**: monitoring, and moving a town by hand to empty a unit.
+Before that many players come, it has to be tried with computers of that kind: first one unit with 20,000, then ten. Every unit needs [a second database](#a-second-database). **Not built**: monitoring that shows how busy everything is (`tools/watch.sh` only says what is broken), and moving a town by hand to empty a unit.
 
 ### Serious errors
 
