@@ -186,6 +186,35 @@ public class LineTests
     }
 
     [Fact]
+    public async Task WithTheNetworkTheLineIsBackAtOnce()
+    {
+        GameClient c = await Wired();
+        line.there = line.open = false;
+        server.loseRequest = () => true;
+        for (int s = 0; s < 100 && c.State == Connection.Online; s++) Pass(c, 1_000); // meanwhile the line is tried in vain, less and less often
+        Assert.Equal(Connection.Retrying, c.State);
+        line.there = true;
+        server.loseRequest = () => false;
+        for (int s = 0; s < 60 && c.State != Connection.Online; s++) Pass(c, 1_000);
+        Assert.Equal(Connection.Online, c.State);
+        Pass(c, 2_500);
+        Assert.True(c.Lined);
+    }
+
+    [Fact]
+    public async Task ALineThatLetsNothingThroughIsHardlyTried()
+    {
+        line.fate = () => "silent";
+        GameClient c = await Wired();
+        c.Quiet = true; // so it stays open for a while, and seems to be a good one
+        Pass(c, 3_600_000);
+        Assert.InRange(line.tries, 5, 20);
+        line.fate = () => "";
+        Pass(c, 1_800_000);
+        Assert.True(c.Lined);
+    }
+
+    [Fact]
     public async Task ALineBelongsToItsSession()
     {
         GameClient c = await Wired();

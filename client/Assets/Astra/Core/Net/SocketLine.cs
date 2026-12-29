@@ -72,7 +72,7 @@ namespace Astra.Net
         private static long? Battle(string path)
         {
             string[] parts = path.Split('/');
-            return parts.Length == 5 && parts[2] == "battles" && parts[4] == "orders" && long.TryParse(parts[3], out long battle) ? battle : null;
+            return parts.Length == 5 && parts[2] == "battles" && parts[4] == "orders" && long.TryParse(parts[3], out long battle) ? battle : (long?)null;
         }
 
         public Rings Rang() => one?.Rang() ?? Rings.None;
@@ -105,9 +105,7 @@ namespace Astra.Net
                 {
                     socket.Options.SetRequestHeader("Authorization", "Bearer " + token);
                     socket.Options.KeepAliveInterval = Timeout.InfiniteTimeSpan; // what the game asks anyway keeps it alive
-                    using CancellationTokenSource late = CancellationTokenSource.CreateLinkedTokenSource(end.Token);
-                    late.CancelAfter(OpenMs);
-                    await socket.ConnectAsync(address, late.Token).ConfigureAwait(false);
+                    if (!await InTime(socket.ConnectAsync(address, end.Token), OpenMs).ConfigureAwait(false)) return false;
                     lock (waiting) open = !closed;
                     if (open) _ = Task.Run(Listen);
                     return open;
@@ -116,6 +114,23 @@ namespace Astra.Net
                 {
                     return false;
                 }
+            }
+
+            /// <summary>
+            /// False if it takes too long. Unity's own runtime needs that, and .NET, which runs the tests, does not: without a network, or if the server says nothing, its ConnectAsync
+            /// neither ends nor listens to its token, and the app would never have a line again.
+            /// </summary>
+            private static async Task<bool> InTime(Task what, int ms)
+            {
+                using CancellationTokenSource early = new();
+                if (await Task.WhenAny(what, Task.Delay(ms, early.Token)).ConfigureAwait(false) != what)
+                {
+                    _ = what.ContinueWith(t => _ = t.Exception, TaskScheduler.Default); // nobody waits for it any more
+                    return false;
+                }
+                early.Cancel();
+                await what.ConfigureAwait(false);
+                return true;
             }
 
             public async Task<HttpReply?> Ask(byte[] head, byte[] text)
@@ -239,8 +254,7 @@ namespace Astra.Net
                 {
                     if (socket.State == WebSocketState.Open && await turn.WaitAsync(CloseMs).ConfigureAwait(false))
                     {
-                        using CancellationTokenSource late = new(CloseMs);
-                        await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, late.Token).ConfigureAwait(false);
+                        await InTime(socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, end.Token), CloseMs).ConfigureAwait(false);
                     }
                 }
                 catch (Exception) { } // then the server finds out by itself

@@ -115,6 +115,8 @@ namespace Astra.Net
         /// <summary>The app has been put aside, and there was no Tick since.</summary>
         private bool resting;
         private long linedAt, nextLine, linePause;
+        /// <summary>This line has brought an answer; and the last one let nothing through although it was open.</summary>
+        private bool proved, mute;
         private readonly Random chance = new();
         /// <summary>When the town came last, and when it is due again if nothing is done until then.</summary>
         private long lookedAt, nextLook;
@@ -520,11 +522,11 @@ namespace Astra.Net
 
         private void MindTheLine(long now)
         {
-            if (!lined && line.IsOpen) (lined, linedAt) = (true, now); // what was due stays due: something may have happened before it was open
+            if (!lined && line.IsOpen) (lined, linedAt, proved) = (true, now, false); // what was due stays due: something may have happened before it was open
             else if (lined && !line.IsOpen)
             {
                 Unlined();
-                if (now - linedAt > HeldMs) linePause = 0;
+                if (proved && now - linedAt > HeldMs) linePause = 0; // one that opens and lets nothing through is no better than none
                 LineLater(now);
             }
             if (lined)
@@ -731,7 +733,7 @@ namespace Astra.Net
         {
             line?.Close();
             if (lined) Unlined();
-            (nextLine, linePause) = (0, 0);
+            (nextLine, linePause, mute) = (0, 0, false);
         }
 
         /// <summary>The app is put aside: sends what is unsent, if there is anything, and keeps the town for the next start. At once, because nobody knows how long the app will still live; and again with the answer.</summary>
@@ -1305,8 +1307,9 @@ namespace Astra.Net
             if (method == "POST" && !path.EndsWith("/orders")) headers["Town"] = mark ?? "none";
             bool again = method == "GET" && looks.ContainsKey(path);
             if (again) headers["Has"] = looks[path].sum;
-            HttpReply reply = (Lined && method == "POST" ? await line.Ask(path, text, headers.TryGetValue("Town", out string named) ? named : "none") : null)
-                ?? await transport.Send(method, path, text, headers); // what the line does not carry, or had not brought through: a repeat changes nothing
+            HttpReply? wired = Lined && method == "POST" ? await line.Ask(path, text, headers.TryGetValue("Town", out string named) ? named : "none") : null;
+            if (wired != null) (mute, proved) = (wired.Value.status == 0, wired.Value.status != 0);
+            HttpReply reply = wired ?? await transport.Send(method, path, text, headers); // what the line does not carry, or had not brought through: a repeat changes nothing
             if (State == Connection.Stopped) throw new RequestFailed(RequestFailed.NoAnswer); // too late
             if (reply.status == 304 && again && looks.TryGetValue(path, out (string sum, string text) had)) return had.text; // still the same
             if (reply.status >= 200 && reply.status < 300)
@@ -1340,6 +1343,8 @@ namespace Astra.Net
         private void SetState(Connection s)
         {
             if (State == s || State == Connection.Stopped) return;
+            if (s == Connection.Online && !mute) // the network is back: how often the line was tried without it says nothing
+                (nextLine, linePause) = (Math.Min(nextLine, clock.Milliseconds + chance.Next((int)FirstLineMs)), 0);
             State = s;
             if (s is not (Connection.Online or Connection.Retrying or Connection.Connecting)) line?.Close();
             if (s is not (Connection.Retrying or Connection.Connecting or Connection.Offline)) outSince = 0;

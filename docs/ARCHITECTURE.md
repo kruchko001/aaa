@@ -638,8 +638,15 @@ because 2 GB were not enough (`AstraServer.LINE_BUFFER`, `smallBuffers`).
 
 Tried on 2026-12-29 with the app itself in an Android emulator, two servers on one database and `server/entrance.conf` before them. An ally writes on the other server: the phone shows it within about a second.
 The server with the line stops: three seconds later the app has a line to the other one. It is killed in the middle of a battle: the battle goes on and counts, with the same result on both sides. Aside and back:
-the line closes and opens. `ASTRA_LINE=false`: the app plays over HTTP and shows the message with its next look. The same line over TLS (`wss`), with a certificate made for the trial. Not tried: a real phone, and networks
-of phone companies, whose proxies may let no WebSocket through; then it is HTTP alone.
+the line closes and opens. `ASTRA_LINE=false`: the app plays over HTTP and shows the message with its next look. The same line over TLS (`wss`), with a certificate made for the trial. Not tried: a real phone, and the
+network of a phone company.
+
+Tried the same day in networks made bad on purpose. Slow, with 150 to 400 ms each way and stalls: a message is there within two seconds. A line that is refused, or left without any answer: HTTP alone, and the line is
+tried less and less often, every ten minutes at last. Wi-Fi away for 45 seconds and back: HTTP is there after four seconds and the line one second later. A connection that goes silent without an error, as a change of the
+radio cell may do it: if the player does nothing, up to 95 seconds pass until the next look finds out; an action finds out after five. No message was lost in any of them.
+
+Unity's `ClientWebSocket` is not .NET's: without a network, or with a server that says nothing, its `ConnectAsync` never ends and does not listen to its token. `SocketLine.InTime` therefore waits no longer than it
+should, and `tools/check-line.sh` tries that in Unity's own runtime, because the tests in .NET cannot see it.
 
 ### Only what has changed
 

@@ -35,6 +35,7 @@ start content python3 content/build_content.py --check
 start units   bash -c 'python3 tools/units.py server/units/units.txt | diff - server/units/entrance.conf'
 start twins   python3 tools/twin.py --check
 start languages python3 content/languages.py
+start line    tools/check-line.sh
 start client  dotnet test tools/dotnet/Astra.Core.Tests --no-build -nologo -v q
 start e2e     env ASTRA_JAR="$logs/astra/server/app/target/astra-server.jar" tools/e2e.sh --no-build
 start rules   server core '!BattleTest'
@@ -46,5 +47,5 @@ for file in server/app/src/test/java/com/astra/server/*Test.java; do
   parts+=("$part")
   start "$part" server app "$part"
 done
-for name in content units twins languages client rules battles balance "${parts[@]}" e2e; do finish "$name"; done
+for name in content units twins languages line client rules battles balance "${parts[@]}" e2e; do finish "$name"; done
 exit $failed
