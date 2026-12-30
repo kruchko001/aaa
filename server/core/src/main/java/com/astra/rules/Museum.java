@@ -6,6 +6,8 @@ import com.astra.content.Content.ItemDef;
 import com.astra.content.Content.MuseumDef;
 import com.astra.content.Content.PieceDef;
 import com.astra.content.Content.PolishDef;
+import com.astra.content.Content.RareSaleDef;
+import com.astra.content.Content.SaleDef;
 import com.astra.content.Content.TypeDef;
 import com.astra.content.Content.UnlockDef;
 import java.util.ArrayList;
@@ -29,14 +31,18 @@ public final class Museum {
     /** The wonder that adds an exhibit to each hall and sends a chest from time to time. */
     public static final String HERMITAGE = "hermitage";
     /** Without it there are no World Wars. */
-    private static final String ALLIES = "alliancegate";
+    static final String ALLIES = "alliancegate";
     /** Every artifact has so many benefits; a Mythical one has one more. */
     static final int BENEFITS = 5;
     /** The tiers of Legendary and Mythical artifacts come after the three of all others. */
     private static final int MYTHICAL_TIER = 5;
     private static final int THREE_STARS = 3;
     private static final String OIL = "oil";
+    /** The day on which an artifact was last crafted for Mysterious Fragments by itself, and many at once. */
+    private static final String CRAFTED_ONE = "craftDay";
+    private static final String CRAFTED_MANY = "craftManyDay";
     private static final long HOUR_MS = 3_600_000L;
+    private static final long DAY_MS = 24 * HOUR_MS;
 
     private final Content content;
     private final MuseumDef def;
@@ -107,15 +113,17 @@ public final class Museum {
         return kind.isEmpty() ? 0 : worth(kind, tier(f, at), level);
     }
 
-    /** What it gives in this town. In the World War Hall something that was learned makes Legendary artifacts stronger. */
+    /** What it gives in this town. A law adds a point to every percentage, and in the World War Hall something that was learned adds one to all that Legendary artifacts give, but not to Mythical ones. */
     public int worthIn(Village v, Village.Find f, int at, int level) {
-        int more = precious(f) && hallOf(f).equals(Growth.WAR) ? rules.growth.learned(v, "warhall") : 0;
-        return (int) VillageRules.portion(worthAt(f, at, level), 100 + more / 10);
+        String kind = benefit(f, at);
+        int more = kind.isEmpty() || content.benefit(kind).counted ? 0 : 10 * rules.laws.sum(v, "artifacts");
+        more += precious(f) && !f.mythical && hallOf(f).equals(Growth.WAR) ? rules.growth.learned(v, "warhall") : 0;
+        return worthAt(f, at, level) + more;
     }
 
     // ------------------------------------------------------------------ what it all adds up to
 
-    /** Everything on display in this hall, and what is chosen in its Showcase, in percent. A law makes it more. */
+    /** Everything on display in this hall, and what is chosen in its Showcase, in percent. */
     public int sum(Village v, String kind, String hall) {
         int tenths = 0;
         for (Village.Find f : v.finds) {
@@ -123,7 +131,7 @@ public final class Museum {
                 tenths += given(v, f, kind);
             }
         }
-        return tenths == 0 ? 0 : (int) ((VillageRules.portion(tenths, 100 + rules.laws.sum(v, "artifacts")) + 5) / 10);
+        return tenths / 10;
     }
 
     /** What an artifact on display gives of this kind, in tenths of a percent. */
@@ -403,15 +411,19 @@ public final class Museum {
     private Map<String, Long> cheaper(Village v, Map<String, Long> price) {
         Map<String, Long> less = new TreeMap<>();
         for (Map.Entry<String, Long> e : price.entrySet()) {
-            int off = Math.min(Growth.MOST_OFF, rules.growth.sum(v, "museum:" + e.getKey(), false));
-            less.put(e.getKey(), Math.max(1, VillageRules.portion(e.getValue(), 100 - off)));
+            less.put(e.getKey(), Math.max(1, fewer(v, e.getKey(), e.getValue())));
         }
         return less;
     }
 
-    /** Mysterious Fragments for so many artifacts. */
-    public long craftPrice(Village v, int count) {
-        return VillageRules.portion(count == 1 ? def.craft : def.manyCost, 100 - Math.min(Growth.MOST_OFF, rules.growth.sum(v, "cost:craft", false)));
+    private long fewer(Village v, String what, long amount) {
+        return VillageRules.portion(amount, 100 - Math.min(Growth.MOST_OFF, rules.growth.sum(v, "museum:" + what, false)));
+    }
+
+    /** Mysterious Fragments for so many artifacts. Some have learned to need fewer for the first one of a day, and for the first time they craft many at once. */
+    public long craftPrice(Village v, int count, long now) {
+        boolean first = v.stats.getOrDefault(count == 1 ? CRAFTED_ONE : CRAFTED_MANY, 0L) < now / DAY_MS;
+        return (count == 1 ? def.craft : def.manyCost) - (first ? rules.growth.sum(v, count == 1 ? "craft:one" : "craft:many", false) : 0);
     }
 
     /** The same in Crowns. */
@@ -429,7 +441,7 @@ public final class Museum {
     }
 
     /** {@code target} is what it is paid with, Mysterious Fragments or Crowns, {@code count} one or so many at once. Chance says for which hall it is. */
-    String craft(Village v, Action a) {
+    String craft(Village v, Action a, long now) {
         if (!(a.target.equals(FRAGMENTS) || a.target.equals(Goods.CROWNS)) || a.count != 1 && a.count != def.many) {
             return VillageRules.BAD_REQUEST;
         }
@@ -439,9 +451,12 @@ public final class Museum {
         if (waiting(v) + a.count > storage(v)) {
             return VillageRules.LIMIT_REACHED;
         }
-        String gate = rules.growth.payIn(v, a.target, a.target.equals(FRAGMENTS) ? craftPrice(v, a.count) : craftCrowns(a.count));
+        String gate = rules.growth.payIn(v, a.target, a.target.equals(FRAGMENTS) ? craftPrice(v, a.count, now) : craftCrowns(a.count));
         if (!gate.equals(VillageRules.OK)) {
             return gate;
+        }
+        if (a.target.equals(FRAGMENTS)) {
+            v.most(a.count == 1 ? CRAFTED_ONE : CRAFTED_MANY, now / DAY_MS);
         }
         for (int i = 0; i < a.count; i++) {
             arrive(v, "", someHall(v), 0);
@@ -593,12 +608,12 @@ public final class Museum {
         int level = f.levels.get(at);
         PolishDef next = def.levels.get(level - 1);
         Map<String, Long> price = new TreeMap<>();
-        price.put(BLUEPRINTS, (long) def.blueprints * level);
+        price.put(BLUEPRINTS, fewer(v, BLUEPRINTS, next.blueprints));
         String own = content.find(f.kind).pays;
         String pays = own.isEmpty() ? type(typeOf(f)).pays : own;
         pays = content.eras.get(rules.era(v) - 1).crown.containsKey(pays) ? pays : "gold"; // before there is any oil
-        price.put(pays, pays.equals(OIL) ? next.oil : next.plain);
-        return cheaper(v, price);
+        price.put(pays, fewer(v, pays, pays.equals(OIL) ? next.oil : next.plain));
+        return price;
     }
 
     /** {@code x} is the benefit. */
@@ -616,7 +631,6 @@ public final class Museum {
         String gate = rules.pay(v, levelPrice(v, f, a.x), 1);
         if (gate.equals(VillageRules.OK)) {
             v.count("crafted", 1);
-            v.keptXp += def.levels.get(f.levels.get(a.x) - 1).xp;
             rules.keeping(v, now, () -> f.levels.set(a.x, f.levels.get(a.x) + 1));
         }
         return gate;
@@ -656,19 +670,21 @@ public final class Museum {
     /** What an artifact is sold for. */
     public Map<String, Long> price(Village v, Village.Find f) {
         Map<String, Long> gets = new TreeMap<>();
+        long levels = 0;
+        long tenths = 0; // of a point: what all its benefits give, open or not
+        for (int i = 0; i < f.levels.size(); i++) {
+            levels += i < f.rank ? f.levels.get(i) : 0;
+            tenths += precious(f) ? worthIn(v, f, i, f.levels.get(i)) : 0;
+        }
         if (precious(f)) {
-            for (Map.Entry<String, Long> e : def.sellRare.entrySet()) {
-                gets.put(e.getKey(), e.getValue() * f.rank);
+            for (RareSaleDef s : def.sellsRare) {
+                gets.put(s.id, s.least + (s.point * tenths + 10 * s.level * levels) / 1000);
             }
             return gets;
         }
-        long spent = 0;
-        for (int level : f.levels) {
-            spent += (long) def.blueprints * level * (level - 1) / 2;
+        for (SaleDef s : def.sells) {
+            gets.put(s.id, s.level * levels * s.stars.get(f.rank - 1) / 10 * (100 + rules.growth.sum(v, "sale:" + s.id, false)) / 100); // cut off twice
         }
-        long blueprints = def.sellBlueprints + (long) def.sellMore * f.rank;
-        gets.put(FRAGMENTS, VillageRules.portion((long) def.sellFragments * f.rank, 100 + rules.growth.sum(v, "sale:fragments", false)));
-        gets.put(BLUEPRINTS, VillageRules.portion(blueprints, 100 + rules.growth.sum(v, "sale:blueprints", false)) + VillageRules.portion(spent, def.sellBack));
         return gets;
     }
 
@@ -755,11 +771,11 @@ public final class Museum {
 
     /** How long a wonder takes to send the next one. */
     public long chestMs(Village v) {
-        return Math.max(1, def.chestHours - rules.growth.sum(v, "chest:sooner", false)) * HOUR_MS * (100 - Math.min(Growth.MOST_OFF, rules.growth.sum(v, "wonders:time", false))) / 100;
+        return def.chestHours * HOUR_MS * (100 - Math.min(Growth.MOST_OFF, rules.growth.sum(v, "wonders:time", false))) / 100;
     }
 
     /** Whether there is something to do in the Museum. */
     public boolean waits(Village v, long now) {
-        return level(v) > 0 && (v.amount(FRAGMENTS) >= craftPrice(v, 1) && waiting(v) < storage(v) || !sender(v).isEmpty() && v.chestAt <= now);
+        return level(v) > 0 && (v.amount(FRAGMENTS) >= craftPrice(v, 1, now) && waiting(v) < storage(v) || !sender(v).isEmpty() && v.chestAt <= now);
     }
 }

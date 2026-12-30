@@ -27,6 +27,7 @@ public final class Content {
     public List<String> traits;
     public List<TacticDef> tactics;
     public List<NationDef> nations;
+    public List<OutpostDef> outposts;
     public List<MissionDef> missions;
     public List<BotDef> bots;
     public List<QuestDef> quests;
@@ -62,6 +63,7 @@ public final class Content {
     private final HashMap<String, UnitDef> unitById = new HashMap<>();
     private final HashMap<String, TacticDef> tacticById = new HashMap<>();
     private final HashMap<String, NationDef> nationById = new HashMap<>();
+    private final HashMap<String, OutpostDef> outpostById = new HashMap<>();
     private final HashMap<String, MissionDef> missionById = new HashMap<>();
     private final HashMap<String, QuestDef> questById = new HashMap<>();
     private final HashMap<String, KindDef> kindById = new HashMap<>();
@@ -87,7 +89,7 @@ public final class Content {
     public static final class RulesDef {
         public int gridSize;
         /**
-         * Who comes out of a building once only: how near an attacker has to be, how long it takes from then until the first one, and from one to the next, in milliseconds;
+         * Who comes out of a building once only: how near to its walls an attacker has to be, how long it takes from then until the first one, and from one to the next, in milliseconds;
          * 0 for all at once. By the building, or by the building and who it is; "" for all others.
          */
         public TreeMap<String, List<Integer>> hosts = new TreeMap<>();
@@ -126,6 +128,8 @@ public final class Content {
         public DetachmentsDef detachments;
         /** Gold for every opponent that is found, by age. */
         public List<Integer> searchCost;
+        /** Crowns for whoever reaches an age. */
+        public List<Integer> eraCrowns;
         public int battleGraceSeconds;
         public int startRating;
         /** From this era on a nation can be chosen, and later exchanged for another one. */
@@ -191,6 +195,10 @@ public final class Content {
         public String castleUnit;
         public String heirUnit;
         public String raiderUnit;
+        /** How many come out of a fallen Blacksmith, by the troops that its nation has of its own. */
+        public TreeMap<String, Integer> smiths = new TreeMap<>();
+        /** Out of a House comes one after the other, but there are never more of them on the field at the same time than this. */
+        public int militiaMost;
     }
 
     /** Attacks on the towns of other players. */
@@ -229,7 +237,7 @@ public final class Content {
         public int brokenMost;
         /** Crowns for the defender, by the number of attackers beaten: the last step that was reached. */
         public List<AwardDef> awards;
-        /** The Storage Blessing works against attacks that destroyed at least this. */
+        /** An attack that destroyed more than this uses up the Blessings that protect a town, and the Storage Blessing brings back a part of the loot. */
         public int refundPercent;
         /** For a victory, in food and gold as much of each, and in oil: by the age of the attacker. */
         public List<Long> won;
@@ -268,7 +276,7 @@ public final class Content {
         public int crowns;
     }
 
-    /** Loadouts, detachments in each of them, kinds of troops in each of those, and the share of all the room for troops that one kind can take. */
+    /** Loadouts, detachments in each of them, kinds of troops in each of those, and the share of the room for ground troops that one detachment can take. */
     public static final class DetachmentsDef {
         public int era;
         public int sets;
@@ -292,8 +300,10 @@ public final class Content {
     public static final class EraDef {
         public int id;
         public String name;
-        /** The unit in which rewards of this era are counted. */
+        /** What a town of this era has for others: the unit in which victories over it are counted. */
         public TreeMap<String, Long> bounty;
+        /** What a goal of the day pays in this era: the unit in which chests and prizes are counted. */
+        public TreeMap<String, Long> wage;
         /** What a single Crown buys of whatever is missing. */
         public TreeMap<String, Long> crown;
     }
@@ -311,9 +321,24 @@ public final class Content {
         public int turn;
         /** It is being upgraded. Never in the content, only when a town is looked at or attacked. */
         public boolean busy;
+        /** It stands on a road to the Town Center at home. Only in a War Base, which has no roads of its own. */
+        public boolean linked;
+        /** It is put up for the first time: level 1 is not there yet. */
+        public boolean begun;
+        /** In the campaign: whoever lives there has built it in their own way, and it only looks like one of ours. */
+        public String outpost = "";
+    }
+
+    /** What a building of the campaign is that no player can have. */
+    public static final class OutpostDef {
+        public String id;
+        public List<String> traits;
+        public BuildingLevel has;
     }
 
     public static final class BuildingDef {
+        private static final int UNFINISHED = 5;
+
         /** Wonders: the tactic they lend to every battle, how many percent slower attackers are around them, and what they give back to defenders around them, by age. */
         public String power = "";
         public int stalls;
@@ -326,6 +351,11 @@ public final class Content {
         public TreeMap<String, List<Integer>> daily = new TreeMap<>();
         public int dailyMore;
         public int giftSeconds;
+        /** The Eiffel Tower: a Peace Treaty of so many hours, for nothing, and after so many days the next one. */
+        public int truceHours;
+        public int truceDays;
+        /** Who comes when it has fallen. */
+        public List<CrewDef> avengers = new ArrayList<>();
         public String id;
         public String name;
         public String category;
@@ -346,6 +376,9 @@ public final class Content {
         public String asks = "";
         /** What it adds to the growth of the town once it stands. */
         public List<TraitDef> gives = new ArrayList<>();
+        /** Whoever has learned it gets more out of it next to one of these, or within so many tiles of one. */
+        public String beside = "";
+        public int within;
         /** Strikes everybody within its range at once. */
         public boolean pulses;
         /** Takes aim at whoever is farthest away. */
@@ -356,6 +389,8 @@ public final class Content {
         public boolean opens;
         /** A trap that brings down drones as well. */
         public boolean downs;
+        /** By how many tenths of a percent its blows hurt whoever carries that mark more. */
+        public TreeMap<String, Integer> harder = new TreeMap<>();
         /** How many citizens a job on it takes. */
         public int workers;
         /** It can be turned by quarters to the left. Seen from above it then stands at the bottom, on the right, at the top or on the left of its court. */
@@ -369,9 +404,13 @@ public final class Content {
         /** Other names, each from a level on. */
         public List<LaterDef> later = new ArrayList<>();
 
-        /** What it can take in a town of that age, before anything is added. */
+        /** What it could take when it is put up for the first time if it were done, where that is not the same as at level 1. */
+        public int begunHp;
+
+        /** What it can take in a town of that age, before anything is added. What nobody has finished yet, level 0 or a Wonder that lacks a stage, takes a fifth. */
         public int hpAt(int level, int era) {
-            return hpByAge.isEmpty() ? at(level).hp : hpByAge.get(Math.min(era, hpByAge.size()) - 1);
+            int whole = !hpByAge.isEmpty() ? hpByAge.get(Math.min(era, hpByAge.size()) - 1) : level == 0 && begunHp > 0 ? begunHp : at(Math.max(1, level)).hp;
+            return level == 0 || category.equals("wonder") && level < levels.size() ? whole / UNFINISHED : whole;
         }
 
         /** The highest level this age knows, 0 for none. */
@@ -423,6 +462,8 @@ public final class Content {
         /** Citizens for this work; 0: as many as the building says. */
         public int workers;
         public TreeMap<String, Long> cost = new TreeMap<>();
+        /** What can be paid for it instead, if the player likes that better: food for walls. Empty where there is only one price. */
+        public TreeMap<String, Long> otherCost = new TreeMap<>();
         public TreeMap<String, Long> stores = new TreeMap<>();
         public String produces = "";
         public long ratePerHour;
@@ -439,12 +480,15 @@ public final class Content {
         /** Up to which level it teaches these troops. */
         public TreeMap<String, Integer> teaches = new TreeMap<>();
         public int damage;
+        /** So much more damage as long as a general of the town is there and well. */
+        public int led;
         public int periodMs;
         public int range;
         public int minRange;
         public int flightMs;
         public int splash;
         public int scatter;
+        /** Who comes out of it. The Parliament tells only how many and how good they are: it takes a law to call them. */
         public String guard = "";
         public int guardCount;
         /** How good they are. */
@@ -452,7 +496,9 @@ public final class Content {
         /** So many come out together, one if nothing is said; the first of them so long after they have seen somebody, the others after periodMs each. */
         public int guardWave;
         public int guardFirstMs;
-        /** all, ground or air. */
+        /** They come out once only, one after the other, when somebody is so near to the walls. 0: again and again. */
+        public int guardOnce;
+        /** Whom it reaches: all, ground, or with helicopters as well ground+hover and air+hover. */
         public String aims = "all";
         /** The player level a town must have reached before this level can be begun. */
         public int playerLevel;
@@ -503,6 +549,22 @@ public final class Content {
         public int speeds;
     }
 
+    /** Those around a general: how many, and at which of his levels each of them is a level better than before. */
+    public static final class RetinueDef {
+        public String unit;
+        public int count;
+        public int level;
+        public List<Integer> rises = new ArrayList<>();
+
+        public int levelAt(int general) {
+            int now = level;
+            for (int n : rises) {
+                now += n <= general ? 1 : 0;
+            }
+            return now;
+        }
+    }
+
     public static final class UnitDef {
         public String id;
         public String name;
@@ -515,23 +577,40 @@ public final class Content {
         public int speed;
         public int range;
         public int periodMs;
-        public int flightMs;
+        /** So long after a strike has begun a blow by hand is felt, and the load of a plane is down. A shot has a time of its own, see shotAt. */
+        public int blowMs;
         public int splash;
         public boolean heals;
         /** The kind of troops whose place it takes among those who defend a War Base, or empty: a nation has its own for them. */
         public String defends = "";
         public int trainSeconds;
         public String facility;
+        /** A hall it does not come from, or a troop that it resembles: whatever makes those better makes it better as well; or empty. */
+        public String kin = "";
+        /** Hired, or here only because somebody has called for it: the laws about the army beside the detachments do not mean it. */
+        public boolean called;
         public boolean trainable;
+        /** Members of an alliance can donate it to each other. */
+        public boolean donated;
         /** Goes over walls; only what aims at the air can hit it. */
         public boolean flies;
+        /** A helicopter: it flies, but is no plane. Only what aims at such can hit it. */
+        public boolean hovers;
+        /** all, ground or air, and from hoverFrom on helicopters as well, if it is not 0: see aimsAt. */
         public String aims = "all";
+        public int hoverFrom;
+        /** It comes down without a sound: of those who defend a town only Generals get up for it. */
+        public boolean unheard;
         /** Rides alone and is never used up. */
         public boolean general;
+        /** Who comes out right after a general who defends a town, if somebody has learned that; the second ones, if there is a better lesson, instead of the first. */
+        public List<RetinueDef> retinue = new ArrayList<>();
         /** Leads a detachment and is never used up either. */
         public boolean commander;
         /** Slips over walls. */
         public boolean sneaks;
+        /** Two tiles wide or more: the edges of houses are in its way. */
+        public boolean wide;
         /** Slow to run: an Assault Rally makes it faster by less. */
         public boolean heavy;
         /** Rides or drives. */
@@ -543,6 +622,9 @@ public final class Content {
         public int cargoCount;
         /** Drops them and flies home. */
         public boolean leaves;
+        /** Others of the army, of so much room altogether, can get down from it, so far away from it at most. */
+        public int brings;
+        public int drops;
         /** Lets others out again and again: who, how many at once and at most at the same time, how long until the first and from one time to the next, and how near its target has to be. */
         public String lets = "";
         public int wave;
@@ -558,6 +640,18 @@ public final class Content {
         public boolean sighted;
         public boolean looks;
         public boolean lobs;
+        public boolean bombards;
+        public boolean cone;
+        public boolean rooted;
+        /** What makes defenders faster does nothing for them. */
+        public boolean unhurried;
+        public boolean intercepts;
+        public int minRange;
+        public int strip;
+        public int volley;
+        public int volleyWide;
+        public boolean twice;
+        public int bombsFrom;
         public String quarry = "";
         public int quarryReach;
         public int gunRange;
@@ -568,6 +662,8 @@ public final class Content {
         public int strafe;
         /** How long after its work a plane can be sent again. */
         public int restMs;
+        /** A building that it has hit works at half its pace for so long. */
+        public int stallMs;
         public List<UnitLevel> levels;
 
         /** The level of those it lets out. */
@@ -587,6 +683,15 @@ public final class Content {
             return now;
         }
 
+        /** How well a general can do what only he can do in a battle. */
+        public int artAt(int level) {
+            int now = 1;
+            for (int n = 1; n <= level; n++) {
+                now = at(n).art > 0 ? at(n).art : now;
+            }
+            return now;
+        }
+
         public UnitLevel at(int level) {
             return levels.get(level - 1);
         }
@@ -600,7 +705,16 @@ public final class Content {
             return best;
         }
 
-        /** What this level needs of the room for troops: levels say only what they change, here and in what follows. */
+        /** In thousandths of a tile a second: levels say only what they change, here and in what follows. */
+        public int speedAt(int level) {
+            int now = speed;
+            for (int n = 1; n <= level; n++) {
+                now = at(n).speed > 0 ? at(n).speed : now;
+            }
+            return now;
+        }
+
+        /** What this level needs of the room for troops. */
         public int spaceAt(int level) {
             int now = space;
             for (int n = 1; n <= level; n++) {
@@ -633,6 +747,29 @@ public final class Content {
             return now;
         }
 
+        /** What it fires at that level, or null if it strikes by hand. */
+        public ShotDef shotAt(int level) {
+            ShotDef now = null;
+            for (int n = 1; n <= level; n++) {
+                now = at(n).shot != null ? at(n).shot : now;
+            }
+            return now;
+        }
+
+        /** What its hits do beside the damage at that level, or null. */
+        public PinDef pinsAt(int level) {
+            PinDef now = null;
+            for (int n = 1; n <= level; n++) {
+                now = at(n).pins != null ? at(n).pins : now;
+            }
+            return now;
+        }
+
+        /** Whom it reaches at that level. */
+        public String aimsAt(int level) {
+            return hoverFrom > 0 && level >= hoverFrom && !aims.equals("all") ? aims + "+hover" : aims;
+        }
+
         /** Whom it hits harder or less at that level. */
         public TreeMap<String, Integer> againstAt(int level) {
             TreeMap<String, Integer> now = new TreeMap<>();
@@ -651,20 +788,59 @@ public final class Content {
         public int hp;
         public int damage;
         /** Only where they are not what they were at the level before: see the functions of UnitDef. */
+        public int speed;
         public int space;
         public int trainSeconds;
         public int periodMs;
         public int range;
         public int letsLevel;
         public int waveFirstMs;
-        /** What a blow counts against whoever carries that mark, in percent. Null if nothing has changed since the level before. */
+        /** What a blow counts against whoever carries that mark, in percent. Null if nothing has changed since the level before, and so with the two below. */
         public TreeMap<String, Integer> against;
+        public ShotDef shot;
+        public PinDef pins;
+        /** Whoever rams: what a blow on a wall is worth from this level on, and how far around it the first one is felt, in thousandths of a tile. */
+        public int charge;
+        public int chargeReach;
+        /** The shots of defenses hurt so many percent less, whatever else helps against them. */
+        public int spared;
+        /** A general who defends a town goes at so many percent of his pace; 0 for as ever. */
+        public int homePace;
+        /** What it has for buildings instead of its usual weapon, and what it fires beside that one when it attacks; null for nothing. */
+        public WeaponDef rockets;
+        public WeaponDef cannon;
+        /** From here on a general can do what only he can do in a battle this well; 0 for as before. */
+        public int art;
         public TreeMap<String, Long> cost = new TreeMap<>();
         public TreeMap<String, Long> researchCost = new TreeMap<>();
         public int researchSeconds;
         public int researchLevel;
         /** What the finished upgrade adds to the XP of the town. */
         public int xp;
+    }
+
+    /** A second weapon: the fields with the same names in UnitDef and UnitLevel, and the unit whose shots it fires. */
+    public static final class WeaponDef {
+        public String like;
+        public int damage;
+        public int periodMs;
+        public int range;
+        public int splash;
+        public ShotDef shot;
+        public TreeMap<String, Integer> against = new TreeMap<>();
+    }
+
+    /** When a shot leaves and when it is there, counted from the beginning of the strike. How far it has to go does not matter. */
+    public static final class ShotDef {
+        public int leavesMs;
+        public int landsMs;
+    }
+
+    /** Whoever is hit does so many percent less damage and is so many percent slower for a while. */
+    public static final class PinDef {
+        public int damage;
+        public int speed;
+        public int ms;
     }
 
     public static final class TacticDef {
@@ -682,6 +858,8 @@ public final class Content {
         public String kind;
         /** Troops only: who comes. Nobody can train these; they are found. */
         public String unit = "";
+        /** Can be put into the War Base of an ally. */
+        public boolean donated;
         public int radius;
         /** One value for each level, here and below. */
         public List<Integer> amounts;
@@ -690,9 +868,17 @@ public final class Content {
         /** For those who hear a rally better than others; and how much more often everybody strikes. */
         public List<Integer> ultras = new ArrayList<>();
         public List<Integer> rates = new ArrayList<>();
-        /** Troops only: who else comes, and how many. */
+        /** Troops only: who else comes, and how many. Or who joins the general who does this. */
         public String also = "";
         public int alsoCount;
+        /** Only this general can do it, around himself, once this kind has been learned; empty for everybody else's tactics. Its levels are those of his art: see UnitLevel. */
+        public String general = "";
+        public String learned = "";
+        /** How far it reaches, if that is not the same at every level. */
+        public List<Integer> radii = new ArrayList<>();
+        /** When he does it by himself if he defends a town, and when he can do it again; 0 for never. */
+        public int aloneMs;
+        public int againMs;
         public List<Integer> paces = new ArrayList<>();
         /** Milliseconds. */
         public List<Integer> lasts = new ArrayList<>();
@@ -702,6 +888,8 @@ public final class Content {
         public List<Integer> unitLevels = new ArrayList<>();
         /** Troops only: who comes along with them. */
         public List<CrewDef> crew = new ArrayList<>();
+        /** Troops only: whoever comes only flies like the others. What a town has learned or hung up for those by name does not help them, only what is there for their whole hall. */
+        public boolean apart;
         /** Percent of the damage that whatever resists tactics feels. */
         public int resisted;
         /** The wide circle in which the other amount of damage is felt. */
@@ -711,6 +899,8 @@ public final class Content {
         public int stingMs;
         /** It begins so much later. */
         public int laterMs;
+        /** It cannot be used before so much of the battle has gone by. */
+        public int waitMs;
         /** Defenders so near go for whoever it has put there. */
         public int draws;
         public int pulses;
@@ -725,6 +915,8 @@ public final class Content {
         public String unit;
         public int count;
         public int level;
+        /** Whose unique unit it is, or empty. */
+        public String nation = "";
     }
 
     public static final class NationDef {
@@ -760,7 +952,7 @@ public final class Content {
         /** One for each level of the unit it replaces. */
         public List<String> names;
         public String info;
-        /** What it is at each of them: hitpoints, damage, period and range. The rest is that of the unit it replaces. */
+        /** What it is at each of them: hitpoints, damage, period and range, and its shot if that is another. The rest is that of the unit it replaces. */
         public List<UnitLevel> levels;
         /** The same for those who defend a War Base. */
         public List<UnitLevel> post;
@@ -772,6 +964,8 @@ public final class Content {
         public String campaign;
         public String text;
         public int era;
+        /** Whose town it is, or empty. */
+        public String nation = "";
         /** One of these has to be won before. */
         public List<String> requires = new ArrayList<>();
         public List<PlacedDef> layout;
@@ -865,9 +1059,18 @@ public final class Content {
     }
 
     /** Alliances and world war. The server decides; the client only shows it. */
+    /** A people of barbarians. */
+    public static final class BandDef {
+        public String name;
+    }
+
     public static final class AllianceDef {
         public int era;
+        /** Who comes to a World War if no other alliance does. */
+        public List<BandDef> bands;
         public TreeMap<String, Long> foundingCost;
+        /** For the first alliance that somebody is ever in, joined or founded. */
+        public TreeMap<String, Long> firstGift;
         public int members;
         /** Experience needed for each level. */
         public List<Long> levels;
@@ -876,6 +1079,8 @@ public final class Content {
         public int askMinutes;
         /** So many troops one member can donate for one request. */
         public int donorMost;
+        /** So long a request for troops is open, however many have been donated for it. */
+        public int callHours;
         public List<Integer> warSizes;
         public int warAttacks;
         /** Alliance Medals: how much percent of a member's Medals counts, for the ten strongest, the next ten and so on. */
@@ -997,10 +1202,12 @@ public final class Content {
     public static final class RestDef {
         public int attackSeconds;
         public int defenceSeconds;
-        /** Those who take another time after an attack. */
+        /** Those who take another time, after an attack and after they have defended the town. */
         public TreeMap<String, Integer> own = new TreeMap<>();
-        /** From the third general who is trained at the same time on, each costs so many times as much. */
+        /** The first general who is trained for an attack costs nothing, the second the price of the level, and from the third on each costs so many times as much. */
         public int thirdPrice;
+        /** Whoever does not want to wait pays the Crowns for the time that is left, divided by this. */
+        public int crownsPart;
     }
 
     public static final class ManualsDef {
@@ -1068,6 +1275,8 @@ public final class Content {
         /** How far other subjects must be, or one of them if any is enough. */
         public TreeMap<String, Integer> roots = new TreeMap<>();
         public boolean any;
+        /** What some of its later levels ask for besides. */
+        public List<AskDef> later = new ArrayList<>();
         /** It crowns a field. */
         public boolean last;
         /** How many citizens help as long as it is studied. */
@@ -1076,6 +1285,13 @@ public final class Content {
         public int x;
         public int y;
         public List<GainDef> gives = new ArrayList<>();
+    }
+
+    /** For this level another subject must be known so far. */
+    public static final class AskDef {
+        public int level;
+        public String subject;
+        public int known;
     }
 
     /** One level of something that is learned. Many subjects share the same row of them. */
@@ -1093,6 +1309,8 @@ public final class Content {
         public int amount;
         /** A wonder gives so much more once somebody has learned how to use it. */
         public int more;
+        /** It reaches so many tiles around the middle of the wonder; 0 for the whole town. */
+        public int near;
     }
 
     /** An artifact for the Museum, or a councilor for the Council Chambers. */
@@ -1154,16 +1372,11 @@ public final class Content {
         public int rerollCrowns;
         /** What the second star asks for, the third one and so on. */
         public List<UnlockDef> unlocks;
-        /** What the second level of a benefit costs, the third one and so on; and for each level there is so many Blueprints more. */
+        /** What the second level of a benefit costs, the third one and so on. */
         public List<PolishDef> levels;
-        public int blueprints;
-        /** For each star, for the artifact itself, and for each star again; and so many percent of the Blueprints that went into it. */
-        public int sellFragments;
-        public int sellBlueprints;
-        public int sellMore;
-        public int sellBack;
-        /** For each star of a Legendary or Mythical artifact. */
-        public TreeMap<String, Long> sellRare;
+        /** What an artifact is sold for, and what a Legendary or Mythical one brings instead. */
+        public List<SaleDef> sells;
+        public List<RareSaleDef> sellsRare;
         /** Room in the storage, and more of it: the price, how much it is, and how often it can be had. */
         public int room;
         public int roomCrowns;
@@ -1201,13 +1414,30 @@ public final class Content {
         /** What the first level gives in percent, by tier. The last two are those of Legendary and Mythical artifacts. Every level adds one. */
         public List<Integer> bases;
         public int era;
+        /** So many who come, and no percent. */
+        public boolean counted;
     }
 
-    /** What a level of a benefit costs: so much food or gold, or instead so much oil. It brings XP. */
+    /** What a level of a benefit costs: so many Blueprints, and so much food or gold, or instead so much oil. */
     public static final class PolishDef {
         public long plain;
         public long oil;
-        public int xp;
+        public int blueprints;
+    }
+
+    /** What an artifact brings: so many tenths for every level of its open benefits, times the number for its stars. */
+    public static final class SaleDef {
+        public String id;
+        public int level;
+        public List<Integer> stars;
+    }
+
+    /** What a Legendary or Mythical one brings: so much, and so many hundredths for every point that its benefits give and for every level of the open ones. */
+    public static final class RareSaleDef {
+        public String id;
+        public int least;
+        public int point;
+        public int level;
     }
 
     public static final class UnlockDef {
@@ -1396,6 +1626,8 @@ public final class Content {
         public int watchSpeed;
         /** Oil for one flight in an attack, for each level of the Drone Factory. */
         public List<Integer> fuel;
+        /** The same for the hitpoints it has there. */
+        public List<Integer> hp;
         /** Seconds between two orders to fly, for each level of the Drone Factory. */
         public List<Integer> pauses;
         public int restSeconds;
@@ -1510,6 +1742,8 @@ public final class Content {
         /** The level of the Temple that knows this blessing, and what it asks for; 0 if it comes from elsewhere. */
         public int temple;
         public TreeMap<String, Long> price = new TreeMap<>();
+        /** What must have been learned, as a kind of growth, before the Temple gives it, or empty. */
+        public String asks = "";
         /** any, building or study: what is done so many minutes earlier. */
         public String speeds = "";
         public int minutes;
@@ -1517,6 +1751,12 @@ public final class Content {
         public String manual = "";
         /** A chest holds one of these. */
         public List<RewardDef> chest = new ArrayList<>();
+        /** A delivery: a chest with always the same in it, which waits for a little room in the stores. */
+        public boolean shipment;
+        /** By chance it brings up to so many percent more or less than it says. */
+        public int spread;
+        /** What it looks like, if that is not a picture of its own. */
+        public String sign = "";
         /** The building of an event that it becomes. */
         public String builds = "";
         /** The way of recruiting from which a councilor comes. */
@@ -1592,6 +1832,8 @@ public final class Content {
         /** food, gold, oil or crowns, and how much of it in each age; one value if it is the same in all of them. */
         public String pays;
         public List<Long> amounts;
+        /** Every visit pays up to so many percent more or less than that. */
+        public int varies;
         /** What comes of the ruins themselves with the last visit. */
         public TreeMap<String, Long> sells = new TreeMap<>();
         /** What has to be paid. */
@@ -1629,7 +1871,6 @@ public final class Content {
 
     /** The Storehouse, shipments, the Vault and the Archive. */
     public static final class DepotDef {
-        public int goodsRoom;
         public List<TradeDef> trades;
         /** Trade goods that everybody finds, and those that a nation is known for. */
         public List<String> common;
@@ -1641,12 +1882,17 @@ public final class Content {
         public int interestMost;
         /** A shipment brings up to so many percent more or less than its building says. */
         public int shipSpread;
+        /** One from the inventory is opened only if there is room for so much of what it brings. */
+        public int shipRoom;
         /** What lies in a new Archive. */
         public TreeMap<String, Integer> archiveGift;
         /** So many manuals raise a piece of a wall, by its level. */
         public List<Integer> wallManuals;
         /** Trade goods that troops may bring home from a battle they win against another town. */
         public List<WinDef> wins;
+        /** From the campaign they bring so many common ones, if they win so many stars or more. */
+        public int missionGoods;
+        public int missionStars;
     }
 
     public static final class TradeDef {
@@ -1674,8 +1920,12 @@ public final class Content {
         public TreeMap<String, List<RateDef>> buys;
         /** For one trade good. */
         public TreeMap<String, Long> goods;
+        /** For one of what does not cost whole Crowns, in tenths. */
+        public TreeMap<String, Long> tenths;
         /** A second place for lessons in one house. */
         public long desk;
+        /** From this age on those who fell last can be trained again together. */
+        public int retrainEra;
         public List<TreatyDef> treaties;
     }
 
@@ -1695,7 +1945,7 @@ public final class Content {
 
     /** What an expedition, an event, a trade or a season brings. */
     public static final class RewardDef {
-        /** Percent of the bounty of one's own age. */
+        /** Percent of what a goal of the day pays in one's own age. */
         public int share;
         public TreeMap<String, Long> loot = new TreeMap<>();
         /** So many trade goods, drawn by chance: common ones, and such as a nation is known for. */
@@ -1779,6 +2029,8 @@ public final class Content {
 
     public static final class DailyDef {
         public List<DailyGoalDef> goals;
+        /** At this hour, UTC, they are replaced by new ones. */
+        public int goalHour;
         /** For all goals of a day: one of these. */
         public List<RewardDef> chests;
         /** How long after the last one the next league boat arrives. */
@@ -1857,7 +2109,7 @@ public final class Content {
         public int days;
         public int hours;
         public RewardDef brings;
-        /** It holds so many percent of the bounty of one's age in this resource, or in gold if the age does not know it yet. */
+        /** It holds so many percent of what a goal of the day pays in one's age in this resource, or in gold if the age does not know it yet. */
         public String fills = "";
         public int share;
         /** For each age the army that comes, until the town has so many of it. */
@@ -2073,11 +2325,11 @@ public final class Content {
         return unitById.get(id);
     }
 
-    /** Whether a wonder lends it to every battle: nobody trains it, and it is never used up. */
+    /** Whether a wonder lends it to every battle, or a general brings it along: nobody trains it, and it is never used up. */
     public boolean lent(String tactic) {
         TacticDef t = tactic(tactic);
         BuildingDef house = t == null ? null : building(t.facility);
-        return house != null && house.power.equals(tactic);
+        return house != null && (house.power.equals(tactic) || !t.general.isEmpty());
     }
 
     public TacticDef tactic(String id) {
@@ -2098,6 +2350,11 @@ public final class Content {
     public SpecialDef special(String nation, String unit) {
         NationDef n = nation(nation);
         return n != null && n.special.replaces.equals(unit) ? n.special : null;
+    }
+
+    /** Null for everything that players build as well. */
+    public OutpostDef outpost(String id) {
+        return outpostById.get(id);
     }
 
     public MissionDef mission(String id) {
@@ -2152,6 +2409,9 @@ public final class Content {
         }
         for (NationDef n : nations) {
             nationById.put(n.id, n);
+        }
+        for (OutpostDef o : outposts) {
+            outpostById.put(o.id, o);
         }
         for (MissionDef m : missions) {
             missionById.put(m.id, m);

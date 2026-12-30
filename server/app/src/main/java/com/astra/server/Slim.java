@@ -88,7 +88,7 @@ class Slim implements ResponseBodyAdvice<Object> {
         }
         // without the town, which is by far the largest part of it
         ObjectNode answer = mapper.valueToTree(switch (body) {
-            case Api.BatchAnswer a -> new Api.BatchAnswer(refused(a.answers()), null, a.war(), a.news());
+            case Api.BatchAnswer a -> new Api.BatchAnswer(different(a.answers()), null, a.war(), a.news());
             case Api.Started s -> new Api.Started(null, s.record(), s.change());
             case Api.Settled s -> new Api.Settled(s.battleId(), s.outcome(), null);
             case Api.SessionOpened s -> new Api.SessionOpened(s.token(), s.contentVersion(), s.contentSum(), s.words(), null, s.war(), s.news());
@@ -106,9 +106,9 @@ class Slim implements ResponseBodyAdvice<Object> {
         return answer;
     }
 
-    /** Null if everything was done. */
-    private static List<Api.ActionAnswer> refused(List<Api.ActionAnswer> answers) {
-        List<Api.ActionAnswer> some = answers.stream().filter(a -> !a.code().equals(VillageRules.OK)).toList();
+    /** Null if everything was done just as the device has shown it. */
+    private static List<Api.ActionAnswer> different(List<Api.ActionAnswer> answers) {
+        List<Api.ActionAnswer> some = answers.stream().filter(a -> !a.code().equals(VillageRules.OK) || a.made() != null).toList();
         return some.isEmpty() ? null : some;
     }
 

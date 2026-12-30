@@ -22,6 +22,8 @@ public final class Battle {
     public static final int UNIT = 2;
     /** Somewhere on the open ground: only a rally goes there. */
     public static final int PLACE = 3;
+    /** Since version 11: only an interceptor goes for it. */
+    public static final int DRONE = 4;
 
     private static final int PATHS_PER_STEP = 10;
     private static final int GUARD_NOTICE = 4000;
@@ -45,6 +47,8 @@ public final class Battle {
     private static final int AFAR = 3000;
     private static final int MOST_FURY = 400;
     private static final int PROTECTED = 75;
+    /** Generals who come out only because their building falls have lost so many percent of their hitpoints. */
+    private static final int TOO_LATE = 30;
     private static final int FAR = 1000000;
     /** Since version 9, in milliseconds: how often an archer looks for defenders, how long somebody rests who has found nothing to do, how long the end waits when nothing is
      * left, how long a plane is away once it has left the map, and the time from one rescuer to the next. */
@@ -53,6 +57,10 @@ public final class Battle {
     private static final int LAST_MS = 250;
     private static final int LANDS_MS = 1000;
     private static final int RESCUE_MS = 375;
+    /** Since version 11, in milliseconds: so long somebody whom a shell has thrown back does nothing. */
+    private static final int THROWN_MS = 300;
+    /** An interceptor is gone so long after its missile. */
+    private static final int TURNS_MS = 500;
     /** A target that has moved so far is chosen anew, and so is one that is farther away than so many percent of the range once it has been struck. */
     private static final int MOVED = 2000;
     private static final int LEASH = 130;
@@ -63,9 +71,17 @@ public final class Battle {
     private static final int SWAY = 400;
     /** A bomber begins so far before its target. */
     private static final int BOMBS_FROM = 2000;
+    /** Where the rockets of a salvo come down around its place, one after the other: east and south, in thousandths of how wide the pattern is. */
+    private static final int[] PATTERN = {0, 0, 1588, 204, 501, 1560, -53, 595, -1296, 383, -1004, -2, -233, -389, -292, -587, 503, -1558, 287, -206};
+    /** Since version 11: the strip that a Fighter strikes begins so far before it. It is looked at in steps of this length, and defenders feel it who are so near to one of them. */
+    private static final int STRIP_FROM = 2000;
+    private static final int STRIP_STEP = 500;
+    private static final int STRIP_BESIDE = 2000;
     /** So many houses are looked at for one that has a wall in front of it. */
     private static final int RAM_LOOKS = 4;
     private static final int WHOLE = 1000;
+    /** Since version 11: what multiplies a blow, whatever the one sum of it says, is counted in millionths. */
+    private static final long ALL = 1_000_000;
     /** Those who hear a rally better than others can be covered up to here while they run. */
     private static final int LEAST_ULTRA = 10;
 
@@ -89,6 +105,8 @@ public final class Battle {
     public static final class Structure {
         public int index;
         public BattleRecord.StructureStat stat;
+        /** What its shots do beside their damage. */
+        public BattleRecord.ExtraStat shots = PLAIN;
         public int hp;
         /** Until the next blow, in hundredths of a step. Below zero: how much earlier it could have come. */
         public int cooldown;
@@ -109,7 +127,7 @@ public final class Battle {
         public int lockedUntil;
         /** A decoy stands until then. */
         public int luresUntil;
-        /** Every blow counts so many percent more until then. */
+        /** Every blow counts so many percent more until then; since version 11 in tenths. */
         public int marked;
         public int markedUntil;
         public Aura[] auras = new Aura[2];
@@ -117,6 +135,8 @@ public final class Battle {
         public int barredUntil;
         /** So many waves of guards have come out. */
         public int waves;
+        /** Since version 11: so many of the wave that is under way still have to come. */
+        public int owed;
         /** Whoever comes out now has been called by a trap that makes them faster: so many percent more strikes and speed. */
         public int alarmRate;
         public int alarmSpeed;
@@ -131,17 +151,21 @@ public final class Battle {
         public int[] sent;
         public int[] wait;
         public boolean[] awake;
+        /** Since version 11: so many of those who come because it has fallen are out. */
+        public int risen;
         /** A flare has called for one more wave, and whoever comes with it is faster for so many steps. */
         public boolean flared;
         public int alarmFor;
+        /** Since version 11: a plane has hit it, and until then it needs twice as long for every shot and for everybody who comes out. */
+        public int stalledUntil;
 
         public boolean alive() {
             return hp > 0;
         }
 
-        /** Walls and traps are not asked for when the share of what has fallen is counted. */
+        /** Walls and traps are not asked for when the share of what has fallen is counted, nor is whatever is spared. */
         public boolean counts() {
-            return !stat.kind.equals("wall") && !stat.kind.equals("trap");
+            return !stat.kind.equals("wall") && !stat.kind.equals("trap") && !stat.spared;
         }
     }
 
@@ -165,8 +189,11 @@ public final class Battle {
         public boolean rallying;
         /** With some nations a rally still works for a while after that. */
         public int ralliedUntil;
+        /** Since version 11: the last rally that called it was the one of its own detachment. */
+        public boolean apart;
         public int goalX;
         public int goalY;
+        /** The cells it goes over. Since version 11 the points from which it goes straight on to the next one, x and y in turn. */
         public int[] way;
         public int wayAt;
         public int wayGoal;
@@ -182,7 +209,7 @@ public final class Battle {
         public boolean gone;
         /** It fights for the other side until then; 0 if it does not. */
         public int turnedUntil;
-        /** Fighting for the other side: what its blows are worth, and the time between two of them, in percent. 0 for as ever. */
+        /** Fighting for the other side: what its blows are worth, and the time between two of them, in percent; since version 11 by how many percent that is longer. 0 for as ever. */
         public int turnedDamage;
         public int turnedPace;
         /** A tactic shelters it until then, by so many percent. */
@@ -192,6 +219,9 @@ public final class Battle {
         public int rush;
         public int rushDamage;
         public int rushUntil;
+        /** Since version 11: a rally or a tactic makes it run until then, so many percent faster; whatever has called last counts. What makes it strike harder and more often is above. */
+        public int march;
+        public int marchUntil;
         /** Until then it runs to where a rally has called it. */
         public int runsUntil;
         /** Then it is gone; 0 for whoever stays. */
@@ -203,6 +233,17 @@ public final class Battle {
         /** A blow holds it back by so many percent until then. */
         public int slowed;
         public int slowedUntil;
+        /** Since version 11: the same after a shot of a building, beside the other. */
+        public int dazed;
+        public int dazedUntil;
+        /** Since version 11: a blow keeps its head down until then: so many percent less damage, and so many percent slower. */
+        public int pinned;
+        public int pinnedSpeed;
+        public int pinnedUntil;
+        /** Since version 11: a shell has thrown it back, and until then it does nothing at all. */
+        public int thrownUntil;
+        /** Since version 11: percent of damage that it gets on top for good, or lacks, because of what lay on the plane when it let this one out. */
+        public int borne;
         public Aura[] auras = new Aura[2];
         /** Who has let it out, -1 for nobody; and hundredths of a step until it lets out others itself. */
         public int from = -1;
@@ -227,8 +268,21 @@ public final class Battle {
         /** An alarm makes it strike more often and run faster. */
         public int alarmRate;
         public int alarmSpeed;
-        /** How many percent more often it strikes while a tactic drives it on. */
+        /** How many percent more often it strikes while a tactic drives it on; since version 11 how many percent of the time between two blows are left then, 0 for all of it. */
         public int rushRate;
+        /** Since version 11: until the next shot of what it fires beside its usual weapon, in hundredths of a step. */
+        public int cannonIn;
+        /** Since version 11: how many rockets of a salvo have still to leave, whom it is meant for, and where that one stood when the first left. */
+        public int volley;
+        public int volleyKind;
+        public int volleyAt;
+        public int volleyX;
+        public int volleyY;
+        /** Since version 11: what a general does next for everybody around him, and from which step on; null for nothing. */
+        public BattleRecord.TacticSlot art;
+        public int artAt;
+        /** So much room others have taken who got down from it. */
+        public int brought;
         /** Since version 9: until then an alarm makes it faster; and the building whose waves it came with, or -1. */
         public int alarmUntil;
         public int house = -1;
@@ -241,6 +295,9 @@ public final class Battle {
         public int markX;
         public int markY;
         public boolean fought;
+        /** Since version 11: which way it had to go to its target then. */
+        public int towardsX;
+        public int towardsY;
         /** It has answered a call and hears no other one until it looks for something new to do. */
         public boolean answered;
         /** It has struck a wall: from now on it does what everybody does. */
@@ -264,6 +321,8 @@ public final class Battle {
 
     public static final class Drone {
         public BattleRecord.DroneStat stat;
+        /** Since version 11. */
+        public int hp;
         /** Index of the building without which it falls, -1 for none. */
         public int house = -1;
         public boolean up;
@@ -294,6 +353,8 @@ public final class Battle {
         /** The unit or the building it comes from, -1 for neither. */
         public int source = -1;
         public int from = -1;
+        /** What that unit is, for a blow that it has struck itself; null for everything that comes of one, and for all others. */
+        public BattleRecord.UnitStat by;
         public int targetKind;
         public int target;
         public int x;
@@ -301,23 +362,35 @@ public final class Battle {
         public int damage;
         /** Percent on top, from whoever struck. */
         public int power;
+        /** Since version 11: tenths of a percent in the same sum that he had before the battle, and what multiplies all of it. */
+        public int grown;
+        public long times = ALL;
+        /** Only walls feel it; or it is no blow but fire: only troops feel that, and no cover helps them. */
+        public boolean walls;
+        public boolean fire;
         public int splash;
         /** Everybody that near feels it as well. */
         public int near;
         public int marks;
-        /** Part of it has come back from a wall already. */
+        /** Part of it has come back from a wall already. Since version 11 every wall that is hit gives back its part. */
         public boolean pricked;
+        /** Since version 11: it comes from what somebody fires beside the usual weapon, and neither slows nor pins down whoever it hits; or it is a rocket. */
+        public boolean beside;
+        public boolean rocket;
         public String bonusKind = "";
         public int bonusPercent = 100;
         public int[] against = NOTHING_MORE;
+        /** Since version 11: so many percent of the plain blow on top of that against whoever he strikes best. */
+        public int favoured;
         public String aims = "all";
         /** What the munitions of whoever struck do to those it hits. */
         public BattleRecord.ExtraStat extra = PLAIN;
-        /** Since version 9: whom a blow that bursts was meant for. Less of it gets to whoever stands farther away, and half as much to all others. */
+        /** Since version 9: whom a blow that bursts was meant for. Less of it gets to whoever stands farther away, and half as much to all others; or no other building feels it. */
         public int mainKind;
         public int main = -1;
         public boolean fades;
         public boolean halves;
+        public boolean alone;
         /** It hits whoever the building aims at when it arrives. */
         public boolean follows;
         /** The way a blow goes that only goes one way. */
@@ -327,10 +400,11 @@ public final class Battle {
         public int share = WHOLE;
     }
 
-    /** A plane that is back, with what it has left of its hitpoints. */
+    /** A plane that is back since then, with what it has left of its hitpoints. */
     static final class Berth {
         public int slot;
         public int hp;
+        public int since;
         public int ready;
         public boolean back;
     }
@@ -387,12 +461,17 @@ public final class Battle {
     private final Rng scatter;
     public final int[] armyLeft;
     public final int[] tacticsLeft;
-    /** The next rally can be called then. */
-    public int rallyAt;
+    /** From which step on each of them can be used, or used again. */
+    public final int[] tacticsReady;
+    /** The next rally can be called then: first the one for everybody, then those of the detachments. */
+    public final int[] rallyAt;
     private int refused;
     private int tick;
     private int gridRevision;
     private int pathsThisStep;
+    /** The points of the way that is being drawn. */
+    private int[] lineX = new int[0];
+    private int[] lineY = new int[0];
     private long totalWeight;
     private boolean quickFall;
     private boolean wallFell;
@@ -408,6 +487,7 @@ public final class Battle {
     /** It goes by the rules as the documentation of the research has them. From here on: only then. */
     private final boolean exact;
     private final boolean accompanied;
+    private final boolean takingPart;
     /** Where defenders appear, and by how much the points of a way are moved. */
     private final Rng doors;
     private final Rng sways;
@@ -415,6 +495,8 @@ public final class Battle {
     private int danger;
     private int idle;
     private boolean begun;
+    /** What the record says about each piece of land: 1 if it belongs to the town, 2 if nobody can ever clear it. Empty if everything is alike. */
+    private int[] pieces = new int[0];
     /** One of the attackers stands on the ground; so many rescuers have come since, and the next one does then. */
     private boolean landed;
     private int rescued;
@@ -432,10 +514,14 @@ public final class Battle {
         this.record = record;
         exact = record.simVersion >= BattleRecord.DOCUMENTED;
         accompanied = record.simVersion >= BattleRecord.ACCOMPANIED;
+        takingPart = record.simVersion >= BattleRecord.TAKING_PART;
         grid = new Grid(record.gridSize, record.wallCost, record.climbCost);
         scatter = new Rng(record.seed, 1);
         doors = new Rng(record.seed, 2);
         sways = new Rng(record.seed, 3);
+        if (takingPart) {
+            grid.walkOver();
+        }
         if (record.wallMost > 0) {
             grid.price(record.wallLeast, record.wallMost, record.structures.size());
         }
@@ -473,6 +559,11 @@ public final class Battle {
             s.sent = new int[stat.guards.size()];
             s.wait = new int[stat.guards.size()];
             s.awake = new boolean[stat.guards.size()];
+            if (stat.slows > 0) {
+                s.shots = new BattleRecord.ExtraStat();
+                s.shots.slows = stat.slows;
+                s.shots.slowsFor = stat.slowsFor;
+            }
             structures.add(s);
         }
         if (record.land.length > 0) {
@@ -483,13 +574,19 @@ public final class Battle {
             armyLeft[i] = record.army.get(i).count;
         }
         fresh = Arrays.copyOf(armyLeft, armyLeft.length);
+        rallyAt = new int[takingPart ? 1 + record.rallyPauses.length : 1];
         tacticsLeft = new int[record.tactics.size()];
         for (int i = 0; i < tacticsLeft.length; i++) {
             tacticsLeft[i] = record.tactics.get(i).count;
         }
+        tacticsReady = new int[tacticsLeft.length];
+        for (int i = 0; i < tacticsReady.length; i++) {
+            tacticsReady[i] = record.tactics.get(i).waits;
+        }
         for (int i = 0; i < record.drones.size(); i++) {
             Drone d = new Drone();
             d.stat = record.drones.get(i);
+            d.hp = d.stat.hp;
             d.left = d.stat.directives.isEmpty() ? 0 : d.stat.directives.get(0).lasts;
             for (int k = 0; k < structures.size(); k++) {
                 d.house = structures.get(k).stat.id == d.stat.house ? k : d.house;
@@ -595,24 +692,64 @@ public final class Battle {
     /** Ground that does not belong to the town. */
     private void outskirts() {
         int across = (record.gridSize - 2 * record.margin) / record.plot;
-        boolean[] own = new boolean[across * across];
+        pieces = new int[across * across];
         for (int i = 0; i < record.land.length; i++) {
-            own[record.land[i]] = true;
+            pieces[record.land[i]] = 1;
+        }
+        for (int i = 0; i < record.woods.length; i++) {
+            pieces[record.woods[i]] = 2;
         }
         for (int cell = 0; cell < record.gridSize * record.gridSize; cell++) {
             int x = cell % record.gridSize - record.margin;
             int y = cell / record.gridSize - record.margin;
             boolean known = x >= 0 && y >= 0 && x / record.plot < across && y / record.plot < across;
-            if (!known || !own[y / record.plot * across + x / record.plot]) {
+            if (!known || pieces[y / record.plot * across + x / record.plot] != 1) {
                 grid.roughen(cell);
             }
         }
     }
 
-    /** Nobody comes that near to a building; since version 9 not even where one has fallen. */
-    private boolean clear(int x, int y) {
-        if (outside(x, y)) {
+    /**
+     * Since version 11: nobody can land here, for the town has not cleared this land. There is only room beside what it has cleared: on that half of a piece of land, or on a quarter of it if
+     * the two only meet at that corner.
+     */
+    public boolean wild(int x, int y) {
+        if (!takingPart || pieces.length == 0 || strip(x) || strip(y)) {
             return false;
+        }
+        int half = record.plot * Grid.TILE / 2;
+        int column = (x - record.margin * Grid.TILE) / half;
+        int row = (y - record.margin * Grid.TILE) / half;
+        int px = column / 2;
+        int py = row / 2;
+        int besideX = px + column % 2 * 2 - 1; // the pieces next to this quarter
+        int besideY = py + row % 2 * 2 - 1;
+        if (piece(px, py) != 0) {
+            return piece(px, py) == 2;
+        }
+        if (piece(besideX, py) == 1 || piece(px, besideY) == 1) {
+            return false;
+        }
+        return piece(px - 1, py) == 1 || piece(px + 1, py) == 1 || piece(px, py - 1) == 1 || piece(px, py + 1) == 1 || piece(besideX, besideY) != 1;
+    }
+
+    private int piece(int px, int py) {
+        int across = (record.gridSize - 2 * record.margin) / record.plot;
+        return px < 0 || py < 0 || px >= across || py >= across ? 2 : pieces[py * across + px];
+    }
+
+    /** The outermost strip of the field. */
+    private boolean strip(int at) {
+        return at < record.margin * Grid.TILE || at >= (record.gridSize - record.margin) * Grid.TILE;
+    }
+
+    /** Nobody comes that near to a building; since version 9 not even where one has fallen. Since version 11 not on wild ground either, but always on the outermost strip around the land of a town. */
+    private boolean clear(int x, int y) {
+        if (outside(x, y) || wild(x, y)) {
+            return false;
+        }
+        if (takingPart && pieces.length > 0 && (strip(x) || strip(y))) {
+            return true;
         }
         long gap = (long) record.deployGap * record.deployGap;
         for (int i = 0; i < structures.size(); i++) {
@@ -650,13 +787,52 @@ public final class Battle {
         return spot(x, y) != null;
     }
 
-    /** The same for this slot: a plane can be sent anywhere, for it comes in from the edge. */
+    /** The same for this slot: a plane can be sent between the houses, for it comes in from the edge, and so does a helicopter from which others get down. */
     public boolean canDeploy(int slot, int x, int y) {
-        return flown(record.unitStats.get(record.army.get(slot).stat)) ? !outside(x, y) : canDeployAt(x, y);
+        return comesIn(record.unitStats.get(record.army.get(slot).stat)) ? !outside(x, y) && !wild(x, y) : carrier(slot, x, y) >= 0 || canDeployAt(x, y);
+    }
+
+    /** The first helicopter from which somebody of this slot can get down at this point, or -1. That is for places too near to a building to land by himself, but not for a wall. */
+    public int carrier(int slot, int x, int y) {
+        if (clear(x, y) || outside(x, y) || wild(x, y) || grid.wallOn(grid.cellAt(x, y)) >= 0) {
+            return -1;
+        }
+        for (int i = 0; i < units.size(); i++) {
+            Unit u = units.get(i);
+            if (u.alive() && u.side == ATTACKER && hasRoom(u, slot) && squared(u.x, u.y, x, y) <= (long) u.stat.drops * u.stat.drops) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** Generals, commanders, whoever flies himself and whoever was sent by others find no room in it. */
+    private boolean hasRoom(Unit u, int slot) {
+        BattleRecord.UnitStat who = record.unitStats.get(record.army.get(slot).stat);
+        return u.stat.brings > 0 && u.stat.brings >= u.brought + who.space && !who.flies && !who.leads && !record.army.get(slot).guest;
+    }
+
+    /** Whether there is still somebody who can get down from it. */
+    public boolean bringsMore(Unit u) {
+        for (int i = 0; i < armyLeft.length; i++) {
+            if (armyLeft[i] > 0 && record.army.get(i).detachment == 0 && hasRoom(u, i)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean flown(BattleRecord.UnitStat stat) {
         return exact && stat.plane;
+    }
+
+    private boolean comesIn(BattleRecord.UnitStat stat) {
+        return flown(stat) || stat.brings > 0;
+    }
+
+    /** It has wings. Since version 11 a helicopter flies without being a plane. */
+    private static boolean winged(BattleRecord.UnitStat stat) {
+        return stat.flies && !stat.hovers;
     }
 
     private boolean deploy(Order o) {
@@ -664,7 +840,12 @@ public final class Battle {
             return false;
         }
         armyLeft[o.slot]--;
-        arrive(record.unitStats.get(record.army.get(o.slot).stat), o.slot, o.x, o.y);
+        int by = carrier(o.slot, o.x, o.y);
+        if (by >= 0) {
+            getDown(units.get(by), o.slot, o.x, o.y);
+        } else {
+            arrive(record.unitStats.get(record.army.get(o.slot).stat), o.slot, o.x, o.y);
+        }
         raid(o.x, o.y);
         return true;
     }
@@ -673,13 +854,25 @@ public final class Battle {
     private void arrive(BattleRecord.UnitStat stat, int slot, int x, int y) {
         begun = true;
         danger += stat.danger;
-        if (flown(stat)) {
+        landed = landed || !winged(stat);
+        if (comesIn(stat)) {
             launch(stat, slot, x, y);
             return;
         }
-        landed = landed || !stat.flies;
         int[] at = spot(x, y);
         spawn(stat, ATTACKER, slot, at == null ? x : at[0], at == null ? y : at[1]);
+    }
+
+    /** Somebody gets down from a helicopter: right there, or beside the house if that is a roof. */
+    private void getDown(Unit from, int slot, int x, int y) {
+        BattleRecord.UnitStat who = record.unitStats.get(record.army.get(slot).stat);
+        from.brought += who.space;
+        begun = true;
+        danger += who.danger;
+        landed = true;
+        int house = grid.buildingOn(grid.cellAt(x, y));
+        int door = house < 0 ? -1 : door(structures.get(house), x, y);
+        spawn(who, ATTACKER, slot, door < 0 ? x : grid.centreX(door), door < 0 ? y : grid.centreY(door));
     }
 
     /** A plane comes in from the edge that is nearest to the point it is sent to. Those that have not flown yet go first. */
@@ -691,6 +884,10 @@ public final class Battle {
         u.goalX = x;
         u.goalY = y;
         u.bombs = stat.bombs;
+        if (stat.brings > 0) {
+            u.targetKind = PLACE;
+            return;
+        }
         if (slot < 0) {
             return;
         }
@@ -758,6 +955,12 @@ public final class Battle {
             return false;
         }
         BattleRecord.TacticSlot stat = record.tactics.get(o.slot);
+        if (tick < tacticsReady[o.slot]) {
+            return false;
+        }
+        if (stat.by >= 0) {
+            return perform(o.slot, stat);
+        }
         if (stat.kind.equals("troops")) { // they come where troops may come, a little apart from each other
             boolean planes = flown(record.unitStats.get(stat.stat));
             boolean ground = !planes;
@@ -773,7 +976,7 @@ public final class Battle {
             tacticsLeft[o.slot]--;
             begun = true;
             danger += stat.danger;
-            landed = landed || !record.unitStats.get(stat.stat).flies;
+            landed = landed || !winged(record.unitStats.get(stat.stat));
             for (int i = 0; i < stat.amount; i++) {
                 if (planes) {
                     launch(record.unitStats.get(stat.stat), -1, x, y);
@@ -796,10 +999,44 @@ public final class Battle {
         begun = true;
         danger += stat.danger;
         cast(stat, o.x, o.y, tick + stat.later);
-        if (exact && stat.kind.equals("rush")) {
+        if (exact && stat.kind.equals("rush") && (!takingPart || stat.amount > 0)) { // since version 11 not what only makes them strike harder
             drive(stat, o.x, o.y);
         }
         return true;
+    }
+
+    /** Since version 11: a general does in this step what only he can do, wherever he is. */
+    private boolean perform(int slot, BattleRecord.TacticSlot stat) {
+        for (int i = 0; i < units.size(); i++) {
+            Unit u = units.get(i);
+            if (u.alive() && u.side == ATTACKER && u.slot == stat.by) {
+                u.art = stat;
+                u.artAt = tick;
+                tacticsLeft[slot] -= stat.again == 0 ? 1 : 0;
+                tacticsReady[slot] = tick + stat.again;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Others join him, and for a while everybody of his side near him needs less time between two blows. Whoever defends does it again by himself. */
+    private void inspire(Unit u) {
+        BattleRecord.TacticSlot stat = u.art;
+        u.art = u.side == GUARD && stat.again > 0 ? stat : null;
+        u.artAt = tick + stat.again;
+        for (int i = 0; i < stat.alsoCount; i++) {
+            spawn(record.unitStats.get(stat.also), u.side, -1, inside(u.x + (i % 2 == 0 ? -400 : 400)), u.y);
+        }
+        for (int i = 0; i < units.size(); i++) {
+            Unit t = units.get(i);
+            if (t.alive() && t.side == u.side && squared(u.x, u.y, t.x, t.y) <= (long) stat.radius * stat.radius) {
+                spur(t, stat.rate, stat.other, tick + stat.lasts);
+            }
+        }
+        if (watched) {
+            events.add(new BattleEvent(BattleEventKind.PULSE, -1, u.x, u.y, u.x, u.y, 0, stat.radius, stat.kind));
+        }
     }
 
     /** The other groups of an army, one behind the other. */
@@ -808,7 +1045,7 @@ public final class Battle {
         for (int k = 0; k < stat.crew.size(); k++) {
             BattleRecord.CrewStat c = stat.crew.get(k);
             BattleRecord.UnitStat who = record.unitStats.get(c.stat);
-            landed = landed || !who.flies;
+            landed = landed || !winged(who);
             for (int i = 0; i < c.count; i++) {
                 int place = before + i;
                 if (flown(who)) {
@@ -891,30 +1128,44 @@ public final class Battle {
         }
     }
 
-    /** Everybody on foot and on wheels goes to that building, or to that place, and only then looks around again. */
+    /** Everybody on foot and on wheels goes to that building, or to that place, and only then looks around again. Since version 11 a detachment can be called alone, by its number. */
     private boolean rally(Order o) {
-        if (tick < rallyAt || outside(o.x, o.y)) {
+        int own = takingPart ? o.slot : 0;
+        if (own < 0 || own >= rallyAt.length || tick < rallyAt[own] || outside(o.x, o.y)) {
             return false;
         }
         int goal = targetAt(o.x, o.y);
         boolean anybody = false;
         for (int i = 0; i < units.size(); i++) {
             Unit u = units.get(i);
-            if (!u.alive() || u.side != ATTACKER || (exact ? u.stat.plane : u.stat.flies)) {
+            if (!u.alive() || u.side != ATTACKER || (exact ? u.stat.plane : u.stat.flies) || own > 0 && detachmentOf(u) != own) {
                 continue;
             }
             anybody = true;
+            u.apart = own > 0;
             u.runsUntil = record.rallyFor == 0 ? 0 : tick + (u.stat.ultra && record.ultraFor > 0 ? record.ultraFor : record.rallyFor) + record.rallyStays;
-            if (u.extra.rallyMends > 0) {
+            if (takingPart) {
+                u.march = ultra(u) ? record.ultraSpeed : record.rallySpeed;
+                u.marchUntil = u.runsUntil;
+            }
+            if (takingPart && ultra(u)) {
+                spur(u, record.ultraRate, record.ultraDamage, u.runsUntil);
+            }
+            if (u.extra.rallyMends > 0 && (u.apart || !takingPart)) {
                 mendSlowly(u, 1, u.extra.rallyMends, u.extra.rallyMendsFor);
             }
             send(u, goal, o.x, o.y);
         }
         if (anybody) {
-            rallyAt = tick + record.rallyPause;
+            rallyAt[own] = tick + (own == 0 ? record.rallyPause : record.rallyPauses[own - 1]);
             heard = new BattleEvent(BattleEventKind.RALLY, goal, o.x, o.y, o.x, o.y, 0, 0, "");
         }
         return anybody;
+    }
+
+    /** The detachment it came with, or 0. Whoever gets out of somebody else has none. */
+    public int detachmentOf(Unit u) {
+        return u.slot < 0 ? 0 : record.army.get(u.slot).detachment;
     }
 
     /** The building at that point, or -1. */
@@ -924,7 +1175,7 @@ public final class Battle {
         for (int i = 0; i < structures.size(); i++) {
             Structure s = structures.get(i);
             long d = toStructure(x, y, s);
-            if (s.alive() && !s.stat.kind.equals("trap") && (d < best || (d == best && goal < 0))) {
+            if (s.alive() && !s.stat.kind.equals("trap") && !s.stat.spared && (d < best || (d == best && goal < 0))) {
                 best = d;
                 goal = i;
             }
@@ -988,7 +1239,9 @@ public final class Battle {
         u.y = y;
         u.hp = stat.hp;
         u.waveIn = stat.waveFirst * 100;
-        u.looksIn = exact ? steps(LOOKS_MS) : 0;
+        u.looksIn = exact && !takingPart ? steps(LOOKS_MS) : 0;
+        u.art = stat.art; // whoever defends does not wait for an order
+        u.artAt = stat.art == null ? 0 : tick + stat.art.waits;
         u.wardFull = tick + u.extra.wardEvery * u.extra.wardMost;
         if (u.extra.standardReach > 0) {
             standards.add(u);
@@ -1025,7 +1278,7 @@ public final class Battle {
         if (u.waveIn > 0 || !u.alive()) {
             return;
         }
-        if (stat.waveReach > 0 && (u.targetKind != STRUCTURE || !structures.get(u.target).alive() || toStructure(u.x, u.y, structures.get(u.target)) > (long) stat.waveReach * stat.waveReach)) {
+        if (stat.waveReach > 0 && !closeTo(u, (long) stat.waveReach * stat.waveReach)) {
             return;
         }
         int room = stat.waveMost;
@@ -1065,6 +1318,14 @@ public final class Battle {
             units.get(units.size() - 1).from = u.id;
             units.get(units.size() - 1).escorts = true;
         }
+    }
+
+    /** The building it goes for is that near; since version 11 for a defender whoever he goes for. */
+    private boolean closeTo(Unit u, long squared) {
+        if (takingPart && u.side == GUARD) {
+            return u.targetKind == UNIT && squared(u.x, u.y, units.get(u.target).x, units.get(u.target).y) <= squared;
+        }
+        return u.targetKind == STRUCTURE && structures.get(u.target).alive() && toStructure(u.x, u.y, structures.get(u.target)) <= squared;
     }
 
     /** How much whoever carries a standard, that close, makes of damage (true) or of cover for his own side. */
@@ -1156,8 +1417,11 @@ public final class Battle {
                 } else {
                     actUnit(u);
                 }
-                if (u.stat.wave > 0 && !flown(u.stat)) {
+                if (u.stat.wave > 0 && (!flown(u.stat) || takingPart && u.side == GUARD)) { // a plane that attacks drops everybody at once
                     letGo(u);
+                }
+                if (u.art != null && tick >= u.artAt) {
+                    inspire(u);
                 }
                 u.moves = u.x != x || u.y != y;
                 if (!u.moves && u.extra.mends > 0) {
@@ -1191,6 +1455,11 @@ public final class Battle {
                 return true;
             }
         }
+        for (int i = 0; takingPart && i < structures.size(); i++) {
+            if (!structures.get(i).alive() && leave(structures.get(i), true)) {
+                return true;
+            }
+        }
         return false;
     }
 
@@ -1201,7 +1470,7 @@ public final class Battle {
         }
         for (int i = 0; i < units.size(); i++) {
             Unit u = units.get(i);
-            if (u.alive() && u.targetKind == UNIT && !u.stat.heals) {
+            if (u.alive() && u.targetKind == UNIT && !u.stat.heals && !breaking(u)) {
                 units.get(u.target).hunted += blowOf(u, units.get(u.target));
             }
         }
@@ -1252,10 +1521,14 @@ public final class Battle {
         return (int) Math.abs(rng.next() % of);
     }
 
-    /** Planes that have been away long enough can be sent again. */
+    /** Planes that have been away long enough can be sent again. Since version 11 some of them are repaired until they are. */
     private void comeHome() {
         for (int i = 0; i < berths.size(); i++) {
             Berth b = berths.get(i);
+            BattleRecord.UnitStat stat = record.unitStats.get(record.army.get(b.slot).stat);
+            if (takingPart && stat.extra != null && stat.extra.homeMends > 0) {
+                b.hp = Math.min(stat.hp, b.hp + mending(stat.hp, stat.extra.homeMends, tick - b.since));
+            }
             if (!b.back && tick >= b.ready) {
                 b.back = true;
                 armyLeft[b.slot]++;
@@ -1273,14 +1546,14 @@ public final class Battle {
             }
             armyLeft[slot]--;
             BattleRecord.UnitStat who = record.unitStats.get(record.army.get(slot).stat);
-            if (flown(who)) {
+            if (comesIn(who)) {
                 launch(who, slot, m.x, m.y);
             } else {
                 spawn(who, ATTACKER, slot, inside(m.x + (m.sent % 5 - 2) * 400), inside(m.y + (m.sent / 5 % 3 - 1) * 400));
             }
             begun = true;
             danger += who.danger;
-            landed = landed || !who.flies;
+            landed = landed || !winged(who);
             m.sent++;
         }
     }
@@ -1305,7 +1578,7 @@ public final class Battle {
                 for (int s = 0; s < structures.size(); s++) {
                     Structure t = structures.get(s);
                     long away = toStructure(a.x, a.y, t);
-                    if (!t.alive() || t.stat.kind.equals("trap") || away > wide) {
+                    if (!t.alive() || t.stat.kind.equals("trap") || t.stat.spared || away > wide) {
                         continue;
                     }
                     if (a.stat.kind.equals("damage")) {
@@ -1322,7 +1595,7 @@ public final class Battle {
                 for (int s = 0; s < structures.size(); s++) {
                     Structure t = structures.get(s);
                     boolean trap = t.stat.kind.equals("trap");
-                    if (!t.alive() || trap != disarms || toStructure(a.x, a.y, t) > reach) {
+                    if (!t.alive() || trap != disarms || t.stat.spared || toStructure(a.x, a.y, t) > reach) {
                         continue;
                     }
                     if (trap && !t.sprung) {
@@ -1345,7 +1618,7 @@ public final class Battle {
                 if (a.stat.kind.equals("mend") || a.stat.kind.equals("shelter") || a.stat.kind.equals("rush")) {
                     help(u, a.stat);
                 } else if (a.stat.kind.equals("turn")) {
-                    if (u.side == GUARD && !u.stat.loyal && u.turnedUntil == 0) {
+                    if (u.side == GUARD && !loyal(u) && u.turnedUntil == 0) {
                         turn(u, a.stat.amount);
                     }
                 } else if (u.side == ATTACKER && a.stat.kind.equals("heal")) {
@@ -1369,6 +1642,7 @@ public final class Battle {
         Hit h = new Hit();
         h.side = ATTACKER;
         h.damage = a.stat.stings;
+        h.fire = takingPart;
         for (int i = 0; i < units.size(); i++) {
             Unit u = units.get(i);
             if (u.alive() && u.side == GUARD && !u.stat.flies && squared(a.x, a.y, u.x, u.y) <= (long) a.stat.radius * a.stat.radius) {
@@ -1387,12 +1661,33 @@ public final class Battle {
         } else if (t.kind.equals("shelter")) {
             u.shelter = t.amount;
             u.shelterUntil = tick + t.lasts;
+        } else if (takingPart) {
+            spur(u, t.rate, t.other, tick + t.lasts);
+            if (t.amount > 0) {
+                u.march = (u.stat.ultra && t.ultra > 0 ? t.ultra : u.stat.heavy ? t.low : t.amount) + u.extra.assault;
+                u.marchUntil = tick + t.lasts;
+            }
         } else {
             u.rush = (u.stat.ultra && t.ultra > 0 ? t.ultra : u.stat.heavy ? t.low : t.amount) * (100 + u.extra.assault) / 100;
             u.rushRate = t.rate;
             u.rushDamage = t.other;
             u.rushUntil = tick + t.lasts;
         }
+    }
+
+    /** Since version 11: from now on it strikes harder and more often, whatever has driven it on before. Neither planes nor decoys do. */
+    private static void spur(Unit u, int rate, int damage, int until) {
+        if (u.stat.plane || u.stat.type.equals(DECOY)) {
+            return;
+        }
+        u.rushRate = rate;
+        u.rushDamage = damage;
+        u.rushUntil = until;
+    }
+
+    /** Nobody can make him change sides, or not yet. */
+    private boolean loyal(Unit u) {
+        return u.stat.loyal || tick - u.born < u.stat.loyalFor;
     }
 
     /** So many of that side, the nearest first, fight for the other one from now on. Neither leaders nor those who heal do, and no planes. */
@@ -1403,7 +1698,7 @@ public final class Battle {
             long nearest = (long) radius * radius + 1;
             for (int k = 0; k < units.size(); k++) {
                 Unit u = units.get(k);
-                if (u.alive() && u.side == side && !u.stat.loyal && !u.stat.heals && !u.stat.flies && u.turnedUntil == 0 && among(u.stat, only) && squared(x, y, u.x, u.y) < nearest) {
+                if (u.alive() && u.side == side && !loyal(u) && !u.stat.heals && !winged(u.stat) && u.turnedUntil == 0 && among(u.stat, only) && squared(x, y, u.x, u.y) < nearest) {
                     nearest = squared(x, y, u.x, u.y);
                     best = u;
                 }
@@ -1430,6 +1725,7 @@ public final class Battle {
         u.turnedUntil = steps == 0 ? 0 : tick + steps;
         u.rallying = false;
         u.targetKind = NOTHING;
+        u.volley = 0;
         u.way = null;
         u.lost = false;
         if (watched) {
@@ -1553,7 +1849,7 @@ public final class Battle {
 
     private void betray(Drone d, BattleRecord.DirectiveStat o) {
         if (o.converts > 0) {
-            convert(1 - d.stat.side, d.x, d.y, d.stat.radius, o.converts, o.only, 100 + o.converted, 100);
+            convert(1 - d.stat.side, d.x, d.y, d.stat.radius, o.converts, o.only, 100 + o.converted, 0);
         }
     }
 
@@ -1579,7 +1875,7 @@ public final class Battle {
                 }
                 if (o.turns == 0) {
                     lease(u.auras, d);
-                } else if (!u.stat.loyal && !u.stat.heals && !u.stat.flies && u.turnedUntil == 0) {
+                } else if (!loyal(u) && !u.stat.heals && !winged(u.stat) && u.turnedUntil == 0) {
                     turn(u, o.turns);
                     return; // one with each pulse, in older records
                 }
@@ -1611,9 +1907,9 @@ public final class Battle {
             case "general":
                 return u.general;
             case "planes":
-                return u.flies;
+                return winged(u);
             case "ground":
-                return !u.flies;
+                return !winged(u);
             default:
                 return true;
         }
@@ -1649,13 +1945,20 @@ public final class Battle {
 
     /** Munitions make some blows from afar count for more. */
     private static boolean far(int x, int y, int toX, int toY) {
-        return squared(x, y, toX, toY) >= (long) AFAR * AFAR;
+        return beyond(AFAR, x, y, toX, toY);
+    }
+
+    private static boolean beyond(int reach, int x, int y, int toX, int toY) {
+        return squared(x, y, toX, toY) >= (long) reach * reach;
     }
 
     // ------------------------------------------------------------------ structures
 
     private void actStructure(Structure s) {
         if (!s.alive()) {
+            if (takingPart) {
+                leave(s, false);
+            }
             return;
         }
         if (s.stat.kind.equals("trap")) {
@@ -1670,7 +1973,7 @@ public final class Battle {
         if (exact) {
             int pace = Math.max(LEAST_SPEED, 100 + own.rate + foe.rate);
             if (s.stat.guardMost > 0) {
-                waves(s, pace);
+                waves(s, tick < s.stalledUntil ? pace / 2 : pace);
             }
             if (s.stat.guards.size() > s.stat.endless) {
                 once(s, pace);
@@ -1686,18 +1989,19 @@ public final class Battle {
             return;
         }
         int range = stat.range * Math.max(LEAST_SPEED, 100 + own.reach + foe.reach) / 100;
+        boolean stalled = tick < s.stalledUntil;
+        boolean anew = exact && (stat.pulses || stat.threat > 0); // the time of the others runs on and on, whether there is anybody or not
         if (exact) {
-            boolean anew = stat.pulses || stat.threat > 0; // the time of the others runs on and on, whether there is anybody or not
-            s.cooldown = anew ? counted(s.cooldown, 100) : waited(s.cooldown, 100);
+            s.cooldown = takingPart && (anew || s.stalledUntil > 0) ? s.cooldown - 100 : anew ? counted(s.cooldown, 100) : waited(s.cooldown, 100);
             s.target = stat.threat > 0 ? crowd(s, range) : nearestAttacker(s, stat.minRange, range);
             if (stat.threat > 0 && !awake(s)) {
                 return;
             }
-            if (s.cooldown > 0) {
+            if (s.cooldown > (stalled ? -stat.period : 0)) { // below zero it has waited longer than it usually does, and that counts
                 return;
             }
             if (s.target < 0) {
-                s.cooldown += anew ? 0 : stat.period;
+                s.cooldown += anew ? 0 : stalled ? 2 * stat.period : stat.period;
                 return;
             }
         } else {
@@ -1714,8 +2018,9 @@ public final class Battle {
         }
         Unit t = units.get(s.target);
         boolean far = far(centreX(s), centreY(s), t.x, t.y);
-        s.cooldown += far ? stat.period * 100 / (100 + stat.farRate) : stat.period;
-        int power = own.damage + foe.damage + (far ? stat.farDamage : 0) + (stat.kind.equals("defence") ? standard(GUARD, centreX(s), centreY(s), true) : 0);
+        int pause = !far ? stat.period : stat.farPeriod > 0 ? stat.farPeriod : stat.period * 100 / (100 + stat.farRate);
+        s.cooldown = takingPart && anew ? pause : s.cooldown + (stalled ? 2 * pause : pause);
+        int power = own.damage + foe.damage + (far ? stat.farDamage : 0) + (stat.longDamage > 0 && beyond(stat.longReach, centreX(s), centreY(s), t.x, t.y) ? stat.longDamage : 0) + (stat.kind.equals("defence") ? standard(GUARD, centreX(s), centreY(s), true) : 0);
         if (stat.surge > 0 && tick >= s.surgeAt) {
             power += stat.surge;
             s.surgeAt = tick + stat.surgeEvery;
@@ -1760,7 +2065,7 @@ public final class Battle {
     private int crowd(Structure s, int range) {
         int best = -1;
         long most = 0;
-        if (s.cooldown > 0) {
+        if (s.cooldown > (tick < s.stalledUntil ? -s.stat.period : 0)) {
             return best; // nobody asks yet
         }
         for (int i = 0; i < foes; i++) {
@@ -1835,8 +2140,12 @@ public final class Battle {
         if (watched) {
             events.add(new BattleEvent(BattleEventKind.SPRUNG, s.index, centreX(s), centreY(s), 0, 0, stat.flight, stat.splash, stat.type));
         }
-        if (caught) {
+        if (caught && d.hp == 0) { // it has some since version 11
             fell(d);
+        }
+        if (s.inside > 0 && record.unitStats.get(stat.guards.get(s.group).stat).intercepts) {
+            boolean nearer = caught && (foe < 0 || squared(centreX(s), centreY(s), d.x, d.y) < squared(centreX(s), centreY(s), units.get(foe).x, units.get(foe).y));
+            intercept(s, nearer ? DRONE : UNIT, nearer ? drones.indexOf(d) : foe);
         }
         if (stat.damage > 0) { // whatever flies is meant for the one who came near, everything else goes off where it lies
             boolean missile = stat.flight > 0 && foe >= 0;
@@ -1868,6 +2177,19 @@ public final class Battle {
         }
     }
 
+    /** Since version 11: all of them come at once, from the edge that is nearest to the one they are meant for, and see nobody else. */
+    private void intercept(Structure s, int kind, int target) {
+        int x = kind == DRONE ? drones.get(target).x : units.get(target).x;
+        int y = kind == DRONE ? drones.get(target).y : units.get(target).y;
+        int edge = record.gridSize * Grid.TILE - 1;
+        boolean across = Math.min(x, edge - x) < Math.min(y, edge - y);
+        while (s.inside > 0) {
+            letOut(s, across ? (x * 2 < edge ? 0 : edge) : x, across ? y : (y * 2 < edge ? 0 : edge));
+            units.get(units.size() - 1).targetKind = kind;
+            units.get(units.size() - 1).target = target;
+        }
+    }
+
     private void mire(int x, int y, int radius, int percent, int until) {
         Patch p = new Patch();
         p.x = x;
@@ -1889,7 +2211,11 @@ public final class Battle {
             s.flared = false;
             wave(s, true);
         }
-        if (s.gate > 0 || nearestAttacker(s, 0, stat.guardRange) < 0) {
+        if (takingPart) {
+            stream(s);
+            return;
+        }
+        if (s.gate > 0 || nearestAttacker(s, stat.guards.get(s.group), 0, stat.guardRange) < 0) {
             return;
         }
         if (!s.roused) { // they have to arm themselves first
@@ -1901,31 +2227,72 @@ public final class Battle {
         s.gate = stat.guardPeriod;
     }
 
-    private void wave(Structure s, boolean alarmed) {
+    /**
+     * Since version 11: a wave begins when somebody is near, and from then on it comes, whether he is still there or not: when its time is over, one in every step. Whoever finds no room comes
+     * as soon as there is some, and only when nobody is owed any more the building looks around for the next wave.
+     */
+    private void stream(Structure s) {
+        if (s.owed == 0 && nearestAttacker(s, s.stat.guards.get(s.group), 0, s.stat.guardRange) >= 0) {
+            s.owed = waveOf(s);
+            s.gate = s.waves == 0 ? s.stat.guardFirst : s.stat.guardPeriod;
+            return;
+        }
+        if (s.owed == 0 || s.gate > 0 || roomOf(s) <= 0) {
+            return;
+        }
+        next(s, false);
+        s.owed--;
+        if (s.owed == 0) {
+            companions(s, false);
+        }
+    }
+
+    /** How many the next wave has. Whoever is added to the first one is added once, even if a flare calls while it is under way. */
+    private static int waveOf(Structure s) {
+        return Math.max(1, s.stat.guardWave) + (s.waves == 0 && s.owed == 0 ? s.stat.guardFirstMore : 0);
+    }
+
+    private int roomOf(Structure s) {
         int room = s.stat.guardMost;
         for (int i = 0; i < units.size(); i++) {
             room -= units.get(i).house == s.index && units.get(i).alive() ? 1 : 0;
         }
+        return room;
+    }
+
+    private void wave(Structure s, boolean alarmed) {
+        int room = roomOf(s);
         if (accompanied && room <= 0) { // nobody comes, so nobody comes along
             return;
         }
-        for (int i = Math.min(room, Math.max(1, s.stat.guardWave) + (s.waves == 0 ? s.stat.guardFirstMore : 0)); i > 0; i--) {
-            comeOut(s, s.stat.guards.get(s.group).stat, alarmed);
-            units.get(units.size() - 1).house = s.index;
-            s.inside--;
-            if (s.inside <= 0) { // and round again
-                s.group = (s.group + 1) % s.stat.endless;
-                while (s.stat.guards.get(s.group).along) {
-                    for (int k = s.stat.guards.get(s.group).count; k > 0; k--) {
-                        comeOut(s, s.stat.guards.get(s.group).stat, alarmed);
-                    }
-                    s.group = (s.group + 1) % s.stat.endless;
-                }
-                s.inside = s.stat.guards.get(s.group).count;
-            }
+        for (int i = Math.min(room, waveOf(s)); i > 0; i--) {
+            next(s, alarmed);
         }
-        for (int i = s.stat.waveCount + (s.waves == 0 ? s.stat.firstCount : 0) - 1; i >= 0; i--) {
-            comeOut(s, i < s.stat.waveCount ? s.stat.waveStat : s.stat.firstStat, alarmed);
+        companions(s, alarmed);
+    }
+
+    /** The next one of those who come again and again. */
+    private void next(Structure s, boolean alarmed) {
+        comeOut(s, s.stat.guards.get(s.group).stat, alarmed);
+        units.get(units.size() - 1).house = s.index;
+        s.inside--;
+        if (s.inside <= 0) { // and round again
+            s.group = (s.group + 1) % s.stat.endless;
+            while (s.stat.guards.get(s.group).along) {
+                for (int k = s.stat.guards.get(s.group).count; k > 0; k--) {
+                    comeOut(s, s.stat.guards.get(s.group).stat, alarmed);
+                }
+                s.group = (s.group + 1) % s.stat.endless;
+            }
+            s.inside = s.stat.guards.get(s.group).count;
+        }
+    }
+
+    /** Whoever comes along with a wave, once all of it is there. */
+    private void companions(Structure s, boolean alarmed) {
+        int along = s.stat.waveCount + (s.waves % 2 == 1 ? s.stat.evenCount : 0); // the second one, the fourth and so on
+        for (int i = along + (s.waves == 0 ? s.stat.firstCount : 0) - 1; i >= 0; i--) {
+            comeOut(s, i < along ? s.stat.waveStat : s.stat.firstStat, alarmed);
         }
         s.waves++;
     }
@@ -1934,11 +2301,11 @@ public final class Battle {
     private void once(Structure s, int pace) {
         for (int i = s.stat.endless; i < s.stat.guards.size(); i++) {
             BattleRecord.GuardGroup g = s.stat.guards.get(i);
-            if (s.sent[i] >= g.count) {
+            if (s.sent[i] >= g.count || takingPart && g.role.equals("general") && tick < s.barredUntil) { // behind a barred door a general sees nobody, and his time stands still
                 continue;
             }
             if (!s.awake[i]) {
-                if (nearestAttacker(s, 0, g.reach) < 0) {
+                if (g.follows > 0 ? s.sent[i - g.follows] < s.stat.guards.get(i - g.follows).count : !g.ready && nearestAttacker(s, g, 0, g.reach) < 0) {
                     continue;
                 }
                 s.awake[i] = true;
@@ -1947,7 +2314,7 @@ public final class Battle {
                     continue;
                 }
             }
-            s.wait[i] = counted(s.wait[i], pace);
+            s.wait[i] = counted(s.wait[i], tick < s.stalledUntil && g.role.isEmpty() ? pace / 2 : pace);
             if (s.wait[i] > 0 || tick < s.barredUntil) {
                 continue;
             }
@@ -1963,7 +2330,7 @@ public final class Battle {
     /** A defender steps out of a building, wherever there is a free cell beside it. */
     private void comeOut(Structure s, int stat, boolean alarmed) {
         int door = anyDoor(s);
-        spawn(record.unitStats.get(stat), GUARD, -1, door < 0 ? centreX(s) : grid.centreX(door), door < 0 ? centreY(s) : grid.centreY(door));
+        spawn(record.unitStats.get(stat), GUARD, -1, door < 0 ? centreX(s) : grid.pointX(door), door < 0 ? centreY(s) : grid.pointY(door));
         Unit u = units.get(units.size() - 1);
         u.hp = Math.max(1, u.hp - (int) ((long) u.hp * near(s.auras, ATTACKER).weaken / 100));
         if (alarmed) {
@@ -1993,10 +2360,28 @@ public final class Battle {
                 }
             }
             if (free == 0) {
-                return -1;
+                return takingPart ? rim(s) : -1;
             }
         }
         return found;
+    }
+
+    /** Since version 11: one of the outermost cells of a building, for whoever comes out of one that is built in on all sides. */
+    private int rim(Structure s) {
+        int side = Math.max(1, s.stat.size - 1);
+        int at = pick(doors, 4 * side);
+        int along = at % side;
+        int far = s.stat.size - 1;
+        int x = at < side ? along : at < 2 * side ? far : at < 3 * side ? far - along : 0;
+        int y = at < side ? 0 : at < 2 * side ? along : at < 3 * side ? far : far - along;
+        return (s.stat.y + y) * grid.size + s.stat.x + x;
+    }
+
+    /** There is a way from this cell to where he is, or beside the wall that he is above. */
+    private boolean gets(int cell, Unit t) {
+        int goal = grid.cellAt(t.x, t.y);
+        int under = grid.wallOn(goal);
+        return grid.together(cell, goal, false) || under >= 0 && beside(structures.get(under), t.x, t.y, 1, cell, false) >= 0;
     }
 
     private void sendGuard(Structure s, int pace) {
@@ -2038,18 +2423,27 @@ public final class Battle {
         }
     }
 
-    /** The free cell beside a building that is closest to that point; -1 if there is none. */
+    /** The free cell beside a building that is closest to that point; -1 if there is none. Since version 11 it is farther away then. */
     private int door(Structure s, int px, int py) {
+        int door = beside(s, px, py, 1, -1, false);
+        for (int ring = 2; takingPart && door < 0 && ring < grid.size; ring++) {
+            door = beside(s, px, py, ring, -1, false);
+        }
+        return door;
+    }
+
+    /** The same among all cells up to so far away, but only where one gets from the last cell; from anywhere if it is -1. */
+    private int beside(Structure s, int px, int py, int ring, int from, boolean broken) {
         int door = -1;
         long best = Long.MAX_VALUE;
-        for (int y = s.stat.y - 1; y <= s.stat.y + s.stat.size; y++) {
-            for (int x = s.stat.x - 1; x <= s.stat.x + s.stat.size; x++) {
+        for (int y = s.stat.y - ring; y < s.stat.y + s.stat.size + ring; y++) {
+            for (int x = s.stat.x - ring; x < s.stat.x + s.stat.size + ring; x++) {
                 if (!grid.open(x, y)) {
                     continue;
                 }
                 int cell = y * grid.size + x;
                 long d = squared(px, py, grid.centreX(cell), grid.centreY(cell));
-                if (d < best) {
+                if (d < best && (from < 0 || grid.together(from, cell, broken))) {
                     best = d;
                     door = cell;
                 }
@@ -2065,11 +2459,17 @@ public final class Battle {
         h.from = s.index;
         h.targetKind = UNIT;
         h.target = t.id;
-        h.damage = s.stat.damage;
-        h.power = power;
+        load(h, s, power);
         h.follows = exact && !s.stat.pulses;
         h.near = s.stat.near;
         hits.add(h);
+    }
+
+    private static void load(Hit h, Structure s, int power) {
+        h.damage = s.stat.grown == 0 ? s.stat.damage : s.stat.bare;
+        h.grown = s.stat.grown;
+        h.power = power;
+        h.extra = s.shots;
     }
 
     /** Hits everybody around that point; around whoever it follows, if it follows one. */
@@ -2082,8 +2482,7 @@ public final class Battle {
         h.target = follows;
         h.x = x;
         h.y = y;
-        h.damage = s.stat.damage;
-        h.power = power;
+        load(h, s, power);
         h.splash = s.stat.splash;
         h.aims = s.stat.aims;
         h.fades = exact && s.stat.threat == 0 && !s.stat.kind.equals("trap"); // a missile and a mine strike everybody alike
@@ -2125,9 +2524,15 @@ public final class Battle {
     }
 
     private int nearestAttacker(Structure s, int min, int max) {
+        return nearestAttacker(s, null, min, max);
+    }
+
+    /** With a group of guards the nearest one for whom they come out. */
+    private int nearestAttacker(Structure s, BattleRecord.GuardGroup g, int min, int max) {
         if (exact && s.stat.farthest) {
             return farthestAttacker(s, min, max);
         }
+        String aims = g == null || g.aims.isEmpty() ? s.stat.aims : g.aims;
         long best = (long) max * max;
         long least = (long) min * min;
         boolean trap = s.stat.kind.equals("trap");
@@ -2141,12 +2546,17 @@ public final class Battle {
                 continue;
             }
             Unit u = units.get(foe[i]);
-            if (canHit(s.stat.aims, u) && !(trap && u.stat.sneaks) && (!gun || inSight(s, u, d)) && (!exact || u.alive())) { // whoever sneaks sets off no trap
+            if (canHit(aims, u) && !(trap && u.stat.sneaks) && (takingPart && g != null ? rouses(g, u) : !gun || inSight(s, u, d)) && (!exact || u.alive())) { // whoever sneaks sets off no trap
                 best = d;
                 found = foe[i];
             }
         }
         return found;
+    }
+
+    /** Since version 11: whoever comes down from the sky brings out nobody but Generals, and nobody gets up for whomever nothing can take aim at yet. Guns do not see everybody; guards do. */
+    private boolean rouses(BattleRecord.GuardGroup g, Unit u) {
+        return tick >= u.born + u.extra.unseen && (!u.stat.unheard || g.role.equals("general"));
     }
 
     private int farthestAttacker(Structure s, int min, int max) {
@@ -2164,7 +2574,7 @@ public final class Battle {
     }
 
     private static boolean canHit(String aims, Unit u) {
-        return aims.equals("all") || aims.equals("air") == u.stat.flies;
+        return !u.stat.intercepts && (aims.equals("all") || aims.contains(u.stat.hovers ? "hover" : u.stat.flies ? "air" : "ground"));
     }
 
     // ------------------------------------------------------------------ units
@@ -2220,9 +2630,23 @@ public final class Battle {
             u.gone = true;
             return;
         }
+        if (tick < u.thrownUntil) {
+            return;
+        }
+        if (u.stat.intercepts) {
+            chase(u);
+            return;
+        }
         u.cooldown = counted(u.cooldown, paceOf(u));
+        if (u.stat.cannon != null) {
+            fire(u);
+        }
         if (u.stat.plane && u.side == ATTACKER) {
             pilot(u);
+            return;
+        }
+        if (u.volley > 0) { // no call and nobody's fall ends a salvo
+            blow(u, u.volleyKind, u.volleyAt, null);
             return;
         }
         if (u.cooldown > 0 && !u.rallying) {
@@ -2245,7 +2669,7 @@ public final class Battle {
                 return;
             }
         }
-        if (reaches(u)) {
+        if ((u.targetKind == PLACE || !breaking(u)) && reaches(u)) {
             u.way = null;
             if (u.targetKind == PLACE) {
                 arrived(u);
@@ -2266,7 +2690,52 @@ public final class Battle {
             }
             return;
         }
+        if (takingPart && !u.stat.flies) {
+            march(u, speedOf(u));
+            return;
+        }
         walk(u, speedOf(u));
+    }
+
+    /** Since version 11: an interceptor flies after the one it was sent for until it is near enough for its only missile, and then home; if he has fallen before, it turns round at once. */
+    private void chase(Unit u) {
+        boolean drone = u.targetKind == DRONE;
+        if (u.leavesAt > 0) {
+            return;
+        }
+        if (drone ? !drones.get(u.target).up : !units.get(u.target).alive()) {
+            u.gone = true;
+            return;
+        }
+        int x = drone ? drones.get(u.target).x : units.get(u.target).x;
+        int y = drone ? drones.get(u.target).y : units.get(u.target).y;
+        long reach = u.stat.range + UNIT_REACH;
+        if (squared(u.x, u.y, x, y) > reach * reach) {
+            moveTowards(u, x, y, speedOf(u));
+            return;
+        }
+        blow(u, u.targetKind, u.target, null);
+        u.leavesAt = tick + steps(TURNS_MS);
+    }
+
+    /**
+     * Since version 11: what it fires beside its usual weapon has a clock of its own and reaches farther: it goes off between two other blows as well as on the way, at the wall that has
+     * been chosen or at the target.
+     */
+    private void fire(Unit u) {
+        u.cannonIn = counted(u.cannonIn, 100);
+        int kind = breaking(u) ? STRUCTURE : u.targetKind;
+        int target = breaking(u) ? u.breaks - 1 : u.target;
+        long reach = u.stat.cannon.range + (kind == UNIT ? UNIT_REACH : 0);
+        if (u.cannonIn > 0 || kind != STRUCTURE && kind != UNIT) {
+            return;
+        }
+        Unit t = kind == UNIT ? units.get(target) : null;
+        long away = t == null ? toStructure(u.x, u.y, structures.get(target)) : squared(u.x, u.y, t.x, t.y);
+        if (away <= reach * reach && (t == null ? structures.get(target).alive() : t.alive() && t.side != u.side)) {
+            u.cannonIn = (int) Math.max(100, quicker(u, u.stat.cannon.period, away >= (long) AFAR * AFAR));
+            blow(u, kind, target, u.stat.cannon);
+        }
     }
 
     /** Some look for defenders every now and then while they work on a building, and some always. */
@@ -2304,14 +2773,33 @@ public final class Battle {
         Unit t = units.get(target);
         u.targetKind = UNIT;
         u.target = target;
-        u.markX = t.x;
-        u.markY = t.y;
+        mark(u, t);
         u.fought = false;
         u.way = null;
         u.lost = false;
         if (!u.stat.heals) {
             t.hunted += blowOf(u, t);
         }
+    }
+
+    private static void mark(Unit u, Unit t) {
+        u.markX = t.x;
+        u.markY = t.y;
+        u.towardsX = t.x - u.x;
+        u.towardsY = t.y - u.y;
+    }
+
+    /** Since version 11: he is no longer where he was; whoever goes for him has to turn by 18 degrees or more to do it. */
+    private static boolean movedOn(Unit u, Unit t) {
+        if (squared(t.x, t.y, u.markX, u.markY) < (long) MOVED * MOVED) {
+            return false;
+        }
+        long ax = u.towardsX / 8; // small enough for the products
+        long ay = u.towardsY / 8;
+        long bx = (t.x - u.x) / 8;
+        long by = (t.y - u.y) / 8;
+        long dot = ax * bx + ay * by;
+        return dot < 0 || dot * dot * 400 < (ax * ax + ay * ay) * 361 * (bx * bx + by * by); // the cosine is less than 0.95
     }
 
     private boolean stands(Unit u) {
@@ -2322,10 +2810,10 @@ public final class Battle {
         if (!t.alive() || (t.side == u.side) != u.stat.heals) {
             return false;
         }
-        if (u.side == GUARD && !u.stat.heals) {
-            return true; // defenders stay behind whom they have seen
+        if (u.side == GUARD && !u.stat.heals || breaking(u)) {
+            return true; // defenders stay behind whom they have seen, and whoever is at a wall does not look where he goes
         }
-        if (u.stat.heals && t.hp >= t.stat.hp && tick % REPLAN_AFTER == 0 || squared(t.x, t.y, u.markX, u.markY) >= (long) MOVED * MOVED) {
+        if (u.stat.heals && t.hp >= t.stat.hp && tick % REPLAN_AFTER == 0 || (takingPart && !u.stat.heals ? movedOn(u, t) : squared(t.x, t.y, u.markX, u.markY) >= (long) MOVED * MOVED)) {
             return false;
         }
         long leash = (long) (rangeOf(u) + UNIT_REACH) * LEASH / 100;
@@ -2337,7 +2825,7 @@ public final class Battle {
         if (u.stat.heals) {
             patient(u);
         } else if (u.side == GUARD) {
-            if (nearestUnit(u, ATTACKER, Long.MAX_VALUE)) {
+            if (takingPart && nearestUnit(u, ATTACKER, Long.MAX_VALUE, true) || nearestUnit(u, ATTACKER, Long.MAX_VALUE, false)) {
                 aim(u, u.target);
             }
         } else if (u.stat.rams && !u.rammed && behindWalls(u)) {
@@ -2359,7 +2847,7 @@ public final class Battle {
             return -1;
         }
         int foe = nearestGuard(u, FAR, 0);
-        if (foe < 0 || u.targetKind == NOTHING) {
+        if (foe < 0 || u.targetKind != STRUCTURE) { // whoever cannot move looks again and again, also while he has somebody and no building stands any more
             return foe;
         }
         long away = squared(u.x, u.y, units.get(foe).x, units.get(foe).y) / (u.stat.prefer.equals("guards") ? 4 : 1);
@@ -2389,7 +2877,8 @@ public final class Battle {
             }
             last = best;
             before = found;
-            int[] way = grid.path(grid.cellAt(u.x, u.y), cellOf(u, structures.get(found)), found, Grid.BREAKS, false, stride(u, false));
+            int[] way = takingPart ? seek(u, cellOf(u, structures.get(found)), structures.get(found))
+                    : grid.path(grid.cellAt(u.x, u.y), cellOf(u, structures.get(found)), found, Grid.BREAKS, false, stride(u, false));
             for (int i = 0; way != null && i < way.length; i++) {
                 if (grid.wallOn(way[i]) >= 0) {
                     u.targetKind = STRUCTURE;
@@ -2453,18 +2942,19 @@ public final class Battle {
     }
 
     private boolean answers(Unit u, Unit by) {
-        return !u.stat.stolid && !u.stat.heals && !u.stat.plane && u.stat.damage > 0 && !u.rallying && canHit(u.stat.aims, by);
+        return !u.stat.stolid && !u.stat.heals && !u.stat.plane && u.stat.damage > 0 && !u.rallying && canHit(u.stat.aims, by) && !(u.stat.hovers && by.stat.hovers);
     }
 
     /** Nothing stands between two points but the building that is meant. The own people see through gates. */
     private boolean sees(int fromX, int fromY, int toX, int toY, int goal, boolean own) {
         int here = grid.cellAt(fromX, fromY);
+        int there = takingPart && goal < 0 ? grid.cellAt(toX, toY) : here; // since version 11 somebody can stand at the edge of a house
         int parts = root(squared(fromX, fromY, toX, toY)) / 250 + 1;
         for (int i = 1; i <= parts; i++) {
             int cell = grid.cellAt(fromX + (int) ((long) (toX - fromX) * i / parts), fromY + (int) ((long) (toY - fromY) * i / parts));
             int building = grid.buildingOn(cell);
             int wall = grid.wallOn(cell);
-            if (cell != here && (building >= 0 && building != goal || wall >= 0 && wall != goal && !(own && grid.gateOn(cell)))) {
+            if (cell != here && (building >= 0 && building != goal && cell != there || wall >= 0 && wall != goal && !(own && grid.gateOn(cell)))) {
                 return false;
             }
         }
@@ -2498,9 +2988,13 @@ public final class Battle {
             return;
         }
         Structure s = structures.get(u.target);
-        long reach = u.stat.bombs > 0 ? BOMBS_FROM : rangeOf(u);
+        long reach = u.stat.bombs == 0 ? rangeOf(u) : takingPart && u.stat.bombsFrom > 0 ? u.stat.bombsFrom : BOMBS_FROM;
         boolean there = u.stat.bombs > 0 ? squared(u.x, u.y, centreX(s), centreY(s)) <= reach * reach : toStructure(u.x, u.y, s) <= reach * reach;
         if (!there || (u.cooldown > 0 && u.stat.lets < 0)) {
+            if (u.stat.strip > 0 && squared(u.x, u.y, centreX(s), centreY(s)) <= (long) speed * speed) { // back too early: once more past it
+                head(u, centreX(s), centreY(s), u.stat.strafe);
+                u.past = true;
+            }
             moveTowards(u, centreX(s), centreY(s), speed);
             return;
         }
@@ -2576,8 +3070,9 @@ public final class Battle {
         castNext(record.landingCast, x, y);
         for (int i = Math.min(room, u.stat.wave) - 1; i >= 0; i--) {
             spawn(who, u.side, -1, inside(x + (i % 3 - 1) * 250), inside(y + (i / 3 % 3 - 1) * 250));
+            units.get(units.size() - 1).borne = takingPart ? near(u.auras, GUARD).damage : 0;
         }
-        landed = true;
+        landed = landed || !who.unheard;
         u.readyAt = tick + (u.stat.waveEvery + 99) / 100;
     }
 
@@ -2590,6 +3085,7 @@ public final class Battle {
         Berth b = new Berth();
         b.slot = u.slot;
         b.hp = u.hp;
+        b.since = tick;
         b.ready = Math.max(tick + steps(LANDS_MS), u.readyAt);
         berths.add(b);
     }
@@ -2617,49 +3113,87 @@ public final class Battle {
         return tick < u.boostUntil ? u.boost : 0;
     }
 
-    /** How often it strikes, in percent. */
+    /** How often it strikes, in percent. Since version 11 the time between two blows is what changes: see pause. */
     private int paceOf(Unit u) {
+        if (takingPart) {
+            return 100;
+        }
         int driven = rallied(u) || tick < u.boostUntil || tick < u.rushUntil ? u.extra.ralliedRate : 0;
         driven += (ultra(u) ? record.ultraRate : 0) + (tick < u.rushUntil ? u.rushRate : 0) + (tick < u.lastUntil ? u.extra.lastRate : 0) + (!exact || tick < u.alarmUntil ? u.alarmRate : 0);
         int pace = Math.max(LEAST_SPEED, 100 + hasteOf(u) + near(u.auras, ATTACKER).rate + near(u.auras, GUARD).rate + driven);
         return u.turnedPace == 0 ? pace : pace * 100 / u.turnedPace;
     }
 
+    /** Since version 11: what is left of so much time between two blows. What has been learned and what begins in the battle is one sum. */
+    private long quicker(Unit u, int period, boolean far) {
+        int off = near(u.auras, ATTACKER).rate + near(u.auras, GUARD).rate + (far ? u.extra.farRate : 0) + (tick < u.marchUntil ? u.extra.ralliedRate : 0) + (tick < u.lastUntil ? u.extra.lastRate : 0);
+        return by(period, -u.stat.quicker - 10 * off);
+    }
+
+    /** Since version 11: the time from this blow to the next one. A tactic, an alarm and a change of sides each take or add their part of what the sum has left. */
+    private int pause(Unit u, int period, boolean far) {
+        long time = by(quicker(u, period, far), tick < u.rushUntil && u.rushRate > 0 ? 10 * u.rushRate - 1000 : 0);
+        return (int) Math.max(100, by(by(time, tick < u.alarmUntil ? -10 * u.alarmRate : 0), 10 * u.turnedPace));
+    }
+
     private int speedOf(Unit u) {
         BattleRecord.DirectiveStat a = near(u.auras, ATTACKER);
         BattleRecord.DirectiveStat b = near(u.auras, GUARD);
+        if (takingPart) {
+            return strideOf(u, a, b);
+        }
         int percent = 100 + hasteOf(u) + (runs(u) ? ultra(u) ? record.ultraSpeed : record.rallySpeed : 0) + (tick < u.rushUntil ? u.rush : 0) + (tick < u.born + u.extra.dashFor ? u.extra.dash : 0)
                 + (tick < u.dashUntil ? u.extra.starDash : 0) + (!exact || tick < u.alarmUntil ? u.alarmSpeed : 0);
         if (u.stat.steady || a.steady || b.steady) {
             percent += Math.max(0, a.speed) + Math.max(0, b.speed);
         } else {
-            percent += a.speed + b.speed - mired(u) - (tick < u.slowedUntil ? u.slowed : 0);
+            percent += a.speed + b.speed - (int) (100 - mired(u) / (ALL / 100)) - held(u);
         }
         return u.stat.speed * Math.max(LEAST_SPEED, percent) / 100;
     }
 
-    /** By how many percent the ground holds it back. */
-    private int mired(Unit u) {
-        int worst = 0;
+    /** Since version 11: whatever changes its pace multiplies it; only what holds it back by hits is added up first. Nobody is slower than a tenth of a tile a second. */
+    private int strideOf(Unit u, BattleRecord.DirectiveStat a, BattleRecord.DirectiveStat b) {
+        boolean steady = u.stat.steady || a.steady || b.steady;
+        long pace = by(steady ? ALL : mired(u), tick < u.marchUntil ? 10 * u.march : 0);
+        pace = by(by(pace, tick < u.born + u.extra.dashFor ? 10 * u.extra.dash : 0), tick < u.dashUntil ? 10 * u.extra.starDash : 0);
+        pace = by(by(pace, tick < u.alarmUntil ? 10 * u.alarmSpeed : 0), 10 * (steady ? Math.max(0, a.speed) + Math.max(0, b.speed) : a.speed + b.speed));
+        pace = by(pace, steady ? 0 : -10 * held(u));
+        return (int) Math.max(record.tickMs / 10, u.stat.speed * pace / ALL);
+    }
+
+    /** By how many percent the blows it has taken hold it back. */
+    private int held(Unit u) {
+        return (tick < u.slowedUntil ? u.slowed : 0) + (tick < u.dazedUntil ? u.dazed : 0) + (tick < u.pinnedUntil ? u.pinnedSpeed : 0);
+    }
+
+    /** What the ground leaves of its pace, in millionths: up to version 10 only the worst that holds it back there counts, and since then everything does. */
+    private long mired(Unit u) {
+        long left = ALL;
         for (int i = 0; i < patches.size(); i++) {
             Patch p = patches.get(i);
-            if (u.side == ATTACKER && !u.stat.flies && p.percent > worst && squared(p.x, p.y, u.x, u.y) <= (long) p.radius * p.radius) {
-                worst = p.percent;
+            if (u.side == ATTACKER && !u.stat.flies && squared(p.x, p.y, u.x, u.y) <= (long) p.radius * p.radius) {
+                left = takingPart ? by(left, -10 * p.percent) : Math.min(left, by(ALL, -10 * p.percent));
             }
         }
         for (int i = 0; i < holders.size(); i++) {
             Structure s = holders.get(i);
-            if (u.side == ATTACKER && !u.stat.flies && s.stat.holds > worst && s.alive() && tick >= s.lockedUntil && squared(centreX(s), centreY(s), u.x, u.y) <= (long) s.stat.holdReach * s.stat.holdReach) {
-                worst = s.stat.holds;
+            if (u.side == ATTACKER && !u.stat.flies && s.alive() && tick >= s.lockedUntil && squared(centreX(s), centreY(s), u.x, u.y) <= (long) s.stat.holdReach * s.stat.holdReach) {
+                left = takingPart ? by(left, -10 * s.stat.holds) : Math.min(left, by(ALL, -10 * s.stat.holds));
             }
         }
-        return worst;
+        return left;
     }
 
     private int rangeOf(Unit u) {
-        int own = u.stat.gunRange > 0 && u.targetKind == UNIT ? u.stat.gunRange : u.stat.range;
+        return rangeOf(u, u.targetKind);
+    }
+
+    /** From how far away it strikes somebody or something of that kind. */
+    private int rangeOf(Unit u, int kind) {
+        int own = u.stat.gunRange > 0 && kind == UNIT ? u.stat.gunRange : u.stat.rockets != null && kind == STRUCTURE ? u.stat.rockets.range : u.stat.range;
         int range = own * Math.max(LEAST_SPEED, 100 + near(u.auras, ATTACKER).reach + near(u.auras, GUARD).reach + (rallied(u) ? u.extra.ralliedReach : 0)) / 100;
-        range = Math.max(UNIT_REACH, range + near(u.auras, ATTACKER).tiles + near(u.auras, GUARD).tiles + (rallied(u) || runs(u) ? u.extra.ralliedTiles : 0));
+        range = Math.max(UNIT_REACH, range + near(u.auras, ATTACKER).tiles + near(u.auras, GUARD).tiles + ((rallied(u) || runs(u)) && (u.apart || !takingPart) ? u.extra.ralliedTiles : 0));
         int cap = near(u.auras, GUARD).cap;
         return cap > 0 ? Math.min(range, cap) : range;
     }
@@ -2707,13 +3241,13 @@ public final class Battle {
             return;
         }
         if (u.side == GUARD) {
-            nearestUnit(u, ATTACKER, Long.MAX_VALUE);
+            nearestUnit(u, ATTACKER, Long.MAX_VALUE, false);
             return;
         }
         if (u.stat.seeks != 0 && nearestStructure(u, "", u.stat.seeks)) {
             return;
         }
-        if (u.stat.prefer.equals("any") && tick >= u.shuns && nearestUnit(u, GUARD, (long) GUARD_NOTICE * GUARD_NOTICE)) {
+        if (u.stat.prefer.equals("any") && tick >= u.shuns && nearestUnit(u, GUARD, (long) GUARD_NOTICE * GUARD_NOTICE, false)) {
             return;
         }
         if (!u.stat.prefer.equals("any") && nearestStructure(u, u.stat.prefer, 0)) {
@@ -2741,7 +3275,8 @@ public final class Battle {
         }
     }
 
-    private boolean nearestUnit(Unit u, int side, long within) {
+    /** With {@code sure} only somebody it can strike from where it is, or to whom there is a way. */
+    private boolean nearestUnit(Unit u, int side, long within, boolean sure) {
         long best = within;
         boolean found = false;
         for (int i = 0; i < units.size(); i++) {
@@ -2750,7 +3285,7 @@ public final class Battle {
                 continue;
             }
             long d = squared(u.x, u.y, t.x, t.y);
-            if (d < best) {
+            if (d < best && (!sure || meets(u, t, d))) {
                 best = d;
                 found = true;
                 u.targetKind = UNIT;
@@ -2758,6 +3293,11 @@ public final class Battle {
             }
         }
         return found;
+    }
+
+    private boolean meets(Unit u, Unit t, long squared) {
+        long reach = rangeOf(u) + UNIT_REACH;
+        return u.stat.flies || gets(grid.cellAt(u.x, u.y), t) || squared <= reach * reach && seesHim(u, t);
     }
 
     /** Of that kind and with one of these traits, if anything is said about them. */
@@ -2781,19 +3321,29 @@ public final class Battle {
     }
 
     private boolean reaches(Unit u) {
-        long reach = rangeOf(u);
         if (u.targetKind == STRUCTURE) {
-            Structure s = structures.get(u.target);
-            return toStructure(u.x, u.y, s) <= reach * reach && (!exact || !u.stat.sighted || sees(u.x, u.y, nearestX(u.x, u.y, s), nearestY(u.x, u.y, s), u.target, u.side == GUARD));
+            return touches(u, u.x, u.y, structures.get(u.target));
         }
+        long reach = rangeOf(u);
         if (u.targetKind == PLACE) {
-            reach = u.stat.heals ? Math.max(NEAR, reach) : NEAR;
+            reach = u.stat.heals && (u.stat.brings == 0 || u.rallying) ? Math.max(NEAR, reach) : NEAR; // whoever brings others flies all the way
             return squared(u.x, u.y, u.goalX, u.goalY) <= reach * reach;
         }
         Unit t = units.get(u.target);
         int hide = u.side == GUARD ? near(t.auras, ATTACKER).hide : 0;
         reach = (hide > 0 ? Math.min(reach, hide) : reach) + UNIT_REACH;
-        return squared(u.x, u.y, t.x, t.y) <= reach * reach && (!exact || !u.stat.sighted || sees(u.x, u.y, t.x, t.y, -1, u.side == GUARD));
+        return squared(u.x, u.y, t.x, t.y) <= reach * reach && seesHim(u, t);
+    }
+
+    /** From this point it could strike that building. */
+    private boolean touches(Unit u, int x, int y, Structure s) {
+        long reach = rangeOf(u, STRUCTURE);
+        return toStructure(x, y, s) <= reach * reach && (!exact || !u.stat.sighted || sees(x, y, nearestX(x, y, s), nearestY(x, y, s), s.index, u.side == GUARD));
+    }
+
+    /** Since version 11 nothing hides whoever flies above it all. */
+    private boolean seesHim(Unit u, Unit t) {
+        return !exact || !u.stat.sighted || takingPart && t.stat.flies || sees(u.x, u.y, t.x, t.y, -1, u.side == GUARD);
     }
 
     private void strike(Unit u, int kind, int target) {
@@ -2803,43 +3353,82 @@ public final class Battle {
         if (u.stat.heals && units.get(target).hp >= units.get(target).stat.hp) {
             return;
         }
+        blow(u, kind, target, kind == STRUCTURE ? u.stat.rockets : null);
+    }
+
+    /** One blow with its usual weapon, or with this one. */
+    private void blow(Unit u, int kind, int target, BattleRecord.WeaponStat arm) {
         boolean falls = exact && u.stat.bombs > 0; // straight down
-        int toX = falls ? u.x : kind == STRUCTURE ? nearestX(u.x, u.y, structures.get(target)) : units.get(target).x;
-        int toY = falls ? u.y : kind == STRUCTURE ? nearestY(u.x, u.y, structures.get(target)) : units.get(target).y;
+        int toX = falls ? u.x : kind == DRONE ? drones.get(target).x : kind == STRUCTURE ? nearestX(u.x, u.y, structures.get(target)) : units.get(target).x;
+        int toY = falls ? u.y : kind == DRONE ? drones.get(target).y : kind == STRUCTURE ? nearestY(u.x, u.y, structures.get(target)) : units.get(target).y;
         boolean far = far(u.x, u.y, toX, toY);
-        int more = Math.min(MOST_FURY, (tick - u.born) / record.furyTicks * u.extra.fury) / 10 + (far ? u.extra.farDamage : 0) + (rallied(u) ? u.extra.ralliedDamage : 0)
+        int more = Math.min(MOST_FURY, (tick - u.born) / record.furyTicks * u.extra.fury) / 10 + (far ? u.extra.farDamage : 0) + (rallied(u) ? u.extra.ralliedDamage + (u.apart ? u.extra.apartDamage : 0) : 0)
                 + (kind == UNIT && !units.get(target).stat.flies ? u.extra.hunts : 0)
-                + (ultra(u) ? record.ultraDamage : 0) + (tick < u.lastUntil ? u.extra.lastDamage : 0) + u.starred + (u.grudge + u.prize + pack(u)) / 10 + standard(u.side, u.x, u.y, true);
+                + (u.extra.longDamage > 0 && beyond(u.extra.longReach, u.x, u.y, toX, toY) ? u.extra.longDamage : 0) + u.starred + standard(u.side, u.x, u.y, true)
+                + (takingPart ? 0 : (ultra(u) ? record.ultraDamage : 0) + (tick < u.lastUntil ? u.extra.lastDamage : 0) + (u.grudge + u.prize + pack(u)) / 10);
         boolean gun = exact && u.stat.gunRange > 0 && kind == UNIT;
-        int period = gun ? u.stat.gunPeriod : u.stat.period;
-        u.cooldown += Math.max(far ? period * 100 / (100 + u.extra.farRate) : period, near(u.auras, GUARD).least * paceOf(u) / 100);
+        boolean beside = arm != null && arm == u.stat.cannon; // it has a clock of its own
+        int period = arm != null ? arm.period : gun ? u.stat.gunPeriod : u.stat.quicker == 0 ? u.stat.period : u.stat.beat;
+        int least = near(u.auras, GUARD).least * paceOf(u) / 100;
+        u.cooldown += beside || u.volley > 0 ? 0 : Math.max(takingPart ? pause(u, period, far) : far ? period * 100 / (100 + u.extra.farRate) : period, least);
         Hit h = new Hit();
-        h.due = tick + (gun ? 1 : u.stat.flight);
+        h.due = tick + (arm != null ? arm.flight : gun ? Math.max(1, u.stat.gunFlight) : u.stat.flight);
         h.side = u.side;
         h.source = u.id;
+        h.by = u.stat;
         h.targetKind = kind;
         h.target = target;
-        h.damage = u.stat.heals ? -(int) ((long) u.stat.damage * (100 + more) / 100) : u.stat.damage;
-        h.power = near(u.auras, ATTACKER).damage + near(u.auras, GUARD).damage + more + (tick < u.rushUntil ? u.rushDamage : 0) + (u.turnedDamage == 0 ? 0 : u.turnedDamage - 100);
+        boolean ram = takingPart && u.stat.rams;
+        boolean charges = ram && kind == STRUCTURE && structures.get(target).stat.kind.equals("wall");
+        int blow = arm != null ? arm.damage : charges && u.stat.charge > 0 ? u.stat.charge : u.stat.grown == 0 ? u.stat.damage : u.stat.bare;
+        h.damage = u.stat.heals ? -(int) ((long) blow * Math.max(10 * LEAST_BLOW, 1000 + u.stat.grown + 10 * more) / 1000) : blow;
+        h.grown = u.stat.grown;
+        h.power = near(u.auras, ATTACKER).damage + near(u.auras, GUARD).damage + u.borne + more + (takingPart || tick >= u.rushUntil ? 0 : u.rushDamage) + (u.turnedDamage == 0 ? 0 : u.turnedDamage - 100);
         h.extra = u.extra;
         h.x = toX;
         h.y = toY;
-        h.marks = u.stat.marks;
+        h.marks = takingPart ? 10 * u.stat.marks + u.stat.markTenths : u.stat.marks;
         h.bonusKind = u.stat.bonusKind;
         h.bonusPercent = u.stat.bonusPercent;
-        h.against = u.stat.against;
-        if (u.stat.splash > 0) {
-            h.splash = u.stat.splash;
+        h.against = ram && u.rammed ? NOTHING_MORE : arm != null && !beside ? arm.against : u.stat.against; // whoever has opened one wall has to work on the next one like everybody else
+        h.favoured = takingPart && tick < u.lastUntil ? u.extra.lastDamage : 0;
+        h.beside = beside;
+        h.rocket = arm != null && !beside;
+        int splash = arm != null ? arm.splash : u.stat.cone || u.stat.strip > 0 ? 0 : u.stat.splash;
+        if (splash > 0) {
+            h.splash = splash;
             h.targetKind = NOTHING;
+        }
+        if (takingPart && splash > 0 && !falls && h.marks == 0 && kind != DRONE) {
+            place(u, h, kind, target);
+            if (u.stat.volley > 0 && !beside) {
+                volley(u, h, kind, target);
+                toX = h.x;
+                toY = h.y;
+            }
+        }
+        if (u.stat.strip > 0) { // it goes the way the plane flies
+            place(u, h, kind, target);
+            h.coneX = h.x - u.x;
+            h.coneY = h.y - u.y;
+            h.x = u.x;
+            h.y = u.y;
         }
         if (exact) {
             h.mainKind = kind;
             h.main = target;
             h.aims = u.stat.heals ? "all" : u.stat.aims;
-            h.halves = true;
-            h.fades = u.stat.lobs;
-            h.power -= dulled(u);
-            u.fought = true;
+            boolean shells = u.stat.bombards || falls;
+            h.halves = !takingPart || shells;
+            h.fades = takingPart ? h.marks == 0 : u.stat.lobs;
+            h.alone = takingPart && !shells && h.marks == 0;
+            h.power -= takingPart ? 0 : dulled(u);
+            h.times = takingPart ? times(u) : ALL;
+            u.fought |= !beside;
+            if (charges && !u.rammed && u.stat.chargeReach > 0) {
+                hits.add(h);
+                h = spread(h, u.stat);
+            }
             u.rammed = u.rammed || kind == STRUCTURE && structures.get(target).stat.kind.equals("wall");
             if (u.stat.heals) { // and then it looks who else needs it
                 u.targetKind = NOTHING;
@@ -2847,8 +3436,73 @@ public final class Battle {
         }
         hits.add(h);
         if (watched) {
-            events.add(new BattleEvent(BattleEventKind.STRIKE, u.id, u.x, u.y, toX, toY, u.stat.flight, 0, u.stat.type));
+            events.add(new BattleEvent(BattleEventKind.STRIKE, u.id, u.x, u.y, toX, toY, h.due - tick, arm != null ? arm.splash : 0, arm != null ? arm.type : u.stat.type));
         }
+    }
+
+    /** Since version 11: a blow that bursts comes down in the middle of a house, and a shell for somebody who stands too near comes down behind him. */
+    private void place(Unit u, Hit h, int kind, int target) {
+        h.x = kind == STRUCTURE ? centreX(structures.get(target)) : units.get(target).x;
+        h.y = kind == STRUCTURE ? centreY(structures.get(target)) : units.get(target).y;
+        int far = root(squared(u.x, u.y, h.x, h.y));
+        if (far > 0 && far < u.stat.minRange) {
+            h.x += (int) ((long) (h.x - u.x) * u.stat.minRange / far);
+            h.y += (int) ((long) (h.y - u.y) * u.stat.minRange / far);
+        }
+    }
+
+    /**
+     * Since version 11: one of the rockets of a salvo. In every step one leaves, for less than a step lies between two of them, and the time to the next salvo begins with the first.
+     * All of them go where that one goes, whoever has moved since, and come down around there.
+     */
+    private static void volley(Unit u, Hit h, int kind, int target) {
+        if (u.volley == 0) {
+            u.volley = u.stat.volley;
+            u.volleyKind = kind;
+            u.volleyAt = target;
+            u.volleyX = h.x;
+            u.volleyY = h.y;
+        }
+        int i = (u.stat.volley - u.volley) % (PATTERN.length / 2) * 2;
+        h.x = u.volleyX + PATTERN[i] * u.stat.volleyWide / WHOLE;
+        h.y = u.volleyY + PATTERN[i + 1] * u.stat.volleyWide / WHOLE;
+        u.volley--;
+    }
+
+    /** The first charge on a wall goes on: after the wall itself it gets to everything around it, or to all walls there. */
+    private static Hit spread(Hit h, BattleRecord.UnitStat stat) {
+        Hit wide = new Hit();
+        wide.due = h.due;
+        wide.side = h.side;
+        wide.source = h.source;
+        wide.by = h.by;
+        wide.targetKind = NOTHING;
+        wide.x = h.x;
+        wide.y = h.y;
+        wide.damage = h.damage;
+        wide.grown = h.grown;
+        wide.power = h.power;
+        wide.times = h.times;
+        wide.against = h.against;
+        wide.favoured = h.favoured;
+        wide.extra = h.extra;
+        wide.pricked = true;
+        wide.aims = h.aims;
+        wide.splash = stat.chargeReach;
+        wide.walls = !stat.chargeAll;
+        return wide;
+    }
+
+    /** Since version 11: what multiplies its blows, whatever the sum of all percentages says. */
+    private long times(Unit u) {
+        long times = by(by(ALL, tick < u.rushUntil ? 10 * u.rushDamage : 0), 10 * u.extra.harder);
+        times = by(times, -10 * dulled(u));
+        return by(by(by(times, pack(u)), u.prize), u.grudge);
+    }
+
+    /** So many tenths of a percent more, or less. */
+    private static long by(long times, int tenths) {
+        return tenths == 0 ? times : times * Math.max(0, 1000 + tenths) / 1000;
     }
 
     /** By how many percent the irons it stands on make its blows weaker. */
@@ -2884,7 +3538,7 @@ public final class Battle {
         if (record.wallMost == 0 || slips) {
             return 0;
         }
-        int weighs = u.stat.range > AT_HAND ? record.wallRanged : record.wallMelee;
+        int weighs = (takingPart ? !u.stat.sighted : u.stat.range > AT_HAND) ? record.wallRanged : record.wallMelee;
         return u.stat.rams ? Grid.RAM : Math.max(Grid.RAM + 1, u.stat.speed * 1000 / record.tickMs * weighs * weighs);
     }
 
@@ -2971,8 +3625,7 @@ public final class Battle {
         while (speed > 0) {
             if (u.wayAt >= u.way.length) {
                 if (u.targetKind == UNIT) { // same cell or the target moved on: close in directly
-                    Unit t = units.get(u.target);
-                    moveTowards(u, t.x, t.y, speed);
+                    moveTowards(u, units.get(u.target).x, units.get(u.target).y, speed);
                 } else if (u.targetKind == PLACE) {
                     moveTowards(u, u.goalX, u.goalY, speed);
                 }
@@ -3000,6 +3653,201 @@ public final class Battle {
                 }
             }
         }
+    }
+
+    /** Since version 11: it goes for the wall on its way, and for nothing else until that or its target has fallen. */
+    private boolean breaking(Unit u) {
+        return takingPart && u.way != null && u.breaks > 0;
+    }
+
+    /**
+     * Since version 11: straight from one point of its way to the next; what is left of a step at a point is lost. The first wall on the way is what it goes for: it stops as soon as that is
+     * within reach.
+     */
+    private void march(Unit u, int speed) {
+        if (u.lost) {
+            if (u.wayRevision == gridRevision && tick - u.wayTick < steps(RESTS_MS)) {
+                return;
+            }
+            u.lost = false;
+            if (u.side == GUARD) { // perhaps there is somebody else by now
+                u.targetKind = NOTHING;
+                return;
+            }
+        }
+        if (breaking(u) && touches(u, u.x, u.y, structures.get(u.breaks - 1))) {
+            strike(u, STRUCTURE, u.breaks - 1);
+            return;
+        }
+        Unit t = u.targetKind == UNIT ? units.get(u.target) : null;
+        if (u.way != null && t != null && u.side == GUARD && movedOn(u, t)) {
+            u.way = null;
+        }
+        while (u.way != null && u.wayAt < u.way.length && u.x == u.way[u.wayAt] && u.y == u.way[u.wayAt + 1]) {
+            u.wayAt += 2;
+        }
+        if (u.way != null && u.wayAt < u.way.length) {
+            moveTowards(u, u.way[u.wayAt], u.way[u.wayAt + 1], speed);
+        } else if (u.way != null && t != null && u.breaks == 0 && free(u.x, u.y, t.x, t.y, true)) { // he is a little farther by now
+            moveTowards(u, t.x, t.y, speed);
+        } else {
+            plan(u);
+        }
+    }
+
+    /** The cells of a way for it from where it stands to that cell, or to that building: any cell of it, or whoever strikes from afar the first one from which the building is within reach. */
+    private int[] seek(Unit u, int goal, Structure s) {
+        boolean house = s != null && s.counts();
+        int manner = u.side == GUARD ? Grid.GATES : u.stat.sneaks ? Grid.SLIPS : Grid.BREAKS;
+        return grid.over(grid.cellAt(u.x, u.y), goal, house ? s.index : -1, house ? s.stat : null, house && !u.stat.sighted ? rangeOf(u, STRUCTURE) : 0, manner, stride(u, u.side == GUARD), u.stat.wide);
+    }
+
+    /** It finds a way, and goes with the next step. Whoever heals breaks no wall for somebody: then it looks for somebody else. */
+    private void plan(Unit u) {
+        Structure s = u.targetKind == STRUCTURE ? structures.get(u.target) : null;
+        int here = grid.cellAt(u.x, u.y);
+        int endX = u.goalX;
+        int endY = u.goalY;
+        if (u.targetKind == UNIT) {
+            Unit t = units.get(u.target);
+            int below = below(u, here, grid.cellAt(t.x, t.y));
+            endX = below < 0 ? t.x : grid.centreX(below);
+            endY = below < 0 ? t.y : grid.centreY(below);
+            mark(u, t);
+        }
+        int[] cells = seek(u, s == null ? grid.cellAt(endX, endY) : cellOf(u, s), s);
+        u.way = null;
+        u.wayTick = tick;
+        u.wayRevision = gridRevision;
+        u.lost = cells == null;
+        if (u.lost) {
+            return;
+        }
+        int wall = -1;
+        for (int i = 0; i < cells.length && wall < 0; i++) {
+            wall = grid.gateOn(cells[i]) && (u.side == GUARD || u.stat.sneaks) ? -1 : grid.wallOn(cells[i]);
+        }
+        if (wall >= 0 && u.stat.heals && !u.rallying) {
+            u.targetKind = NOTHING;
+            u.shuns = tick + steps(RESTS_MS);
+            return;
+        }
+        if (wall >= 0 && u.breaks != wall + 1) {
+            grid.choose(wall, 1);
+        }
+        u.breaks = wall + 1;
+        u.way = points(u, here, cells, wall < 0 ? s : structures.get(wall), endX, endY);
+        u.wayAt = 0;
+    }
+
+    /**
+     * The way as points: up to the first one from which it can strike this building, or up to that end. It is pulled straight, all points in between that lie in the open are moved a little, so
+     * that nobody walks in single file, and it is pulled straight once more.
+     */
+    private int[] points(Unit u, int here, int[] cells, Structure to, int endX, int endY) {
+        if (lineX.length < cells.length + 3) {
+            lineX = new int[cells.length + 100];
+            lineY = new int[cells.length + 100];
+        }
+        lineX[0] = u.x;
+        lineY[0] = u.y;
+        int count = 1;
+        boolean there = false;
+        for (int i = -1; i < cells.length && !there; i++) { // it may have to go to the middle of the tile it stands on
+            int cell = i < 0 ? here : cells[i];
+            if (i >= 0 && to != null && grid.wallOn(cell) == to.index) {
+                break;
+            }
+            lineX[count] = grid.pointX(cell);
+            lineY[count] = grid.pointY(cell);
+            there = to != null && touches(u, lineX[count], lineY[count], to);
+            count += i >= 0 || there ? 1 : 0;
+        }
+        if (to == null) { // the end takes the place of the last cell
+            count = Math.max(1, cells.length);
+            lineX[count] = endX;
+            lineY[count] = endY;
+            count++;
+        } else if (!there) { // right up to it
+            lineX[count] = nearestX(lineX[count - 1], lineY[count - 1], to);
+            lineY[count] = nearestY(lineX[count - 1], lineY[count - 1], to);
+            count++;
+        }
+        count = pull(count);
+        for (int i = 1; i < count - 1; i++) {
+            if (!grid.open(lineX[i] / Grid.TILE, lineY[i] / Grid.TILE)) {
+                continue;
+            }
+            int x = lineX[i] + sways.around(SWAY);
+            int y = lineY[i] + sways.around(SWAY);
+            if (free(lineX[i - 1], lineY[i - 1], x, y, false) && free(x, y, lineX[i + 1], lineY[i + 1], false)) {
+                lineX[i] = x;
+                lineY[i] = y;
+            }
+        }
+        count = pull(count);
+        int[] way = new int[2 * count - 2];
+        for (int i = 1; i < count; i++) {
+            way[2 * i - 2] = lineX[i];
+            way[2 * i - 1] = lineY[i];
+        }
+        return way;
+    }
+
+    /** Leaves out every point of the line that nobody needs, for he can go straight on to the one after it. Tells how many are left. */
+    private int pull(int count) {
+        int kept = 1;
+        int from = 0;
+        for (int i = count > 2 && open(0, count - 1) ? count : 2; i < count; i++) {
+            if (open(from, i)) {
+                continue;
+            }
+            from++;
+            while (from < i - 1 && !open(from, i)) {
+                from++;
+            }
+            lineX[kept] = lineX[from];
+            lineY[kept] = lineY[from];
+            kept++;
+        }
+        lineX[kept] = lineX[count - 1];
+        lineY[kept] = lineY[count - 1];
+        return kept + 1;
+    }
+
+    private boolean open(int from, int to) {
+        return free(lineX[from], lineY[from], lineX[to], lineY[to], true);
+    }
+
+    /** Somebody can go straight from here to there: over open ground only, or with {@code houses} false over the edges of houses as well. Nobody slips through where two walls touch. */
+    private boolean free(int fromX, int fromY, int toX, int toY, boolean houses) {
+        int cell = grid.cellAt(fromX, fromY);
+        int parts = root(squared(fromX, fromY, toX, toY)) / 250 + 1;
+        for (int i = 1; i <= parts; i++) {
+            int next = grid.cellAt(fromX + (int) ((long) (toX - fromX) * i / parts), fromY + (int) ((long) (toY - fromY) * i / parts));
+            if (next == cell) {
+                continue;
+            }
+            int across = next / grid.size * grid.size + cell % grid.size;
+            int along = cell / grid.size * grid.size + next % grid.size;
+            boolean aslant = across != cell && along != cell;
+            if (grid.wallOn(next) >= 0 || aslant && (grid.wallOn(across) >= 0 || grid.wallOn(along) >= 0) || houses && grid.buildingOn(next) >= 0) {
+                return false;
+            }
+            cell = next;
+        }
+        return true;
+    }
+
+    /** Since version 11: from where it can best strike somebody who is above a wall that it cannot get to; or -1. */
+    private int below(Unit u, int here, int goal) {
+        int under = grid.wallOn(goal);
+        if (under < 0 || grid.together(here, goal, false)) {
+            return -1;
+        }
+        Unit t = units.get(u.target);
+        int cell = beside(structures.get(under), t.x, t.y, 1, here, false);
+        return cell < 0 && u.side == ATTACKER ? beside(structures.get(under), t.x, t.y, 1, here, true) : cell;
     }
 
     /** By how much the next point of its way is moved. The last one stays where it is, and so does one beside a wall. */
@@ -3084,6 +3932,19 @@ public final class Battle {
     }
 
     private void landOne(Hit h) {
+        if (takingPart && h.by != null) {
+            if (!arrives(h)) {
+                return;
+            }
+            if (h.by.cone && !h.rocket) {
+                sweep(h);
+                return;
+            }
+            if (h.by.strip > 0) {
+                rake(h);
+                return;
+            }
+        }
         if (exact && h.splash > 0) {
             burst(h);
             return;
@@ -3140,6 +4001,103 @@ public final class Battle {
         }
     }
 
+    /**
+     * Since version 11: a blow is worth less if whoever struck is pinned down by the time it lands, and it comes down where the one it was meant for is by then. False if he has fallen:
+     * then nobody around him feels anything of it either. Only bombs, shells and what a ram has set off come down where they were sent, whatever has happened there; and all of a shell
+     * gets to whoever is aimed at by then.
+     */
+    private boolean arrives(Hit h) {
+        Unit u = units.get(h.source);
+        int pinned = tick < u.pinnedUntil ? u.pinned : 0;
+        h.times = by(h.times, -10 * pinned);
+        h.damage = h.damage < 0 ? (int) ((long) h.damage * (100 - pinned) / 100) : h.damage;
+        if (h.by.bombards) {
+            h.mainKind = breaking(u) ? STRUCTURE : u.targetKind; // for as long as somebody breaks a wall, that is the target
+            h.main = breaking(u) ? u.breaks - 1 : u.target;
+            return true;
+        }
+        if (h.main < 0 || h.by.bombs > 0) {
+            return true;
+        }
+        if (h.mainKind == DRONE) {
+            Drone d = drones.get(h.main);
+            h.x = d.x;
+            h.y = d.y;
+            return d.up;
+        }
+        if (h.mainKind == STRUCTURE) {
+            return structures.get(h.main).alive();
+        }
+        Unit t = units.get(h.main);
+        h.x = t.x;
+        h.y = t.y;
+        return t.alive();
+    }
+
+    /** Since version 11: a building gets such a blow alone, and then everybody who is near enough to whoever struck, up to an eighth of a circle to each side of whom it was meant for. */
+    private void sweep(Hit h) {
+        Unit u = units.get(h.source);
+        int x = h.x;
+        int y = h.y;
+        if (h.mainKind == STRUCTURE) {
+            Structure s = structures.get(h.main);
+            x = centreX(s);
+            y = centreY(s);
+            hitStructure(s, h);
+        }
+        scatter(h, h.x, h.y);
+        h.x = u.x;
+        h.y = u.y;
+        h.coneX = x - u.x;
+        h.coneY = y - u.y;
+        long reach = coneOf(u, h.mainKind);
+        int present = units.size(); // whoever gets out of a broken carrier is not hit by the same blow
+        for (int i = 0; i < present; i++) {
+            Unit t = units.get(i);
+            if (t.alive() && t.side != h.side && canHit(h.aims, t) && squared(h.x, h.y, t.x, t.y) < reach * reach && ahead(h, t)) {
+                hurtUnit(t, h);
+            }
+        }
+    }
+
+    /** Since version 11: a Fighter strikes a strip of ground before it. Every house that this goes over gets all of the blow once, and so does every defender beside it; walls get nothing. */
+    private void rake(Hit h) {
+        int far = root((long) h.coneX * h.coneX + (long) h.coneY * h.coneY);
+        int[] x = new int[h.by.strip / STRIP_STEP - 1];
+        int[] y = new int[x.length];
+        for (int k = 0; k < x.length; k++) {
+            long along = STRIP_FROM + (k + 1) * STRIP_STEP;
+            x[k] = h.x + (far == 0 ? 0 : (int) (h.coneX * along / far));
+            y[k] = h.y + (far == 0 ? 0 : (int) (h.coneY * along / far));
+        }
+        for (int i = 0; h.side == ATTACKER && i < structures.size(); i++) {
+            Structure s = structures.get(i);
+            boolean below = false;
+            for (int k = 0; k < x.length && !below && s.alive() && !s.stat.kind.equals("trap") && !s.stat.kind.equals("wall"); k++) {
+                below = toStructure(x[k], y[k], s) == 0;
+            }
+            if (below) {
+                hitStructure(s, h);
+            }
+        }
+        int present = units.size(); // whoever gets out of a broken carrier is not hit by the same blow
+        for (int i = 0; i < present; i++) {
+            Unit u = units.get(i);
+            boolean beside = false;
+            for (int k = 0; k < x.length && !beside && u.alive() && u.side != h.side && canHit(h.aims, u); k++) {
+                beside = squared(x[k], y[k], u.x, u.y) <= (long) STRIP_BESIDE * STRIP_BESIDE;
+            }
+            if (beside) {
+                hurtUnit(u, h);
+            }
+        }
+    }
+
+    /** So far such a blow gets: 1.3 times the range, rounded up to whole tiles, and from there on whoever has not gone another whole tile. */
+    private int coneOf(Unit u, int kind) {
+        return ((rangeOf(u, kind) * 13 + 10 * WHOLE - 1) / (10 * WHOLE) + 1) * WHOLE;
+    }
+
     /** Since version 9: a blow that bursts, or help that reaches more than one. */
     private void burst(Hit h) {
         if (h.targetKind == UNIT) {
@@ -3151,22 +4109,62 @@ public final class Battle {
             events.add(new BattleEvent(BattleEventKind.BURST, h.source, h.x, h.y, h.x, h.y, 0, h.splash, ""));
         }
         long reach = (long) h.splash * h.splash;
-        for (int i = 0; h.side == ATTACKER && !helps && i < structures.size(); i++) {
+        for (int i = 0; h.side == ATTACKER && !helps && !h.fire && i < structures.size(); i++) {
             Structure s = structures.get(i);
-            long d = toStructure(h.x, h.y, s);
-            if (s.alive() && !s.stat.kind.equals("trap") && d <= reach && shared(h, d, STRUCTURE, i)) {
+            long d = takingPart && h.fades ? squared(h.x, h.y, centreX(s), centreY(s)) : toStructure(h.x, h.y, s);
+            if (s.alive() && !s.stat.kind.equals("trap") && d <= reach && (!h.walls || s.stat.kind.equals("wall")) && (!h.alone || h.mainKind == STRUCTURE && i == h.main) && shared(h, d, STRUCTURE, i)) {
                 hitStructure(s, h);
+                if (takingPart && h.by != null && h.by.twice && s.alive() && !s.stat.kind.equals("wall")) {
+                    hitStructure(s, h);
+                }
             }
         }
+        if (h.walls) {
+            return;
+        }
+        boolean throwing = takingPart && h.from >= 0 && !structures.get(h.from).stat.kind.equals("trap");
         int present = units.size(); // whoever gets out of a broken carrier is not hit by the same blow
         for (int i = 0; i < present; i++) {
             Unit u = units.get(i);
             long d = squared(h.x, h.y, u.x, u.y);
             boolean meant = helps ? u.side == h.side && u.hp < u.stat.hp && i != h.source : u.side != h.side && canHit(h.aims, u);
-            if (u.alive() && meant && d <= reach && ahead(h, u) && shared(h, d, UNIT, i)) {
-                hurtUnit(u, h);
+            if (u.alive() && meant && d <= reach && ahead(h, u)) {
+                if (throwing) {
+                    throwBack(u, h, root(d));
+                }
+                if (shared(h, d, UNIT, i)) {
+                    hurtUnit(u, h);
+                }
             }
         }
+        for (int i = 0; h.by != null && h.by.intercepts && i < drones.size(); i++) {
+            Drone d = drones.get(i);
+            long far = squared(h.x, h.y, d.x, d.y);
+            if (d.up && d.hp > 0 && d.stat.side != h.side && far <= reach && shared(h, far, DRONE, i)) {
+                d.hp = Math.max(0, d.hp - worth(h, 0, h.power, LEAST_BLOW, ALL, true));
+                if (d.hp == 0) {
+                    fell(d);
+                }
+            }
+        }
+    }
+
+    /**
+     * Since version 11: a shell of a building throws whoever stands around it away from where it has come down, by a tile at most and the less the farther away he is, whatever is
+     * there; for a moment he does nothing, and then he looks for a new way.
+     */
+    private void throwBack(Unit u, Hit h, int far) {
+        if (u.stat.rooted || tick < u.thrownUntil) {
+            return;
+        }
+        if (far > 0) {
+            int by = Grid.TILE * Grid.TILE / (Grid.TILE + far);
+            u.x = inside(u.x + (int) ((long) (u.x - h.x) * by / far));
+            u.y = inside(u.y + (int) ((long) (u.y - h.y) * by / far));
+        }
+        u.thrownUntil = tick + 1 + steps(THROWN_MS);
+        u.way = null;
+        u.lost = false;
     }
 
     /** What gets to somebody so far away; false if it is nothing. */
@@ -3191,18 +4189,26 @@ public final class Battle {
     }
 
     /** What is left of a blow, rounded only once and at the very end: up for somebody, down for a building. */
-    private static int worth(Hit h, int traits, int percent, int least, boolean up) {
-        long top = (long) h.damage * Math.max(least, 100 + percent);
-        long parts = 100;
+    private static int worth(Hit h, int traits, int percent, int least, long times, boolean up) {
+        long best = 1;
+        long one = 1;
         for (int i = 0; i + 1 < h.against.length; i += 2) {
             if ((traits >> h.against[i] & 1) != 0) {
-                top *= h.against[i + 1];
-                parts *= 100;
+                best *= h.against[i + 1];
+                one *= 100;
             }
         }
+        best += one / 100 * h.favoured; // only if any of them fits, and once
+        long top = (long) h.damage * Math.max(10 * least, 1000 + h.grown + 10 * percent) * best;
+        long parts = 1000 * one;
         if (h.share != WHOLE) {
             top *= h.share;
             parts *= WHOLE;
+        }
+        if (times != ALL) { // in two steps, for all of it at once would be too much for a number; rounded in the same direction both times that is as if it were once
+            long rest = top % parts * times;
+            top = top / parts * times + (up ? rest + parts - 1 : rest) / parts;
+            parts = ALL;
         }
         return (int) Math.min(MOST_BLOW, (up ? top + parts - 1 : top) / parts);
     }
@@ -3213,7 +4219,9 @@ public final class Battle {
         part.side = h.side;
         part.from = h.from;
         part.damage = h.damage;
+        part.grown = h.grown;
         part.power = h.power;
+        part.extra = h.extra;
         part.splash = h.near;
         part.fades = true;
         String aims = structures.get(h.from).stat.aims;
@@ -3236,11 +4244,14 @@ public final class Battle {
         part.side = h.side;
         part.source = h.source;
         part.damage = (int) ((long) h.damage * h.extra.burst / 100);
+        part.grown = h.grown;
         part.power = h.power;
+        part.times = h.times;
         part.pricked = true;
         part.bonusKind = h.bonusKind;
         part.bonusPercent = h.bonusPercent;
         part.against = h.against;
+        part.favoured = h.favoured;
         part.extra = h.extra;
         part.share = h.share;
         long reach = (long) h.extra.burstReach * h.extra.burstReach;
@@ -3268,20 +4279,29 @@ public final class Battle {
     /** What a blow counts against somebody with these traits: every pair that fits multiplies it. */
     private static int against(Hit h, int traits) {
         long damage = h.damage;
+        boolean fits = false;
         for (int i = 0; i + 1 < h.against.length; i += 2) {
             if ((traits >> h.against[i] & 1) != 0) {
                 damage = damage * h.against[i + 1] / 100;
+                fits = true;
             }
         }
+        damage += fits ? (long) h.damage * h.favoured / 100 : 0;
         return (int) Math.max(-MOST_BLOW, Math.min(MOST_BLOW, damage));
     }
 
     private void hitStructure(Structure s, Hit h) {
+        if (s.stat.spared) {
+            return;
+        }
         int damage = s.stat.kind.equals(h.bonusKind) ? (int) ((long) h.damage * h.bonusPercent / 100) : against(h, s.stat.traits);
-        int cover = h.source < 0 ? 0 : units.get(h.source).stat.flies ? s.stat.coverPlanes : s.stat.coverGround;
-        int power = h.power + (s.stat.kind.equals("defence") ? h.extra.breach : 0) - cover - (s.stat.kind.equals("defence") ? standard(GUARD, centreX(s), centreY(s), false) : 0);
-        if (exact) {
-            lose(s, worth(h, s.stat.traits, power + (tick < s.markedUntil ? s.marked : 0) - s.stat.cover, LEAST_BLOW, false));
+        int cover = h.source < 0 ? 0 : coverFrom(units.get(h.source).stat, s.stat.coverPlanes, s.stat.coverGround);
+        int power = h.power + (s.stat.kind.equals("defence") ? h.extra.breach : 0) - cover - (takingPart || s.stat.kind.equals("defence") ? standard(GUARD, centreX(s), centreY(s), false) : 0);
+        int marked = tick < s.markedUntil ? s.marked : 0;
+        if (takingPart) {
+            lose(s, worth(h, s.stat.traits, power - s.stat.cover, LEAST_BLOW, by(h.times, marked), false));
+        } else if (exact) {
+            lose(s, worth(h, s.stat.traits, power + marked - s.stat.cover, LEAST_BLOW, ALL, false));
         } else {
             hurtStructure(s, damage, power);
         }
@@ -3292,7 +4312,10 @@ public final class Battle {
             s.marked = h.marks;
             s.markedUntil = tick + record.markTicks;
         }
-        if (s.stat.kind.equals("wall") && h.source >= 0 && !h.pricked) {
+        if (h.by != null && h.by.stallFor > 0 && !s.stat.firm && h.mainKind == STRUCTURE && s.index == h.main) {
+            s.stalledUntil = tick + h.by.stallFor;
+        }
+        if (s.stat.kind.equals("wall") && h.source >= 0 && (takingPart || !h.pricked)) {
             h.pricked = true;
             Unit u = units.get(h.source);
             int thorns = near(u.auras, GUARD).thorns;
@@ -3300,7 +4323,7 @@ public final class Battle {
                 Hit back = new Hit();
                 back.side = GUARD;
                 back.source = -1;
-                back.damage = (int) ((long) dealt(damage, h.power, LEAST_BLOW) * thorns / 100);
+                back.damage = (int) (dealt(damage, h.power + h.grown / 10, LEAST_BLOW) * h.times / ALL * thorns / 100);
                 hurtUnit(u, back);
             }
         }
@@ -3311,8 +4334,10 @@ public final class Battle {
         u.prize = Math.min(u.extra.prizeMost, u.prize + prize);
     }
 
+    /** Tactics, and up to version 8 every blow. Since version 11 no cover helps against tactics. */
     private void hurtStructure(Structure s, int damage, int power) {
-        lose(s, dealt(damage, power + (tick < s.markedUntil ? s.marked : 0) - s.stat.cover, LEAST_BLOW));
+        int marked = tick < s.markedUntil ? s.marked : 0;
+        lose(s, takingPart ? (int) (damage * by(ALL, marked) / ALL) : dealt(damage, power + marked - s.stat.cover, LEAST_BLOW));
     }
 
     private void lose(Structure s, int damage) {
@@ -3339,10 +4364,9 @@ public final class Battle {
             wallFell = true;
             callOut(centreX(s), centreY(s), record.wallAlert, 0, 0, 0);
         }
-        for (int i = 0; i < s.stat.avengers.size(); i++) {
-            BattleRecord.GuardGroup g = s.stat.avengers.get(i);
-            for (int k = 0; k < g.count; k++) {
-                spawn(record.unitStats.get(g.stat), GUARD, -1, inside(centreX(s) + (k % 5 - 2) * 400), inside(centreY(s) + (k / 5 % 3 - 1) * 400));
+        for (int i = 0; !takingPart && i < s.stat.avengers.size(); i++) {
+            for (int k = 0; k < s.stat.avengers.get(i).count; k++) {
+                rise(s, s.stat.avengers.get(i), k);
             }
         }
         if (s.counts() && tick < record.quickTicks) {
@@ -3353,17 +4377,64 @@ public final class Battle {
         }
     }
 
-    /** Whoever worked on a wall looks for something new, and generals who are still in a Castle come out. */
+    /** Whoever comes because it has fallen: not at a door, but where it stood. */
+    private void rise(Structure s, BattleRecord.GuardGroup g, int k) {
+        spawn(record.unitStats.get(g.stat), GUARD, -1, inside(centreX(s) + (k % 5 - 2) * 400), inside(centreY(s) + (k / 5 % 3 - 1) * 400));
+    }
+
+    /**
+     * Since version 11: whoever comes out of a fallen building does so one in every step. First those who had not come out of it yet, out of some buildings only generals; then those who come because
+     * it has fallen, and last whoever comes along with a general who is out. Tells whether there is still somebody, and if it is only {@code asked}, nobody moves.
+     */
+    private boolean leave(Structure s, boolean asked) {
+        for (int round = 0; round < 2; round++) {
+            for (int i = s.stat.endless; i < s.stat.guards.size(); i++) {
+                BattleRecord.GuardGroup g = s.stat.guards.get(i);
+                boolean general = g.role.equals("general");
+                boolean along = g.role.equals("retinue");
+                if (along != (round == 1) || s.sent[i] >= g.count || !(general || along || s.stat.empties)) {
+                    continue;
+                }
+                if (!asked) {
+                    comeOut(s, g.stat, false);
+                    s.sent[i]++;
+                    if (general) { // that was too late for him to come out unhurt
+                        Unit u = units.get(units.size() - 1);
+                        u.hp = Math.max(1, u.hp - (u.stat.hp * TOO_LATE + 99) / 100);
+                    }
+                }
+                return true;
+            }
+            int before = 0;
+            for (int i = 0; round == 0 && i < s.stat.avengers.size(); i++) {
+                BattleRecord.GuardGroup g = s.stat.avengers.get(i);
+                if (s.risen < before + g.count) {
+                    if (!asked) {
+                        rise(s, g, s.risen - before);
+                        s.risen++;
+                    }
+                    return true;
+                }
+                before += g.count;
+            }
+        }
+        return false;
+    }
+
+    /** Whoever worked on a wall looks for something new, and up to version 10 generals who are still in a Castle or in the Pentagon come out: see leave for how that is now. */
     private void afterFall(Structure s) {
         for (int i = 0; s.stat.kind.equals("wall") && i < units.size(); i++) {
             Unit u = units.get(i);
             if (u.breaks == s.index + 1) {
                 u.breaks = 0;
+                if (takingPart && u.way == null) { // it had turned to somebody else
+                    continue;
+                }
                 u.way = null;
                 u.targetKind = u.rallying ? u.targetKind : NOTHING;
             }
         }
-        for (int i = s.stat.endless; i < s.stat.guards.size(); i++) {
+        for (int i = s.stat.endless; !takingPart && i < s.stat.guards.size(); i++) {
             BattleRecord.GuardGroup g = s.stat.guards.get(i);
             while (g.role.equals("general") && s.sent[i] < g.count) {
                 comeOut(s, g.stat, false);
@@ -3372,21 +4443,51 @@ public final class Battle {
         }
     }
 
+    /** What covers against planes, or what covers against whoever is on the ground, and since version 11 both against Paratroopers. Neither helps against a helicopter. */
+    private int coverFrom(BattleRecord.UnitStat by, int planes, int ground) {
+        return by.hovers ? 0 : by.flies ? planes : ground + (takingPart && by.type.equals("paratrooper") ? planes : 0);
+    }
+
+    /** Whether a building has fired this that is there for nothing but defending the town, and no trap. */
+    private boolean defense(Hit h) {
+        String by = h.from < 0 ? "core" : structures.get(h.from).stat.kind;
+        return !by.equals("core") && !by.equals("trap");
+    }
+
     /** By how many percent this blow hurts it less. */
     private int covered(Unit u, Hit h) {
         BattleRecord.ExtraStat e = u.extra;
-        int cover = (h.source >= 0 ? u.stat.coverUnits : u.stat.coverGuns) + e.cover + (u.moves ? e.coverMoving : e.coverStill) + (tick < u.born + e.safe ? PROTECTED : 0) + (tick < u.shelterUntil ? u.shelter : 0)
-                + (ultra(u) ? record.ultraCover : 0) + standard(u.side, u.x, u.y, false);
+        int cover = (h.source >= 0 ? u.stat.coverUnits : takingPart && !defense(h) ? 0 : u.stat.coverGuns) + e.cover + (u.moves ? e.coverMoving : e.coverStill) + standard(u.side, u.x, u.y, false)
+                + (takingPart ? 0 : (tick < u.born + e.safe ? PROTECTED : 0) + (tick < u.shelterUntil ? u.shelter : 0) + (ultra(u) ? record.ultraCover : 0));
         if (h.source >= 0) {
-            return cover + (units.get(h.source).stat.flies ? e.coverPlanes : e.coverGround);
+            return cover + coverFrom(units.get(h.source).stat, e.coverPlanes, e.coverGround);
         }
         if (h.from < 0) {
             return cover;
         }
         BattleRecord.StructureStat by = structures.get(h.from).stat;
-        boolean tower = by.type.equals("tower") || by.type.equals("ballistatower") || by.type.equals("snipertower");
+        boolean tower = by.type.equals("tower") || !takingPart && (by.type.equals("ballistatower") || by.type.equals("snipertower"));
         return cover + (by.kind.equals("trap") ? e.coverTraps : 0) + (by.type.equals("sambattery") ? e.coverSam : 0) + (by.type.equals("airdefense") ? e.coverAir : 0)
                 + (tower ? e.coverTowers : 0);
+    }
+
+    /** Since version 11: what gets through to him of any blow, whatever else covers against it: he is under protection, or made to stand such shots. Some of them are made for him. */
+    private long spared(Unit u, Hit h) {
+        int least = Math.max(ultra(u) ? record.ultraCover : 0, tick < u.shelterUntil ? u.shelter : tick < u.born + u.extra.safe ? PROTECTED : 0);
+        long times = by(h.times, -10 * least);
+        if (h.source >= 0 && units.get(h.source).stat.rides) {
+            times = by(times, -10 * u.stat.sparedRiders);
+        }
+        for (int i = 0; h.from >= 0 && i + 1 < u.stat.spared.length; i += 2) {
+            if ((structures.get(h.from).stat.traits >> u.stat.spared[i] & 1) != 0) {
+                times = by(times, -10 * u.stat.spared[i + 1]);
+            }
+        }
+        int[] harder = h.from >= 0 ? structures.get(h.from).stat.harder : NOTHING_MORE;
+        for (int i = 0; i + 1 < harder.length; i += 2) {
+            times = (u.stat.traits >> harder[i] & 1) != 0 ? by(times, harder[i + 1]) : times;
+        }
+        return h.source < 0 || units.get(h.source).stat.flies ? times : by(times, -10 * u.stat.sparedGround);
     }
 
     private void hurtUnit(Unit u, Hit h) {
@@ -3396,8 +4497,10 @@ public final class Battle {
             return;
         }
         int damage;
-        if (exact && h.damage > 0) {
-            damage = worth(h, u.stat.traits, h.power - covered(u, h), ultra(u) ? LEAST_ULTRA : LEAST_BLOW, true);
+        if (takingPart && h.damage > 0) {
+            damage = worth(h, u.stat.traits, h.fire ? 0 : h.power - covered(u, h), LEAST_BLOW, spared(u, h), true);
+        } else if (exact && h.damage > 0) {
+            damage = worth(h, u.stat.traits, h.power - covered(u, h), ultra(u) ? LEAST_ULTRA : LEAST_BLOW, ALL, true);
         } else {
             damage = blow > 0 ? dealt(blow, h.power - covered(u, h), ultra(u) ? LEAST_ULTRA : LEAST_BLOW) : -mended(u, -(exact ? (int) ((long) blow * h.share / WHOLE) : blow));
         }
@@ -3416,9 +4519,17 @@ public final class Battle {
         if (u.extra.grudge > 0 && damage > 0) {
             u.grudge = Math.min(u.extra.grudgeMost, u.grudge + u.extra.grudge);
         }
-        if (h.extra.slows > 0 && damage > 0) {
+        if (h.extra.slows > 0 && damage > 0 && h.from >= 0) {
+            u.dazed = h.extra.slows;
+            u.dazedUntil = tick + h.extra.slowsFor;
+        } else if (h.extra.slows > 0 && damage > 0 && !h.beside) {
             u.slowed = h.extra.slows;
             u.slowedUntil = tick + h.extra.slowsFor;
+        }
+        if (h.by != null && h.by.pinFor > 0 && !h.beside && tick - u.born >= u.stat.firm) {
+            u.pinned = h.by.pinDamage;
+            u.pinnedSpeed = h.by.pinSpeed;
+            u.pinnedUntil = tick + h.by.pinFor;
         }
         if (watched) {
             events.add(new BattleEvent(!u.alive() ? BattleEventKind.UNIT_DOWN : damage < 0 ? BattleEventKind.UNIT_MENDED : BattleEventKind.UNIT_HIT, u.id, u.x, u.y, 0, 0, 0, damage, u.stat.type));
@@ -3432,6 +4543,9 @@ public final class Battle {
             }
             for (int i = 0; i < u.extra.heirs; i++) {
                 spawn(record.unitStats.get(u.extra.heir), u.side, -1, inside(u.x + (i % 3 - 1) * 250), inside(u.y + (i / 3 % 3 - 1) * 250));
+            }
+            if (u.extra.blast > 0) {
+                explode(u);
             }
             if (!u.stat.leaves) { // whoever sits in a plane falls with it
                 unload(u);
@@ -3451,6 +4565,20 @@ public final class Battle {
             u.target = h.source;
             u.way = null;
         }
+    }
+
+    /** What is left of him goes off with the next step, and only troops feel it. */
+    private void explode(Unit u) {
+        Hit h = new Hit();
+        h.due = tick + 1;
+        h.side = u.side;
+        h.targetKind = NOTHING;
+        h.x = u.x;
+        h.y = u.y;
+        h.damage = u.extra.blast;
+        h.splash = u.extra.blastReach;
+        h.fire = true;
+        hits.add(h);
     }
 
     // ------------------------------------------------------------------ end and result
@@ -3508,7 +4636,7 @@ public final class Battle {
             }
         }
         for (int i = 0; i < tacticsLeft.length; i++) {
-            if (tacticsLeft[i] > 0) {
+            if (tacticsLeft[i] > 0 && record.tactics.get(i).by < 0) { // what only a general can do ends with him
                 return true;
             }
         }
@@ -3558,16 +4686,26 @@ public final class Battle {
         return exact ? s.taken[k] : s.stat.loot[k] * (s.stat.hp - s.hp) / s.stat.hp;
     }
 
+    /** Nothing that defends the town is left. Since version 11 somebody looks whenever a building falls, so where nothing defends it one of them has to. */
+    private boolean defencesDown() {
+        boolean fallen = !takingPart;
+        for (int i = 0; i < structures.size(); i++) {
+            Structure s = structures.get(i);
+            if (s.alive() && (takingPart ? s.stat.defends : s.stat.kind.equals("defence"))) {
+                return false;
+            }
+            fallen |= !s.alive() && s.counts();
+        }
+        return fallen;
+    }
+
     public BattleResult result() {
         BattleResult r = new BattleResult();
         r.ticks = tick;
         r.percent = percent();
-        r.defencesDown = true;
+        r.defencesDown = defencesDown();
         for (int i = 0; i < structures.size(); i++) {
             Structure s = structures.get(i);
-            if (s.stat.kind.equals("defence") && s.alive()) {
-                r.defencesDown = false;
-            }
             for (int k = 0; k < 3; k++) { // partial success pays: loot follows the damage done
                 r.loot[k] += taken(s, k);
             }
@@ -3588,11 +4726,14 @@ public final class Battle {
                 r.returning[u.slot]++;
             }
             if (u.stat.general) {
-                r.leaders[u.slot] = (int) (100L * u.hp / u.stat.hp);
+                r.leaders[u.slot] = left(u);
             }
         }
         for (int i = 0; i < berths.size(); i++) { // on their way home
             r.returning[berths.get(i).slot] += berths.get(i).back ? 0 : 1;
+        }
+        for (int i = 0; takingPart && i < r.returning.length; i++) { // a plane that an ally has sent is used up once it has flown
+            r.returning[i] = record.army.get(i).guest ? Math.min(r.returning[i], fresh[i]) : r.returning[i];
         }
         for (int i = 0; i < drones.size(); i++) {
             r.flown = r.flown || record.simVersion >= BattleRecord.TRAINED_GENERALS && drones.get(i).house < 0 && drones.get(i).readyAt > 0;
@@ -3636,10 +4777,15 @@ public final class Battle {
         for (int i = 0; i < units.size(); i++) {
             Unit u = units.get(i);
             if (u.slot < 0 && u.stat == who) {
-                return (int) (100L * u.hp / u.stat.hp);
+                return left(u);
             }
         }
         return 100;
+    }
+
+    /** What he has left of his hitpoints, in percent. Since version 11 somebody who lacks less than one of them is not hurt. */
+    private int left(Unit u) {
+        return takingPart && 100L * u.hp > 99L * u.stat.hp ? 100 : (int) (100L * u.hp / u.stat.hp);
     }
 
     /** How many of the attackers have fallen. */
@@ -3671,6 +4817,11 @@ public final class Battle {
             }
         }
         return count;
+    }
+
+    /** So many of this row have been on the field and come home from it. Only the server asks for it, so the other language does without. */
+    public int survivors(int slot, BattleResult result) {
+        return result.returning[slot] - (flown(record.unitStats.get(record.army.get(slot).stat)) ? fresh[slot] : armyLeft[slot]);
     }
 
     // ------------------------------------------------------------------ arithmetic
@@ -3765,7 +4916,7 @@ public final class Battle {
         mix(ended ? 1 : 0);
         mix(gridRevision);
         mix(scatter.state());
-        mix(rallyAt * 2L + (quickFall ? 1 : 0));
+        mix(rallyAt[0] * 2L + (quickFall ? 1 : 0));
         for (int i = 0; i < structures.size(); i++) {
             Structure s = structures.get(i);
             mix(s.hp);
@@ -3779,6 +4930,9 @@ public final class Battle {
             mixAura(s.auras[1]);
             if (grid.crowd(i) > 0) {
                 mix(grid.crowd(i));
+            }
+            if (s.stalledUntil > 0) {
+                mix(s.stalledUntil);
             }
             if (s.barredUntil + s.alarmRate + s.alarmSpeed + s.surgeAt + s.armedAt > 0 || s.harmless) { // none of them in older records
                 mix(s.barredUntil * 100000L + s.surgeAt);
@@ -3801,6 +4955,18 @@ public final class Battle {
                 mix(u.ralliedUntil);
             }
             mix(u.slowedUntil * 1000L + u.slowed * 2 + (u.breathed ? 1 : 0));
+            if (u.dazedUntil > 0) {
+                mix(u.dazedUntil * 1000L + u.dazed);
+            }
+            if (u.pinnedUntil > 0) {
+                mix(u.pinnedUntil * 1000000L + u.pinned * 1000L + u.pinnedSpeed);
+            }
+            if (u.thrownUntil > 0) {
+                mix(u.thrownUntil);
+            }
+            if (u.borne != 0) {
+                mix(u.borne);
+            }
             if (u.shelterUntil + u.rushUntil + u.leavesAt + u.runsUntil + u.turnedDamage > 0) { // none of them in older records
                 mix(u.shelterUntil * 1000L + u.shelter);
                 mix(u.rushUntil * 1000L + u.rush);
@@ -3836,6 +5002,9 @@ public final class Battle {
             mix(d.rests * 100000L + d.beat);
             mix(d.turn * 100000L + d.left);
             mix(d.readyAt * 100000L + d.waits);
+            if (d.hp > 0) {
+                mix(d.hp);
+            }
         }
         for (int i = 0; i < hits.size(); i++) {
             Hit h = hits.get(i);
@@ -3846,6 +5015,13 @@ public final class Battle {
             mix(h.source * 100000L + h.from);
             mix(h.x);
             mix(h.y);
+            if (takingPart) {
+                mix(h.times);
+                mix(h.grown * 4L + (h.walls ? 2 : 0) + (h.fire ? 1 : 0));
+                if (h.favoured > 0) {
+                    mix(h.favoured);
+                }
+            }
         }
         for (int i = 0; i < markers.size(); i++) {
             mix(markers.get(i).detachment * 1000L + markers.get(i).sent);
@@ -3870,10 +5046,21 @@ public final class Battle {
         mix(sways.state());
         mix(danger * 100000L + rescued * 100L + rescueIn);
         mix(idle * 4L + (landed ? 2 : 0) + (begun ? 1 : 0));
+        for (int i = 1; i < rallyAt.length; i++) {
+            mix(rallyAt[i]);
+        }
+        for (int i = 0; i < tacticsReady.length; i++) {
+            if (record.tactics.get(i).by >= 0) {
+                mix(tacticsReady[i]);
+            }
+        }
         for (int i = 0; i < berths.size(); i++) {
             Berth b = berths.get(i);
             mix(b.hp * 1000L + b.slot);
             mix(b.ready * 2L + (b.back ? 1 : 0));
+            if (takingPart) {
+                mix(b.since);
+            }
         }
         for (int i = 0; i < structures.size(); i++) {
             Structure s = structures.get(i);
@@ -3881,8 +5068,14 @@ public final class Battle {
             for (int k = s.stat.endless; k < s.sent.length; k++) {
                 mix(s.sent[k] * 100000L + s.wait[k]);
             }
+            if (s.risen > 0) {
+                mix(s.risen);
+            }
             if (s.stat.guardMost > 0 || s.stat.threat > 0) {
                 mix(s.waves * 4L + (s.flared ? 2 : 0) + (s.roused ? 1 : 0));
+                if (s.owed > 0) {
+                    mix(s.owed);
+                }
             }
         }
         for (int i = 0; i < units.size(); i++) {
@@ -3892,9 +5085,30 @@ public final class Battle {
             }
             mix(u.swayX * 100000L + u.swayY);
             mix(u.restsUntil * 1000L + u.looksIn * 8L + (u.fought ? 4 : 0) + (u.answered ? 2 : 0) + (u.rammed ? 1 : 0));
+            if (takingPart) {
+                mix(u.towardsX * 100000L + u.towardsY);
+                mix(u.way == null || u.wayAt >= u.way.length ? -1 : u.way[u.wayAt] * 100000L + u.way[u.wayAt + 1]);
+            }
             mix(u.markX * 100000L + u.markY);
+            if (u.apart) {
+                mix(u.id);
+            }
             if (u.alarmUntil > 0) {
                 mix(u.alarmUntil);
+            }
+            if (takingPart && u.marchUntil + u.rushRate + u.cannonIn > 0) {
+                mix(u.marchUntil * 1000L + u.march);
+                mix(u.cannonIn * 1000L + u.rushRate);
+            }
+            if (u.volley > 0) {
+                mix(u.volleyX * 100000L + u.volleyY);
+                mix((u.volleyAt * 1000L + u.volley) * 4L + u.volleyKind);
+            }
+            if (u.art != null) {
+                mix(u.artAt);
+            }
+            if (u.brought > 0) {
+                mix(u.brought);
             }
             if (u.stat.plane) {
                 mix(u.headX * 100000L + u.headY);

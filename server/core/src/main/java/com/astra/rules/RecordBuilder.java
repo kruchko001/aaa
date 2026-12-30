@@ -7,15 +7,19 @@ import com.astra.content.Content.CastDef;
 import com.astra.content.Content.TacticDef;
 import com.astra.content.Content.DirectiveDef;
 import com.astra.content.Content.KindDef;
+import com.astra.content.Content.OutpostDef;
 import com.astra.content.Content.PlacedDef;
 import com.astra.content.Content.SpecialDef;
 import com.astra.content.Content.UnitDef;
 import com.astra.content.Content.UnitLevel;
 import com.astra.sim.BattleRecord;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.SplittableRandom;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 /** Freezes everything a battle needs. Only the server builds records; clients receive them. */
 public final class RecordBuilder {
@@ -35,12 +39,16 @@ public final class RecordBuilder {
         public List<Host> allies = new ArrayList<>();
         // for the defender
         public Growth.Shield shield = new Growth.Shield();
-        /** What the artifacts of the attacker take off the other side, see Museum. */
+        /** What the artifacts of the attacker take off the other side, in tenths, see Museum. */
         TreeMap<String, Integer> foes = new TreeMap<>();
         /** Defenders come out faster, and more of them. */
         public int pace;
         public int more;
         public List<Host> hosts = new ArrayList<>();
+        /** A general is in the Castle and well, though he may not come out: see VillageRules.led. */
+        public boolean led;
+        /** Where everything stands. */
+        List<PlacedDef> town = new ArrayList<>();
         /** The plots that belong to the town; elsewhere attackers have a harder way. Empty if nobody knows. */
         public List<Integer> land = new ArrayList<>();
 
@@ -49,6 +57,10 @@ public final class RecordBuilder {
             shield.guns += s.guns;
             shield.guard += s.guard;
             shield.watch = s.watch;
+            shield.close.addAll(s.close);
+            shield.fits.addAll(s.fits);
+            shield.roads = Math.max(shield.roads, s.roads);
+            shield.gunners = Math.max(shield.gunners, s.gunners);
             s.parts.forEach((kind, amount) -> shield.parts.merge(kind, amount, Integer::sum));
             s.grown.forEach((kind, amount) -> shield.grown.merge(kind, amount, Integer::sum));
             return this;
@@ -67,6 +79,7 @@ public final class RecordBuilder {
             e.shield.strength = a.perk(defenderLevel, "warStrength");
             e.shield.guns = e.shield.strength;
             e.shield.guard = a.perk(defenderLevel, "warGuard");
+            e.shield.parts.put("troops", a.perk(defenderLevel, "warArms")); // some of the defenders were troops before
             e.pace = a.perk(defenderLevel, "warPace");
             e.more = a.perk(defenderLevel, "warMore");
             return e;
@@ -74,12 +87,22 @@ public final class RecordBuilder {
     }
 
     private static final String CORE = "towncenter";
-    /** What the flames of a commander do to whoever they hit: so many percent slower. Astra's own number. */
-    private static final int MIRE = 30;
     private static final String RESISTS = "resistant_to_damage_spells";
+    /** Whatever can be struck and has to fall. The Museum, the Council Chambers, the Dock, the Alliance Gate and the Embassy are no such buildings. */
+    private static final String TARGET = "building";
+    /** Every defense, the Stronghold, the Castle, and the Colosseum once it is finished: all of them have to fall before an army comes home. */
+    private static final String DEFENDS = "attack_goal_defensive";
+    /** The word for buildings that defend the town in whatever way. */
+    private static final String DEFENSIVE = "defensive";
     public static final String GENERAL = "general";
+    /** Whoever comes along with a general of a town. */
+    private static final String RETINUE = "retinue";
     public static final String COMMANDER = "commander";
     public static final String DONATED = "donated";
+    /** In the place of a detachment: allies have sent them. */
+    private static final int SENT = -1;
+    /** The kin of all mercenaries, in the armies of the Camp as well as in those of an event. */
+    private static final String HIRED = "mercenaries";
 
     /** Somebody who fights without being part of an army or of a building: who, how strong, and out of which building they come. */
     public static final class Host {
@@ -95,6 +118,10 @@ public final class RecordBuilder {
         public int hp;
         public int damage;
         public String nation = "";
+        /** See TacticDef. */
+        public boolean apart;
+        /** What only this general can do in a battle: the id of the tactic, empty for nothing. */
+        public String art = "";
     }
 
     /** By how much somebody is better than others of the same kind: tenths of a percent, if nothing else is said. */
@@ -106,15 +133,21 @@ public final class RecordBuilder {
         int reach;
         int splash;
         int bonus;
+        /** More damage against defenders on foot. */
+        int outfights;
         /** Tenths of a tile more. */
         int farther;
         int wider;
-        /** What the Barracks adds, before anything else counts. */
+        /** What the Barracks adds: hitpoints that nothing makes more, and damage to which everything else is added. */
         int plusHp;
         int plusDamage;
+        /** See TacticDef. */
+        boolean apart;
         /** In percent. */
         int coverUnits;
         int coverGuns;
+        int sparedRiders;
+        /** In tenths. */
         int marks;
         /** So many more ride along inside, and what makes those stronger. */
         int cargo;
@@ -122,29 +155,42 @@ public final class RecordBuilder {
         /** So many others get out with them, and what makes those stronger. */
         int escort;
         Power escorts;
-        /** What else munitions do, null if nothing; and whether nobody can turn or slow them. */
+        /** What else munitions do, null if nothing; and for how many steps after they have come nobody can make them change sides, or pin them down. */
         BattleRecord.ExtraStat extra;
         /** Around a defending commander everybody takes so many percent less. */
         int standard;
-        /** So many come when it has fallen, and so many percent less time from one time to the next when it lets others out. */
+        /** So many come when it has fallen, and what makes those stronger; so many percent and so many milliseconds less until it can let others out, or fly, again; and so many more at a time, and altogether. */
         int heirs;
+        Power heir;
         int waves;
+        int sooner;
+        int wave;
         int room;
-        boolean loyal;
-        boolean steady;
-
-        static Power of(int arms) {
-            Power p = new Power();
-            p.hp = 10 * arms;
-            p.damage = 10 * arms;
-            return p;
-        }
+        /** So much more room for whoever gets down from it, and so much farther away. */
+        int brings;
+        int drops;
+        /** So many more rockets in a salvo. */
+        int volley;
+        boolean overWalls;
+        int loyal;
+        int firm;
+        /** So many percent of the damage of his level goes off when he falls. */
+        int explosion;
 
         /** Whoever has just come out is hard to hurt for so many steps. */
         void protect(int steps) {
             if (steps > 0) {
                 extra = extra == null ? new BattleRecord.ExtraStat() : extra;
                 extra.safe = steps;
+            }
+        }
+
+        /** Whoever has just come out is so many percent faster for so many steps. */
+        void rush(int percent, int steps) {
+            if (percent > 0) {
+                extra = extra == null ? new BattleRecord.ExtraStat() : extra;
+                extra.dash = percent;
+                extra.dashFor = steps;
             }
         }
     }
@@ -181,19 +227,43 @@ public final class RecordBuilder {
     private static final String ATTACK = "attack";
 
     /** Who comes out of a building that has no guards of its own, once somebody has learned how to call them. */
-    private static final Map<String, String> MILITIA = Map.ofEntries(Map.entry("towncenter", "defender"), Map.entry("barracks", "defender"), Map.entry("blacksmith", "defender"),
-            Map.entry("waracademy", "stabledefender"), Map.entry("factory", "bunkerdefender"), Map.entry("mercenarycamp", "bunkerdefender"), Map.entry("stronghold", "bunkerdefender"),
-            Map.entry("redoubt", "specops"), Map.entry(Laws.PARLIAMENT, "stabledefender"), Map.entry("house", "bunkerdefender"), Map.entry("caravan", "bunkerdefender"), Map.entry("castle", "bunkerdefender"), Map.entry("colosseum", "defender"), Map.entry("burjalarab", "defender"));
+    private static final Map<String, String> MILITIA = Map.ofEntries(Map.entry("towncenter", "defender"), Map.entry("stronghold", "bunkerdefender"),
+            Map.entry("colosseum", "defender"), Map.entry("burjalarab", "defender"));
+    /** Whoever comes only when one of these has fallen. Out of a Blacksmith come those whom only its nation has. */
+    private static final Map<String, String> RESISTANCE = Map.of("barracks", "defender", "waracademy", "stabledefender", "factory", "bunkertank", "mercenarycamp", "campdefender", "redoubt", "machinegun");
+    /** Whoever comes out of another building is as good as the best of these makes them, whether somebody works on it or not. */
+    private static final Map<String, String> TRAINED = Map.of("defender", "garrison", "stabledefender", "stables", "bunkertank", "bunker");
+    /** How good the nation's own are where no Command Post teaches them. */
+    private static final int UNTAUGHT = 3;
+    /** Those who come out of a House are never worse than this, and no better without a Command Post. */
+    private static final int LEAST_MILITIA = 2;
+    private static final String HOUSE = "house";
+    private static final String MILITIAMAN = "postarcher";
+    private static final String CARAVAN = "caravan";
+    private static final String CARAVAN_GUARD = "bunkerdefender";
     private static final List<String> STARS = List.of("star:damage:1", "star:mends:2", "star:sends:3", "star:speed");
+    /** The units that only one nation has are called so, and then by the kind of troops whose place they take. */
+    private static final String POSTED = "post";
     /** A Host with this role comes only when the building has fallen. */
     public static final String AVENGER = "avenger";
-    private static final String PEACEKEEPERS = "h-unitednationspeacekeeper";
+    /** The wonder out of which a coalition comes. */
+    private static final String SPHERE = "unisphere";
     private static final String RESERVES = "stabledefender";
-    /** The general whose art of war can be learned. */
-    private static final String ARTIST = "suntzu";
-    private static final String GUNNER = "machinegun";
+    private static final String PARLIAMENT_GUARD = "defender";
+    /** Marks of defenders. */
+    private static final String ON_FOOT = "defender_infantry";
+    private static final String MOUNTED = "defender_cavalry";
+    /** Those who attack. Some of them can also defend: whom allies have sent, an army of the Stronghold, Spartans, a Sword Saint, a Decoy Soldier. */
+    private static final String TROOP = "troop";
+    /** Every Soldier, those of the Stronghold too: what makes Soldiers strike more often means all of them. */
+    private static final String SOLDIER = "soldier";
+    /** However many bonuses there are: the first wave takes two seconds, and there are ten from one to the next. */
+    private static final int FIRST_WAVE_MS = 2000;
+    private static final int NEXT_WAVE_MS = 10000;
+    /** Nor does a vehicle let its troops out more often than that. */
+    private static final int LET_OUT_MS = 3000;
+    private static final String GUNNER = Growth.GUNNER;
     private static final String PILOT = "paratrooper";
-    private static final String DECOY = "decoysoldier";
     /** One gunner comes along with up to so many defenders of a building, and one decoy with up to so many. */
     private static final int PER_GUNNER = 3;
     private static final int PER_DECOY = 5;
@@ -201,6 +271,12 @@ public final class RecordBuilder {
     private static final int BURST_REACH = 1200;
     private static final int SLOWED_MS = 2000;
     private static final int DASH_MS = 5000;
+    /** Skills: how long a shot slows somebody, how far around it a tank explodes, and from how many tiles away some do more damage. */
+    private static final int DAZED_MS = 1000;
+    private static final int EXPLOSION_REACH = 2000;
+    private static final int[] LONG_SHOTS = {4, 10};
+    /** So long defenders are faster who have just come out. */
+    private static final int RUSH_MS = 10000;
     private static final int FURY_MS = 5000;
     /** Whoever a building keeps down by learned means stays slow so long. */
     private static final int SUPPRESSED_MS = 4000;
@@ -208,8 +284,6 @@ public final class RecordBuilder {
     private static final int TENTH = 100;
     /** Whatever only hits one of them by nature hits everybody within a tile once it is told to. */
     private static final int BLASTS = 1000;
-    /** Nothing slows anybody by more than this, in percent. */
-    private static final int SLOWEST = 80;
 
     /** Sources that have no walls of their own to shoot from: how far they look, and how fast they send. */
     /** In the first age a battle may last so many times as long, and nobody shows how long it has lasted. */
@@ -219,6 +293,8 @@ public final class RecordBuilder {
     private static final int HIRED_DANGER = 2;
     /** A plane wakes a Missile Silo sooner than its room says. */
     private static final int PLANE_DANGER = 15;
+    /** When one of these falls, whoever is still inside comes out. */
+    private static final List<String> EMPTIES = List.of("stronghold", "burjalarab");
     /** They cannot see whoever sneaks. */
     private static final List<String> BLIND = List.of("catapult", "tower", "ballistatower", "snipertower", "castle", "parliament", "stronghold", "airdefense", "towncenter");
 
@@ -230,45 +306,53 @@ public final class RecordBuilder {
         this.rules = rules;
     }
 
-    /** The other side as it stands now. Buildings on their first job are not there yet, and traps that have gone off do nothing. */
+    /** The other side as it stands now. Traps that have gone off do nothing, and ruins on which nobody works are not there. */
     public static List<PlacedDef> layoutOf(Village v) {
         List<PlacedDef> layout = new ArrayList<>();
         for (Village.Building b : v.buildings) {
-            if (b.level > 0 && !b.sprung) {
-                PlacedDef p = new PlacedDef();
-                p.type = b.type;
-                p.level = b.level;
-                p.x = b.x;
-                p.y = b.y;
-                p.turn = b.turn;
-                p.busy = b.job != null;
+            if ((b.level > 0 || b.job != null) && !b.sprung) {
+                layout.add(placed(b, b.x, b.y, b.turn));
+            }
+        }
+        return layout;
+    }
+
+    /** The same for a Strike: traps are set again, and what defends the town does so even while somebody works on it. */
+    public List<PlacedDef> copyOf(Village v) {
+        List<PlacedDef> layout = new ArrayList<>();
+        for (Village.Building b : v.buildings) {
+            if (b.level > 0 || b.job != null) {
+                PlacedDef p = placed(b, b.x, b.y, b.turn);
+                BuildingDef def = content.building(b.type);
+                if (def.traits.contains(DEFENSIVE) || def.is("trap")) {
+                    p.busy = false;
+                    p.begun = false;
+                }
                 layout.add(p);
             }
         }
         return layout;
     }
 
-    /** The same for a Strike: traps are set again, and what is being upgraded shoots all the same. */
-    public static List<PlacedDef> copyOf(Village v) {
-        List<PlacedDef> layout = new ArrayList<>();
-        for (Village.Building b : v.buildings) {
-            if (b.level > 0) {
-                PlacedDef p = new PlacedDef();
-                p.type = b.type;
-                p.level = b.level;
-                p.x = b.x;
-                p.y = b.y;
-                p.turn = b.turn;
-                layout.add(p);
-            }
-        }
-        return layout;
+    /** What is put up for the first time counts as level 1, but only a fifth of it is there. */
+    private static PlacedDef placed(Village.Building b, int x, int y, int turn) {
+        PlacedDef p = new PlacedDef();
+        p.type = b.type;
+        p.level = Math.max(1, b.level);
+        p.x = x;
+        p.y = y;
+        p.turn = turn;
+        p.busy = b.job != null;
+        p.begun = b.level == 0;
+        return p;
     }
 
     /** What can be taken from a town. */
     public static final class Booty {
         /** It lies in the stores. */
         public Map<String, Long> stores = new TreeMap<>();
+        /** What each store holds of a resource, with all that cannot be taken: by its first tile. Without it there is no more than what can be taken. */
+        public Map<String, Map<Integer, Long>> lies = new TreeMap<>();
         /** It waits where it was made: by the first tile of the building, counted row by row over the ground. */
         public Map<Integer, Long> outside = new TreeMap<>();
         /** It was won in a war and is still in the Command Post. */
@@ -305,32 +389,32 @@ public final class RecordBuilder {
         r.wallMost = content.rules.wallMost;
         r.starShares = content.rules.starShares.stream().mapToInt(Integer::intValue).toArray();
         r.quickTicks = more(ticks(content.rules.quickSeconds * 1000), rules.growth.tenths(attacker, "battle:quicker", edge.war)) + ticks(attacker, "battle:quick", edge.war);
-        r.rallyPause = ticks((content.rules.rallySeconds - rules.gift(attacker, VillageRules.SOONER) - rules.growth.sum(attacker, "rally:seconds", edge.war)) * 1000);
+        int calls = rules.growth.tenths(attacker, "rally", edge.war) + 10 * edge.rally;
+        int sooner = rules.gift(attacker, VillageRules.SOONER) + rules.growth.sum(attacker, "rally:seconds", edge.war);
+        r.rallyPause = rallyPause(calls, sooner);
         int stays = rules.gift(attacker, VillageRules.STAYS);
         int longer = rules.growth.tenths(attacker, "rally:longer", edge.war);
         r.rallyFor = ticks(more(content.rules.rallyMs, longer));
         r.ultraFor = ticks(more(content.rules.ultraMs, longer));
-        r.ultraSpeed = content.rules.ultraSpeed + rules.growth.sum(attacker, "rally:speed", edge.war);
+        r.ultraSpeed = content.rules.ultraSpeed;
         r.ultraCover = content.rules.ultraCover;
         r.ultraDamage = content.rules.ultraDamage;
         r.ultraRate = content.rules.ultraRate;
         r.disarms = rules.growth.sum(attacker, "disarms", edge.war) > 0;
         r.stellar = STARS.stream().anyMatch(kind -> rules.growth.sum(attacker, kind, edge.war) > 0);
         r.rallyStays = stays == 0 ? 0 : ticks(stays * 1000);
-        r.rallySpeed = content.rules.rallySpeed + rules.growth.sum(attacker, "rally:speed", edge.war);
-        r.markTicks = less(more(ticks(content.rules.markSeconds * 1000), rules.growth.tenths(attacker, "scan:time", edge.war)), edge.shield.of("foe:scan"));
+        r.rallySpeed = content.rules.rallySpeed;
+        r.markTicks = less(ticks(content.rules.markSeconds * 1000), edge.shield.of("foe:scan") - rules.growth.tenths(attacker, "scan:time", edge.war));
         r.mendTicks = ticks(1000);
         r.furyTicks = ticks(FURY_MS);
         r.attackerNation = attacker.nation;
         r.defenderNation = nation;
         for (KindDef k : content.growth.kinds) {
             if (k.id.startsWith(FOE) && k.side.equals(ATTACK)) {
-                edge.foes.put(k.id.substring(FOE_LETTERS), rules.growth.sum(attacker, k.id, edge.war));
+                edge.foes.put(k.id.substring(FOE_LETTERS), rules.growth.tenths(attacker, k.id, edge.war));
             }
         }
         int arms = edge.arms + (edge.war ? rules.laws.sum(attacker, "warArms") : 0);
-        int calls = rules.growth.sum(attacker, "rally", edge.war);
-        int sooner = 0;
         for (Command.Levy one : rules.command.army(attacker)) {
             UnitDef u = content.unit(one.item);
             if (u == null) {
@@ -338,64 +422,86 @@ public final class RecordBuilder {
                 continue;
             }
             int level = u.general ? attacker.generals.get(u.id).level : u.commander ? attacker.commanders.get(u.id) : attacker.unitLevel(u.id);
-            Power power = power(u, attacker, edge, arms, "");
-            int stat = enlist(r, u, level, attacker.nation, power, edge, one.count, false, one.detachment);
+            Power power = power(u, attacker, edge, arms, one.detachment > 0);
             Village.Detachment d = one.detachment == 0 ? null : rules.command.detachment(attacker, attacker.loadout, one.detachment - 1);
-            int rank = d == null ? 0 : attacker.commanders.getOrDefault(d.leader, 0);
-            if (d != null) { // what is said of its troops holds without a commander as well
-                follow(r, stat, d.leader, rank, new Lead(rules.growth, attacker, one.detachment, edge.war));
-                sooner = Math.max(sooner, rules.command.buff(d.leader, rank, "detachment:rallysooner"));
+            String leader = d == null ? u.id : d.leader;
+            int rank = d == null ? 0 : attacker.commanders.getOrDefault(leader, 0);
+            if (d != null) { // it has a rally of its own
+                int own = rules.growth.sum(attacker, "rally:seconds:" + one.detachment, edge.war) + rules.command.buff(leader, rank, "detachment:rallysooner");
+                r.rallyPauses = Arrays.copyOf(r.rallyPauses, Math.max(r.rallyPauses.length, one.detachment));
+                r.rallyPauses[one.detachment - 1] = rallyPause(calls, sooner + own);
             }
-            bonds(r, stat, u, attacker, one.detachment, d != null && d.leader.equals(u.id), edge);
+            // what is said of the troops of a detachment holds without a commander as well, and what a commander can do alone holds beside the detachments too
+            lead(power, leader, rank, leader.equals(u.id) ? level : 0, d == null ? new Lead() : new Lead(rules.growth, attacker, one.detachment, edge.war));
+            int stat = enlist(r, u, level, attacker.nation, power, edge, one.count, false, one.detachment);
+            follow(r, stat, leader, rank);
+            bonds(r, stat, u, attacker, one.detachment, d != null && leader.equals(u.id), edge);
+            TacticDef art = u.general ? artOf(attacker, u.id, edge.war) : null;
+            if (art != null) {
+                BattleRecord.TacticSlot does = art(r, art, u.artAt(level), attacker.nation, power(content.unit(art.also), attacker, edge, arms, false), edge);
+                bonds(r, does.also, content.unit(art.also), attacker, 0, false, edge);
+                does.by = r.army.size() - 1;
+                r.tactics.add(does);
+            }
         }
         lend(r, layoutEra(layout), attacker, edge);
-        r.rallyPause = Math.max(1, percent(r.rallyPause - (sooner == 0 ? 0 : ticks(1000 * sooner)), left(calls + edge.rally)));
-        for (Village.Guest g : attacker.guests) { // they fight as they were taught at home
+        for (Village.Guest g : attacker.guests) { // what he has learned about his own troops is good for theirs too, only the laws of the front are not for them
             UnitDef u = content.unit(g.unit);
-            Power power = Power.of(arms);
-            power.damage += u.heals ? 10 * edge.healing : 0;
-            enlist(r, u, g.level, "", power, edge, g.count, true, 0);
-            r.army.get(r.army.size() - 1).from = g.from;
+            Power power = power(u, attacker, edge, arms, true);
+            power.speed += u.plane ? 0 : rules.growth.tenths(attacker, "speed:loose", edge.war);
+            int stat = enlist(r, u, g.level, g.nation, power, edge, g.count, true, 0);
+            r.army.getLast().from = g.from;
+            r.army.getLast().nation = g.nation;
+            bonds(r, stat, u, attacker, SENT, false, edge);
         }
         for (Host h : edge.allies) {
-            enlist(r, content.unit(h.unit), h.level, "", power(h, arms), edge, h.count, true, 0);
+            UnitDef u = content.unit(h.unit);
+            int stat = enlist(r, u, h.level, "", with(h, power(u, attacker, edge, arms + h.arms, false)), edge, h.count, true, 0);
+            bonds(r, stat, u, attacker, 0, false, edge);
         }
         List<Integer> roads = new ArrayList<>();
-        for (PlacedDef p : layout) { // roads are there to be seen; trees and mines have nothing to do with a battle
+        List<BuildingLevel> levels = new ArrayList<>();
+        int sheltered = edge.shield.sheltered(Math.max(rules.land.sheltered(layout), edge.shield.roads)); // a War Base has none of its own
+        TreeSet<Integer> linked = rules.land.network(layout).buildings;
+        edge.town = layout;
+        for (int i = 0; i < layout.size(); i++) { // roads are there to be seen; trees and mines have nothing to do with a battle
+            PlacedDef p = layout.get(i);
             BuildingDef def = content.building(p.type);
             if (def.is(Land.ROAD)) {
                 roads.add(p.y * r.gridSize + p.x);
                 r.paved = p.level;
-            } else if (!def.is(Land.YARD)) {
-                r.structures.add(structure(r, p, r.structures.size() + 1, edge));
+            } else if (!def.is(Land.YARD) && !(p.busy && def.is("trap"))) { // a trap somebody works on does not go off
+                r.structures.add(structure(r, p, r.structures.size() + 1, sheltered, edge, p.linked || linked.contains(i)));
+                levels.add(p.begun ? new BuildingLevel() : levelOf(p)); // nothing lies in a store that is not finished
             }
         }
         if (!edge.land.isEmpty()) {
             r.land = edge.land.stream().mapToInt(Integer::intValue).toArray();
             r.plot = content.rules.plotSize;
             r.margin = content.rules.margin;
+            r.woods = content.rules.closedLand.stream().mapToInt(Integer::intValue).toArray();
         }
         for (Host h : edge.hosts) { // whoever a coalition sends does not live here
             if (h.from.equals(Goods.EMBASSY)) {
                 BattleRecord.GuardGroup g = new BattleRecord.GuardGroup();
-                g.stat = weakened(r, content.unit(h.unit), h.level, h.nation, power(h, 0), 0, frail(edge));
+                UnitDef u = content.unit(h.unit);
+                g.stat = weakened(r, u, h.level, h.nation, with(h, watching(u, edge.shield, 10 * h.arms)), frail(edge));
                 g.count = h.count;
                 r.rescuers.add(g);
             }
         }
         r.roads = roads.stream().mapToInt(Integer::intValue).toArray();
-        int sheltered = rules.land.sheltered(layout);
-        for (BattleRecord.StructureStat s : r.structures) {
-            s.hp += content.building(s.type).category.equals("core") ? sheltered : 0;
-        }
         List<Command.Duty> taken = rules.command.duties(attacker, Command.AWAY);
         int factory = rules.best(attacker, Command.DRONES);
         if (factory > 0 && attacker.fuelled && !taken.isEmpty()) {
             r.drones.add(drone(attacker, factory, taken, edge.war));
         }
         watchOver(r, edge.shield);
-        spreadLoot(r, booty.stores);
+        spreadLoot(r, levels, booty);
         for (BattleRecord.StructureStat s : r.structures) {
+            if (s.begun) {
+                continue;
+            }
             String made = content.building(s.type).at(s.level).produces;
             for (int k = 0; k < content.resources.size(); k++) {
                 s.loot[k] += content.resources.get(k).id.equals(made) ? booty.outside.getOrDefault(s.y * r.gridSize + s.x, 0L) : 0;
@@ -410,7 +516,17 @@ public final class RecordBuilder {
         return r;
     }
 
-    /** What some laws and coalitions of the attacker do in the middle of a battle for this one of his army, and for whoever rides along. */
+    /** Steps between two rallies: so many tenths of a percent less, rounded to whole seconds, and then so many seconds less; but never less than all percentages together may leave. */
+    private int rallyPause(int tenths, int sooner) {
+        int usual = content.rules.rallySeconds;
+        int whole = (int) Math.rint(usual * (1000 - tenths) / 1000.0);
+        return ticks(Math.max(1000 * (whole - sooner), 10 * usual * (100 - Growth.MOST_OFF)));
+    }
+
+    /**
+     * What some laws and coalitions of the attacker do in the middle of a battle for this one, and for whoever rides along: for his army and for everybody else who
+     * fights for him. {@code detachment}: its number, 0 for troops in none, SENT for those of allies.
+     */
     private void bonds(BattleRecord r, int stat, UnitDef u, Village v, int detachment, boolean leads, Edge edge) {
         Content.BondsDef b = content.rules.bonds;
         boolean war = edge.war;
@@ -423,18 +539,18 @@ public final class RecordBuilder {
             e.lastFor = e.lastMends + e.lastDamage + e.lastRate == 0 ? 0 : ticks(b.lastMs);
             e.rallyMends = has.applyAsInt("rallied:mends:" + detachment);
             e.rallyMendsFor = e.rallyMends == 0 ? 0 : ticks(b.lastMs);
-            e.ralliedDamage = has.applyAsInt("rallied:damage:" + detachment);
+            e.apartDamage = has.applyAsInt("rallied:damage:" + detachment);
             e.ralliedTiles = TENTH * rules.growth.tenths(v, "rallied:tiles:" + detachment, war);
             if (leads) {
                 e.starDamage = has.applyAsInt("star:damage:" + detachment);
                 e.starMends = has.applyAsInt("star:mends:" + detachment);
                 e.starCount = has.applyAsInt("star:sends:" + detachment);
             }
-        } else if (!u.flies) {
+        } else if (detachment == 0 && !u.called) {
             e.starDash = has.applyAsInt("star:speed");
             e.starDashFor = e.starDash == 0 ? 0 : ticks(b.starMs);
         }
-        if (!u.flies && has.applyAsInt("ward") > 0) {
+        if (has.applyAsInt("ward") > 0) {
             e.wardEvery = ticks(b.wardMs);
             e.wardMost = b.wardMost;
         }
@@ -456,20 +572,22 @@ public final class RecordBuilder {
             e.standardDamage = has.applyAsInt("standard:damage");
             e.standardReach = e.standardDamage == 0 ? 0 : b.standardReach;
         }
-        int faster = detachment > 0 || u.flies ? 0 : rules.growth.tenths(v, "speed:loose", war);
-        boolean any = e.lastFor + e.rallyMends + e.ralliedDamage + e.ralliedTiles + e.starDamage + e.starMends + e.starCount + e.starDash + e.wardEvery + e.pack + e.grudge + e.prize + e.standardReach > 0;
-        if (!any && faster == 0) {
+        if (e.lastFor + e.rallyMends + e.apartDamage + e.ralliedTiles + e.starDamage + e.starMends + e.starCount + e.starDash + e.wardEvery + e.pack + e.grudge + e.prize + e.standardReach == 0) {
             return;
         }
         if (e.starCount > 0) {
             UnitDef who = content.unit(b.starUnit);
-            e.starStat = add(r, who, Math.max(1, v.unitLevel(who.id)), v.nation, power(who, v, edge, edge.arms, ""), edge);
+            e.starStat = add(r, who, Math.max(1, v.unitLevel(who.id)), v.nation, power(who, v, edge, edge.arms, false), edge);
+            bonds(r, e.starStat, who, v, 0, false, edge);
         }
         for (int i : party(r, stat)) { // whoever rides along belongs to it
             BattleRecord.UnitStat s = r.unitStats.get(i);
-            s.speed = more(s.speed, faster);
-            if (any) {
-                bind(s, e, i == stat);
+            bind(s, e, i == stat);
+            if (content.unit(s.type).plane) { // two of them are for whoever is on the ground, also for those who have just jumped out of a plane
+                s.extra.starDash = 0;
+                s.extra.starDashFor = 0;
+                s.extra.wardEvery = 0;
+                s.extra.wardMost = 0;
             }
         }
     }
@@ -483,7 +601,7 @@ public final class RecordBuilder {
         s.extra.lastFor = e.lastFor;
         s.extra.rallyMends = e.rallyMends;
         s.extra.rallyMendsFor = e.rallyMendsFor;
-        s.extra.ralliedDamage += e.ralliedDamage;
+        s.extra.apartDamage = e.apartDamage;
         s.extra.ralliedTiles += e.ralliedTiles;
         s.extra.starDash = e.starDash;
         s.extra.starDashFor = e.starDashFor;
@@ -508,12 +626,11 @@ public final class RecordBuilder {
         }
     }
 
-    /** The age of a town, told by its Town Center. */
+    /** The age of a town: the level of its Town Center. */
     private int layoutEra(List<PlacedDef> layout) {
         int era = 1;
         for (PlacedDef p : layout) {
-            BuildingDef def = content.building(p.type);
-            era = def.category.equals("core") ? Math.max(era, def.at(p.level).era) : era;
+            era = content.building(p.type).category.equals("core") ? Math.max(era, p.level) : era;
         }
         return era;
     }
@@ -529,8 +646,9 @@ public final class RecordBuilder {
         int raiders = rules.growth.sum(attacker, "raiders", edge.war);
         if (raiders > 0) {
             UnitDef u = content.unit(content.rules.bonds.raiderUnit);
-            r.raiders = add(r, u, Math.max(1, attacker.unitLevel(u.id)), attacker.nation, power(u, attacker, edge, edge.arms, ""), edge);
+            r.raiders = add(r, u, Math.max(1, attacker.unitLevel(u.id)), attacker.nation, power(u, attacker, edge, edge.arms, false), edge);
             r.raidersCount = raiders;
+            bonds(r, r.raiders, u, attacker, 0, false, edge);
         }
     }
 
@@ -547,15 +665,15 @@ public final class RecordBuilder {
         }
         if (!u.lets.isEmpty()) {
             s.lets = add(r, content.unit(u.lets), u.letsAt(level), nation, power.crew == null ? power : power.crew, edge);
-            s.wave = u.wave;
+            s.wave = u.wave + power.wave;
             s.waveMost = u.waveMost + power.room;
             s.waveFirst = u.waveFirstAt(level) == 0 ? 0 : ticks(u.waveFirstAt(level));
-            s.waveEvery = beat(u.waveMs, left(power.waves));
+            s.waveEvery = wave(u.waveMs, left(power.waves), power.sooner, u.flies ? percent(u.waveMs, left(Growth.MOST_OFF)) : LET_OUT_MS);
             s.waveReach = u.waveReach;
         }
         if (power.heirs > 0) {
             UnitDef heir = content.unit(content.rules.bonds.heirUnit);
-            s.extra.heir = add(r, heir, heir.top(u.at(level).era), nation, new Power(), edge);
+            s.extra.heir = add(r, heir, heir.top(u.at(level).era), nation, power.heir, edge);
             s.extra.heirs = power.heirs;
         }
         if (power.escort > 0) {
@@ -600,23 +718,32 @@ public final class RecordBuilder {
         return slot.stat;
     }
 
-    /** What a commander does for whoever is in the detachment, and alone, with what the town has learned about detachments in tenths. A factor of its own. */
-    private void follow(BattleRecord r, int stat, String leader, int rank, Lead more) {
-        for (int i : party(r, stat)) { // whoever rides along belongs to it
+    /**
+     * By how much a commander makes whoever is in the detachment stronger, or himself, with what the town has learned about detachments. Whoever rides along belongs to it.
+     * {@code rank} is the level of the commander in front of the detachment: 0 without one, or behind a general. {@code self} is the leader's own level, 0 for everybody else.
+     */
+    private void lead(Power p, String leader, int rank, int self, Lead more) {
+        p.hp += 10 * buff(leader, rank, self, "hp") + more.hp + (self > 0 ? more.ownHp : rank > 0 ? more.ledHp : 0);
+        p.damage += 10 * buff(leader, rank, self, "damage") + more.damage + (self > 0 ? more.ownDamage : rank > 0 ? more.ledDamage : 0);
+        p.quick += 10 * buff(leader, rank, self, "rate") + more.quick;
+        if (p.crew != null) {
+            lead(p.crew, leader, rank, 0, more);
+        }
+    }
+
+    /** What else a commander does for them. */
+    private void follow(BattleRecord r, int stat, String leader, int rank) {
+        for (int i : party(r, stat)) {
             BattleRecord.UnitStat s = r.unitStats.get(i);
-            boolean self = s.type.equals(leader);
-            s.hp = more(s.hp, 10 * buff(leader, rank, self, "hp") + more.hp + (self ? more.ownHp : 0));
-            s.damage = more(s.damage, 10 * buff(leader, rank, self, "damage") + more.damage + (self ? more.ownDamage : 0));
-            s.period = Math.max(100, s.period * 1000 / (1000 + 10 * buff(leader, rank, self, "rate") + more.quick));
+            int self = s.type.equals(leader) ? s.level : 0;
             s.speed = percent(s.speed, 100 + buff(leader, rank, self, "speed"));
-            s.coverUnits += buff(leader, rank, self, "coverunits");
-            s.coverGuns += buff(leader, rank, self, "coverguns");
+            s.sparedGround += buff(leader, rank, self, "coverunits");
+            int guns = buff(leader, rank, self, "coverguns");
+            s.spared = guns == 0 ? s.spared : new int[] {content.traits.indexOf("defensive"), guns + (s.spared.length == 0 ? 0 : s.spared[1])};
             s.steady |= buff(leader, rank, self, "steady") > 0;
-            s.range += self ? 1000 * buff(leader, rank, true, "reach") : 0;
-            if (self && buff(leader, rank, true, "mire") > 0) {
-                s.extra = s.extra == null ? new BattleRecord.ExtraStat() : s.extra;
-                s.extra.slows = Math.max(s.extra.slows, MIRE);
-                s.extra.slowsFor = ticks(SLOWED_MS);
+            s.firm = buff(leader, rank, self, "firm") > 0 ? Integer.MAX_VALUE : s.firm;
+            if (s.cannon != null) {
+                s.cannon.range += 1000 * buff(leader, rank, self, "reach");
             }
         }
     }
@@ -628,20 +755,25 @@ public final class RecordBuilder {
         private int quick;
         private int ownHp;
         private int ownDamage;
+        /** Only for whoever follows a commander. */
+        private int ledHp;
+        private int ledDamage;
 
         Lead() {}
 
         Lead(Growth growth, Village owner, int number, boolean war) {
-            hp = growth.tenths(owner, "hp:detachment", war) + growth.tenths(owner, "hp:detachment:" + number, war);
-            damage = growth.tenths(owner, "damage:detachment", war) + growth.tenths(owner, "damage:detachment:" + number, war);
+            hp = growth.tenths(owner, "hp:detachment:" + number, war);
+            damage = growth.tenths(owner, "damage:detachment:" + number, war);
+            ledHp = growth.tenths(owner, "hp:detachment", war);
+            ledDamage = growth.tenths(owner, "damage:detachment", war);
             quick = growth.tenths(owner, "quick:detachment:" + number, war);
             ownHp = growth.tenths(owner, "hp:leader:" + number, war);
             ownDamage = growth.tenths(owner, "damage:leader:" + number, war);
         }
     }
 
-    private int buff(String leader, int rank, boolean self, String kind) {
-        return rules.command.buff(leader, rank, "detachment:" + kind) + (self ? rules.command.buff(leader, rank, "own:" + kind) : 0);
+    private int buff(String leader, int rank, int self, String kind) {
+        return rules.command.buff(leader, rank, "detachment:" + kind) + rules.command.buff(leader, self, "own:" + kind);
     }
 
     // ------------------------------------------------------------------ drones
@@ -650,7 +782,8 @@ public final class RecordBuilder {
         BattleRecord.DroneStat d = drone(0, level, duties);
         d.radius = more(d.radius, rules.growth.tenths(attacker, "drone:reach", war)) + TENTH * rules.growth.tenths(attacker, "drone:tiles", war);
         d.speed = more(d.speed, rules.growth.tenths(attacker, "drone:speed", war));
-        d.gap = less(d.gap, rules.growth.tenths(attacker, "drone:gap", war));
+        d.pause = Math.max(1, d.pause - ticks(attacker, "drone:again", war));
+        d.hp = content.drones.hp.get(Math.min(level, content.drones.hp.size()) - 1);
         return d;
     }
 
@@ -704,7 +837,7 @@ public final class RecordBuilder {
         BattleRecord.StructureStat house = null;
         BattleRecord.StructureStat core = null;
         for (BattleRecord.StructureStat s : r.structures) {
-            house = s.type.equals(Command.DRONES) ? s : house;
+            house = s.type.equals(Command.DRONES) && !s.begun ? s : house;
             core = s.kind.equals("core") ? s : core;
         }
         if (house == null) {
@@ -721,10 +854,17 @@ public final class RecordBuilder {
         r.drones.add(d);
     }
 
-    private BattleRecord.StructureStat structure(BattleRecord r, PlacedDef p, int id, Edge edge) {
+    private BuildingLevel levelOf(PlacedDef p) {
+        OutpostDef outpost = content.outpost(p.outpost);
+        return outpost == null ? content.building(p.type).at(p.level) : outpost.has;
+    }
+
+    /** {@code sheltered}: what the roads add to the hitpoints of the Town Center. {@code linked}: a road leads from there to this building. */
+    private BattleRecord.StructureStat structure(BattleRecord r, PlacedDef p, int id, int sheltered, Edge edge, boolean linked) {
         BuildingDef def = content.building(p.type);
-        BuildingLevel lv = def.at(p.level);
-        Growth.Shield shield = edge.shield;
+        OutpostDef outpost = content.outpost(p.outpost);
+        BuildingLevel lv = levelOf(p);
+        Growth.Shield shield = edge.shield.over(content, p, edge.town, linked);
         int part = shield.of(Growth.partOf(def));
         BattleRecord.StructureStat s = new BattleRecord.StructureStat();
         s.id = id;
@@ -738,18 +878,30 @@ public final class RecordBuilder {
             s.court |= def.covers(p.turn, i % def.size, i / def.size) ? 0 : 1 << i;
         }
         s.size = def.size;
-        int foe = edge.foes.getOrDefault(Growth.partOf(def), 0);
-        s.hp = percent(more(def.hpAt(p.level, r.era), shield.solid(def)), left(foe + weaker(edge, "strength:", def)));
-        // every Town Center has a gun, but only some know how to fire it
-        int cannon = def.id.equals(Laws.PARLIAMENT) ? 100 + shield.of("parliament:cannon") / 10 : def.category.equals("core") ? shield.of(VillageRules.CANNON) / 10 : 100;
-        s.traits = traits(def.traits);
-        s.resists = def.traits.contains(RESISTS);
-        s.damage = percent(more(percent(lv.damage, cannon), shield.sharp(def)), left(foe + weaker(edge, "guns:", def)));
+        long base = outpost == null ? def.hpAt(p.begun ? 0 : p.level, r.era) : lv.hp;
+        long hp = base * (1000 + shield.solid(def) - weaker(edge, "strength:", def)) / 1000 + (def.category.equals("core") ? sheltered : 0);
+        s.hp = (int) Math.max(hp, base * left(Growth.MOST_OFF) / 100);
+        // every Town Center and every Parliament has a gun, but only some know how to fire it
+        int cannon = def.id.equals(Laws.PARLIAMENT) ? shield.of("parliament:cannon") > 0 ? 100 : 0 : def.category.equals("core") ? shield.of(VillageRules.CANNON) / 10 : 100;
+        List<String> words = outpost == null ? def.traits : outpost.traits;
+        s.traits = traits(words);
+        s.defends = def.traits.contains(DEFENDS) && (!def.category.equals("wonder") || p.level >= def.levels.size() && !p.busy);
+        s.resists = words.contains(RESISTS);
+        s.spared = !def.is("trap") && !def.is("wall") && !words.contains(TARGET);
+        int grown = shield.sharp(def) - weaker(edge, "guns:", def);
+        int blow = percent(lv.damage + (led(def, edge) ? lv.led : 0), cannon);
+        s.damage = less(blow, -grown);
         s.busy = p.busy;
-        if (p.busy && !def.is("trap")) { // nobody shoots from a building site
+        s.begun = p.begun;
+        if (p.busy) { // nobody shoots from a building site
             s.damage = 0;
         }
-        s.period = beat(Math.max(content.rules.tickMs, lv.periodMs - 100 * shield.about("sooner:", def)) * 1000 / (1000 + shield.about("quick:", def)) * 100 / left(weaker(edge, "quick:", def)), 100);
+        s.bare = s.damage == 0 ? 0 : blow;
+        s.grown = s.damage == 0 ? 0 : grown;
+        int quick = shield.about("quick:", def) - weaker(edge, "quick:", def);
+        s.period = shots(lv, quick, shield.about("sooner:", def));
+        int farther = shield.about("farquick:", def);
+        s.farPeriod = farther == 0 ? 0 : shots(lv, quick + farther, shield.about("sooner:", def));
         s.range = lv.range == 0 ? 0 : more(lv.range, shield.about("reach:", def)) + TENTH * shield.about("farther:", def);
         s.minRange = lv.minRange;
         s.flight = lv.flightMs == 0 ? 0 : ticks(lv.flightMs);
@@ -757,91 +909,206 @@ public final class RecordBuilder {
         s.splash = lv.splash == 0 ? 0 : more(lv.splash, shield.about("splash:", def)) + TENTH * shield.about("wider:", def);
         s.scatter = lv.scatter;
         s.aims = lv.aims;
+        s.firm = def.id.equals("airdefense"); // planes are what it is there for
         s.pulses = def.pulses;
+        s.harder = harder(def);
         s.opens = def.opens;
         s.downs = def.downs;
         s.threat = less(lv.threat, shield.about("threat:", def));
         s.warns = lv.warns;
         s.farthest = def.farthest;
         s.blind = BLIND.contains(def.id);
-        s.dulls = lv.dulls;
+        s.dulls = shield.dulling(def, lv);
         s.cone = def.cone;
         s.alertFor = lv.alertMs == 0 ? 0 : ticks(lv.alertMs);
         int slows = shield.about("slows:", def) / 10;
-        s.slow = Math.min(SLOWEST, lv.slow == 0 ? slows : lv.slow + slows + shield.about("slow:", def) / 10);
+        s.slow = Math.min(Growth.SLOWEST, shield.slowing(def, lv) + slows);
         s.slowFor = lv.slowMs > 0 ? ticks(lv.slowMs) : slows > 0 ? ticks(SUPPRESSED_MS) : 0;
         s.alert = lv.alert;
         s.lure = lv.lure == 0 ? 0 : lv.lure + TENTH * shield.about("lures:", def);
         s.lureFor = lv.lureMs == 0 ? 0 : ticks(lv.lureMs);
         s.cover = shield.about("cover:", def) / 10;
-        s.coverGround = shield.about("coverground:", def) / 10;
+        s.coverGround = (shield.about("coverground:", def) - weaker(edge, "coverground:", def)) / 10;
         s.coverPlanes = shield.about("coverplanes:", def) / 10;
         s.mends = more(shield.about("mends:", def), shield.about("heal:", def));
-        s.farRate = shield.about("farquick:", def) / 10;
         s.farDamage = shield.about("fardamage:", def) / 10;
+        for (int tiles : LONG_SHOTS) {
+            int more = shield.about("damage" + tiles + ":", def) / 10;
+            if (more > 0) {
+                s.longDamage = more;
+                s.longReach = 1000 * tiles;
+            }
+        }
+        s.slows = shield.about("dazes:", def) / 10;
+        s.slowsFor = s.slows == 0 ? 0 : ticks(DAZED_MS);
         bonds(r, s, def, r.era, edge);
 
         int extra = shield.about("guards:", def) / 10;
         boolean trap = def.is("trap");
         if (!lv.guard.isEmpty()) {
             UnitDef guard = content.unit(lv.guard);
-            guard(r, s, guard, lv.guardLevel, r.defenderNation, equipped(guard, shield, part, def), foe, frail(edge), lv.guardCount + extra, "");
-            join(r, s, def, lv.era, shield, part, foe, frail(edge));
-            s.endless = trap ? 0 : s.guards.size();
-            s.guardMost = trap ? 0 : lv.guardCount + extra;
-            s.guardFirstMore = trap ? 0 : edge.more;
+            guard(r, s, guard, lv.guardLevel, r.defenderNation, equipped(guard, shield, part, def), frail(edge), lv.guardCount + extra, "");
+            join(r, s, def, lv.era, shield, part, frail(edge));
+            if (trap && lv.aims.equals("ground")) { // whoever lies in ambush hears the alarm as well, but a radar does not
+                s.range = more(s.range, shield.of("alarm"));
+            }
+            boolean once = trap || lv.guardOnce > 0;
+            s.endless = once ? 0 : s.guards.size();
+            s.guardMost = once ? 0 : lv.guardCount + extra;
+            s.guardFirstMore = once ? 0 : edge.more;
+        } else if (def.id.equals(Laws.PARLIAMENT)) { // a law calls them again and again, and a better one calls more once the building has fallen
+            UnitDef guard = content.unit(PARLIAMENT_GUARD);
+            if (shield.of("parliament:guards") > 0) {
+                guard(r, s, guard, lv.guardLevel, r.defenderNation, watching(guard, shield, 0), frail(edge), lv.guardCount, "");
+                s.endless = 1;
+                s.guardMost = lv.guardCount;
+                s.guardFirstMore = edge.more;
+            }
+            if (extra > 0) {
+                avenge(r, s, guard.id, lv.guardLevel, extra, r.defenderNation, watching(guard, shield, 0));
+            }
+        } else if (extra > 0 && def.id.equals(HOUSE)) { // one after the other, as good as the Command Post makes them
+            UnitDef guard = content.unit(MILITIAMAN);
+            guard(r, s, guard, Math.max(LEAST_MILITIA, taught(edge.town, WarBase.POST, guard.id)), r.defenderNation, watching(guard, shield, 0), frail(edge), extra, "");
+            s.endless = 1;
+            s.guardMost = content.rules.bonds.militiaMost;
+            s.guardFirstMore = edge.more;
+        } else if (extra > 0 && def.id.equals(CARAVAN)) { // the Town Center says how good they are
+            UnitDef guard = content.unit(CARAVAN_GUARD);
+            guard(r, s, guard, Math.max(1, taught(edge.town, CORE, guard.id)), r.defenderNation, watching(guard, shield, 0), frail(edge), extra, "");
+            s.guards.getLast().ready = true;
         } else if (extra > 0 && MILITIA.containsKey(def.id)) {
-            call(r, s, shield.about("gunners:", def) > 0 ? GUNNER : MILITIA.get(def.id), lv.era, extra, edge);
-        }
-        int own = def.id.equals(Laws.PARLIAMENT) ? shield.of("parliament:guards") / 10 : 0;
-        if (own > 0) {
-            call(r, s, "bunkerdefender", lv.era, own, edge);
+            call(r, s, MILITIA.get(def.id), lv.era, extra, edge);
+        } else if (extra > 0 && RESISTANCE.containsKey(def.id)) {
+            rise(r, s, RESISTANCE.get(def.id), lv.era, extra, edge);
+        } else if (extra > 0 && def.id.equals(VillageRules.BLACKSMITH)) {
+            String best = rules.growth.smith(r.defenderNation);
+            int level = taught(edge.town, WarBase.POST, POSTED + best);
+            avenge(r, s, POSTED + best, level == 0 ? UNTAUGHT : level, content.rules.bonds.smiths.get(best), r.defenderNation, watching(content.unit(POSTED + best), edge.shield, 0));
+            s.avengers.getLast().nation = r.defenderNation;
         }
         int reserves = def.category.equals("core") ? shield.of("reserves") / 10 : 0;
         if (reserves > 0) {
-            call(r, s, RESERVES, lv.era, reserves, edge);
+            UnitDef u = content.unit(RESERVES);
+            guard(r, s, u, u.top(lv.era), r.defenderNation, watching(u, edge.shield, 0), frail(edge), reserves, "");
         }
-        for (Host h : edge.hosts) {
+        List<Host> allies = def.id.equals(SPHERE) ? edge.hosts.stream().filter(h -> h.from.equals(SPHERE)).toList() : List.of();
+        Host drawn = allies.isEmpty() ? null : allies.get(new SplittableRandom(Long.parseLong(r.seed)).nextInt(allies.size()));
+        int general = -1;
+        for (Host h : def.id.equals(Goods.EMBASSY) ? List.<Host>of() : edge.hosts) { // whom a coalition sends comes from the edge of the map alone
+            if (drawn != null && h != drawn && h.from.equals(SPHERE)) { // one coalition comes, not all of them
+                continue;
+            }
             if (h.from.equals(def.id) && h.role.equals(AVENGER)) {
                 avenge(r, s, h.unit, h.level, h.count, h.nation, watching(content.unit(h.unit), shield, 10 * h.arms));
+                s.avengers.getLast().nation = h.nation;
             } else if (h.from.equals(def.id)) {
                 UnitDef u = content.unit(h.unit);
-                Power power = watching(u, shield, 10 * h.arms);
-                power.hp += h.hp;
-                power.damage += h.damage;
-                guard(r, s, u, h.level, h.nation, power, 0, u.general ? 0 : frail(edge), h.count, h.role);
+                Power power = with(h, watching(u, shield, 10 * h.arms));
+                if (h.apart) {
+                    power.hp -= shield.of("hp:" + u.id);
+                    power.damage -= shield.of("damage:" + u.id);
+                }
+                guard(r, s, u, h.level, h.nation, power, u.general ? 0 : frail(edge), h.count, h.role);
+                if (h.role.equals(DONATED)) {
+                    s.guards.getLast().nation = h.nation;
+                }
+                int place = s.guards.size() - 1;
+                if (u.general) { // one after the other
+                    s.guards.getLast().follows = general < 0 ? 0 : place - general;
+                    general = place;
+                    escort(r, s, h, edge);
+                }
+                if (!h.art.isEmpty()) {
+                    TacticDef art = content.tactic(h.art);
+                    BattleRecord.TacticSlot does = art(r, art, u.artAt(h.level), h.nation, watching(content.unit(art.also), shield, 10 * h.arms), null);
+                    does.waits = ticks(art.aloneMs);
+                    r.unitStats.get(s.guards.get(place).stat).art = does;
+                }
             }
         }
+        if (p.busy) { // and nobody comes out of one, not even when it falls
+            s.guards.clear();
+            s.avengers.clear();
+            s.endless = 0;
+            s.guardMost = 0;
+            s.guardFirstMore = 0;
+        }
         if (!s.guards.isEmpty()) {
-            boolean plain = lv.guard.isEmpty();
-            s.guardRange = plain ? 0 : more(lv.range, shield.of("alarm")) + TENTH * shield.about("sees:", def);
-            int late = 100 + weaker(edge, "pace:", def); // attackers can hold them up
-            int faster = left(edge.pace + shield.about("pace:", def) / 10);
-            int every = Math.max(content.rules.tickMs, lv.periodMs - 100 * shield.about("sooner:", def));
-            s.guardPeriod = plain ? 0 : beat(every * late / 100, faster);
+            boolean plain = lv.guard.isEmpty() || lv.guardOnce > 0;
+            int alarm = shield.of("alarm");
+            int sees = TENTH * shield.about("sees:", def);
+            s.guardRange = plain || trap ? 0 : VillageRules.notices(def, lv.range + sees, alarm);
+            int late = weaker(edge, "pace:", def) / 10; // attackers can hold them up
+            int faster = edge.pace + shield.about("pace:", def) / 10 - late;
+            int left = left(faster);
+            int sooner = 100 * shield.about("sooner:", def);
+            s.guardPeriod = plain ? 0 : trap ? beat(lv.periodMs, left) : wave(lv.periodMs, left, sooner, NEXT_WAVE_MS);
+            int commanders = 0;
             for (BattleRecord.GuardGroup g : trap ? List.<BattleRecord.GuardGroup>of() : s.guards.subList(s.endless, s.guards.size())) {
-                List<Integer> how = content.rules.hosts.getOrDefault(def.id + ":" + g.role, content.rules.hosts.getOrDefault(def.id, content.rules.hosts.get("")));
-                g.reach = more(how.get(0), shield.of("alarm")) + TENTH * shield.about("sees:", def);
-                g.first = how.get(1) == 0 ? 0 : beat(how.get(1) * late / 100, faster);
-                g.every = how.get(2) == 0 ? 0 : beat(how.get(2) * late / 100, faster);
+                if (g.ready || g.role.equals(RETINUE)) { // they look out for nobody; and whoever comes along with a general does so one in every step
+                    g.first = g.ready ? 0 : 100;
+                    g.every = g.first;
+                    continue;
+                }
+                List<Integer> how = lv.guardOnce > 0 ? List.of(lv.guardOnce, lv.guardFirstMs, lv.periodMs)
+                        : content.rules.hosts.getOrDefault(def.id + ":" + g.role, content.rules.hosts.getOrDefault(def.id, content.rules.hosts.get("")));
+                // neither commanders nor whoever allies have sent hear the alarm, and nobody in the Pentagon does
+                g.reach = VillageRules.notices(def, how.get(0) + sees, def.id.equals(Growth.PENTAGON) || g.role.equals(COMMANDER) || g.role.equals(DONATED) ? 0 : alarm);
+                g.first = how.get(1) == 0 ? 0 : beat(how.get(1), left);
+                g.every = how.get(2) == 0 ? 0 : beat(how.get(2), left);
+                if (g.role.equals(COMMANDER)) { // each of them one step behind the one before
+                    g.first += 100 * commanders;
+                    commanders++;
+                }
+                // Generals, commanders and whoever allies have sent do not get up for a helicopter; only the General of the Pentagon does
+                boolean lives = def.id.equals(Growth.PENTAGON) || g.role.isEmpty();
+                g.aims = !lives || lv.guardOnce > 0 && lv.damage > 0 ? "ground" : lv.guardOnce > 0 ? lv.aims : "ground+hover"; // in the campaign a gun reaches others than those for whom somebody comes out
             }
-            s.guardWave = lv.guardWave;
+            s.empties = EMPTIES.contains(def.id);
+            s.guardWave = lv.guardWave + shield.about("wave:", def) / 10;
             if (VillageRules.wordsFor(def).contains("guards")) {
                 Content.BondsDef b = content.rules.bonds;
-                s.waveCount = shield.of("archers:guards") / 10;
-                s.waveStat = s.waveCount == 0 ? -1 : helper(r, b.waveUnit, lv.era, edge);
+                s.waveCount = shield.about("archers:", def) / 10;
+                s.evenCount = shield.about("second:", def) / 10;
+                s.waveStat = s.waveCount + s.evenCount == 0 ? -1 : helper(r, b.waveUnit, lv.era, edge);
                 s.firstCount = shield.of("cannons:guards") / 10;
                 s.firstStat = s.firstCount == 0 ? -1 : helper(r, b.firstUnit, lv.era, edge);
             }
-            s.guardFirst = lv.guardFirstMs == 0 ? 0 : beat(lv.guardFirstMs * late / 100, left(edge.pace + shield.about("first:", def) / 10));
+            s.guardFirst = lv.guardFirstMs == 0 ? 0 : wave(lv.guardFirstMs, left(faster + shield.about("first:", def) / 10), sooner, FIRST_WAVE_MS);
+            if (plain && s.endless > 0) { // a House has neither range nor period, and in the Parliament they are those of its gun; the law of the latter counts in seconds, as many for the first wave as for every other
+                List<Integer> how = content.rules.hosts.get(def.id);
+                int law = how.get(2) * shield.about("pace:", def) / 1000;
+                int others = left(edge.pace + (shield.of("pace:guards") - edge.foes.getOrDefault("pace:guards", 0)) / 10);
+                s.guardRange = VillageRules.notices(def, how.get(0) + sees, alarm);
+                s.guardFirst = wave(how.get(1), others, law, FIRST_WAVE_MS);
+                s.guardPeriod = wave(how.get(2), others, law, NEXT_WAVE_MS);
+                s.guards.get(0).aims = def.id.equals(HOUSE) ? "ground+hover" : "ground";
+            }
         }
         return s;
+    }
+
+    /** Whether a general makes this building hit harder: he is there, or he defends it. How many of them there are does not matter. */
+    private static boolean led(BuildingDef def, Edge edge) {
+        boolean there = edge.led;
+        for (Host h : edge.hosts) {
+            there |= h.from.equals(def.id) && h.role.equals(GENERAL);
+        }
+        return there;
+    }
+
+    /** How long a wave takes: first the percentages, then whole seconds; but it never takes less than that. */
+    private int wave(int ms, int left, int sooner, int least) {
+        return beat(Math.max(least, percent(ms, left) - sooner), 100);
     }
 
     /** Adds somebody who only comes to help, as good as others in that age, and tells his number. */
     private int helper(BattleRecord r, String who, int era, Edge edge) {
         UnitDef u = content.unit(who);
-        return weakened(r, u, u.top(era), r.defenderNation, watching(u, edge.shield, 0), 0, frail(edge));
+        Power p = watching(u, edge.shield, 0);
+        p.rush(edge.shield.of("dash:guards") / 10, ticks(RUSH_MS));
+        return weakened(r, u, u.top(era), r.defenderNation, p, frail(edge));
     }
 
     private void avenge(BattleRecord r, BattleRecord.StructureStat s, String who, int level, int count, String nation, Power power) {
@@ -849,6 +1116,46 @@ public final class RecordBuilder {
         g.stat = add(r, content.unit(who), level, nation, power, null);
         g.count = count;
         s.avengers.add(g);
+    }
+
+    /** Somebody comes when it has fallen. */
+    private void rise(BattleRecord r, BattleRecord.StructureStat s, String who, int era, int count, Edge edge) {
+        UnitDef u = content.unit(who);
+        avenge(r, s, who, trained(u, era, edge), count, r.defenderNation, watching(u, edge.shield, 0));
+    }
+
+    /** Who comes along with a general who defends the town, once somebody has learned that. */
+    private void escort(BattleRecord r, BattleRecord.StructureStat s, Host general, Edge edge) {
+        List<Content.RetinueDef> all = content.unit(general.unit).retinue;
+        if (all.isEmpty() || edge.shield.of("guards:castle") <= 0) {
+            return;
+        }
+        Content.RetinueDef who = all.get(edge.shield.of("gunners:castle") > 0 ? 1 : 0);
+        UnitDef u = content.unit(who.unit);
+        guard(r, s, u, who.levelAt(general.level), r.defenderNation, watching(u, edge.shield, 0), frail(edge), who.count, RETINUE);
+        s.guards.getLast().follows = 1;
+    }
+
+    /** How good somebody is who comes out of a building that trains nobody: as the best building for that makes them, Machine Gun Infantry as the town has taught it, and all others as in that age. */
+    private int trained(UnitDef u, int era, Edge edge) {
+        String house = TRAINED.get(u.id);
+        if (house == null) {
+            return u.id.equals(GUNNER) && edge.shield.gunners > 0 ? edge.shield.gunners : u.top(era);
+        }
+        int best = 1;
+        for (PlacedDef p : edge.town) {
+            best = p.type.equals(house) && !p.begun ? Math.max(best, content.building(house).at(p.level).guardLevel) : best;
+        }
+        return best;
+    }
+
+    /** As good as the best building of that kind in this town makes them, 0 if there is none that does. */
+    private int taught(List<PlacedDef> town, String house, String who) {
+        int best = 0;
+        for (PlacedDef p : town) {
+            best = p.type.equals(house) && !p.begun ? Math.max(best, content.building(house).at(p.level).teaches.getOrDefault(who, 0)) : best;
+        }
+        return best;
     }
 
     /** What laws, artifacts, coalitions and wonders of the town make of this building beside making it strong. */
@@ -870,7 +1177,7 @@ public final class RecordBuilder {
         int sent = shield.about("sends:", def) / 10;
         if (sent > 0) {
             String who = def.id.equals(Growth.CASTLE) ? b.castleUnit : b.campUnit;
-            avenge(r, s, who, content.unit(who).top(era), sent, r.defenderNation, watching(content.unit(who), shield, 0));
+            rise(r, s, who, era, sent, edge);
         }
         if (def.category.equals("wonder") && s.level >= def.levels.size() && !s.busy) {
             int better = shield.of("wonders:defence") > 0 ? 100 : 0; // ten percent more, as with everything a wonder does for the defence
@@ -882,13 +1189,13 @@ public final class RecordBuilder {
         }
     }
 
-    /** Somebody who is no part of the building comes out of it, as good as others in its age. */
+    /** Somebody who is no part of the building comes out of it. */
     private void call(BattleRecord r, BattleRecord.StructureStat s, String who, int era, int count, Edge edge) {
         UnitDef u = content.unit(who);
-        guard(r, s, u, u.top(era), r.defenderNation, watching(u, edge.shield, 0), 0, frail(edge), count, "");
+        guard(r, s, u, trained(u, era, edge), r.defenderNation, watching(u, edge.shield, 0), frail(edge), count, "");
     }
 
-    /** By how many percent the attackers make this building weaker. */
+    /** By how much the attackers make this building weaker, in tenths. */
     private static int weaker(Edge edge, String verb, BuildingDef def) {
         int total = 0;
         for (String word : VillageRules.wordsFor(def)) {
@@ -897,22 +1204,43 @@ public final class RecordBuilder {
         return total;
     }
 
-    /** How many percent of their hitpoints they take from defenders. */
+    /** How much of their hitpoints they take from defenders, in tenths. */
     private static int frail(Edge edge) {
         return edge.foes.getOrDefault("guard:hp", 0);
     }
 
     /** How strong somebody is who defends this town. {@code arms} is what the building or whoever has sent them adds, in tenths. */
-    private static Power watching(UnitDef u, Growth.Shield shield, int arms) {
+    private Power watching(UnitDef u, Growth.Shield shield, int arms) {
         boolean leads = u.general || u.commander;
+        boolean trooper = !leads && u.traits.contains(TROOP);
+        boolean taught = trooper || !leads && !u.facility.equals("airstrip"); // Interceptors learn nothing from the others
         Power p = new Power();
-        int all = arms + (leads ? 0 : shield.of("guard"));
-        p.hp = all + (leads ? 0 : shield.of("guard:hp:all") + shield.of("guard:hp:" + u.id));
-        p.damage = all + (leads ? 0 : shield.of("guard:damage:all") + shield.of("guard:damage:" + u.id));
+        int all = arms + (taught ? shield.of("guard") : 0) + (trooper ? shield.of("troops") : 0);
+        p.hp = all + (taught ? guarded(shield, "hp:", u) : 0) + (!trooper && Growth.wordsFor(u).contains(Growth.GROUND) ? shield.of("guard:hp:ground") : 0);
+        p.damage = all + (taught ? guarded(shield, "damage:", u) : leads ? 0 : shield.of("guard:damage:" + u.id));
         p.standard = u.commander ? shield.of("standard:cover") / 10 : 0;
-        p.speed = u.commander ? shield.of("guard:speed:commanders") : leads ? 0 : shield.of("guard:speed:all") + shield.of("guard:speed:" + u.id);
-        p.quick = leads ? 0 : shield.of("guard:quick:all") + shield.of("guard:quick:" + u.id);
+        p.plusHp = trooper ? shield.of("plus:hp:" + u.id) : 0;
+        p.plusDamage = trooper ? shield.of("plus:damage:" + u.id) : 0;
+        p.speed = (u.flies || u.unhurried ? 0 : shield.of("guard:speed:all") + (trooper || leads ? shield.of("guard:speed:" + Growth.STAND_IN) : 0)) + (leads ? 0 : shield.of("guard:speed:" + u.id))
+                + (trooper && !u.flies ? shield.of("speed:" + u.id) : 0);
+        p.rush(u.commander ? shield.of("dash:leader") / 10 : 0, ticks(RUSH_MS));
+        p.quick = u.general ? shield.of("quick:generals") + shield.of("quick:" + u.id) : leads ? 0 : shield.of("guard:quick:" + u.id) + (trooper ? shield.of("laden:quick:" + u.id) : 0) + (trooper ? shield.of("quick:" + u.id) + (u.traits.contains(SOLDIER) && !u.id.equals(SOLDIER) ? shield.of("quick:soldier") : 0) : shield.of("guard:quick:all"));
+        p.explosion = shield.of("blast:" + u.id) / 10;
         return p;
+    }
+
+    /** What is said of all defenders, of those on foot or of the mounted ones, of their kin and of this one alone, in tenths. For a troop who defends counts what is said of all and what is said of troops. */
+    private static int guarded(Growth.Shield shield, String verb, UnitDef u) {
+        String of = "guard:" + verb;
+        if (!u.traits.contains(TROOP)) {
+            return shield.of(of + "all") + (u.traits.contains(ON_FOOT) ? shield.of(of + "infantry") : 0) + (u.traits.contains(MOUNTED) ? shield.of(of + "riders") : 0)
+                    + shield.of(of + u.kin) + shield.of(of + u.id);
+        }
+        int total = shield.of(of + "all") + shield.of(verb + Growth.STAND_IN);
+        for (String word : Growth.wordsFor(u)) {
+            total += shield.of(verb + word);
+        }
+        return total;
     }
 
     /** The same for whoever belongs to this building: its munitions are theirs as well. */
@@ -920,23 +1248,24 @@ public final class RecordBuilder {
         Power p = watching(u, shield, arms);
         p.hp += shield.about("crew:hp:", def);
         p.damage += shield.about("crew:damage:", def);
-        p.loyal = shield.about("loyal:", def) > 0;
-        p.steady = shield.about("steady:", def) > 0;
+        p.loyal = steps(shield.about("loyal:", def));
+        p.firm = steps(shield.about("steady:", def));
         p.protect(steps(shield.about("safe:", def)));
+        p.rush(VillageRules.wordsFor(def).contains("guards") ? shield.of("dash:guards") / 10 : 0, ticks(RUSH_MS));
         return p;
     }
 
     /** Munitions put others among the defenders of a building, who are there already: behind every third or fifth of them, and behind the last. */
-    private void join(BattleRecord r, BattleRecord.StructureStat s, BuildingDef def, int era, Growth.Shield shield, int part, int foe, int frail) {
+    private void join(BattleRecord r, BattleRecord.StructureStat s, BuildingDef def, int era, Growth.Shield shield, int part, int frail) {
         boolean gunners = shield.about("gunners:", def) > 0;
         boolean decoys = shield.about("decoys:", def) > 0;
         if (!gunners && !decoys) {
             return;
         }
         UnitDef gunner = content.unit(GUNNER);
-        UnitDef decoy = content.unit(DECOY);
-        int first = gunners ? weakened(r, gunner, gunner.top(era), "", equipped(gunner, shield, part, def), foe, frail) : -1;
-        int second = decoys ? weakened(r, decoy, decoy.top(era), "", equipped(decoy, shield, part, def), foe, frail) : -1;
+        UnitDef decoy = content.unit(Growth.DECOY);
+        int first = gunners ? weakened(r, gunner, gunner.top(era), "", equipped(gunner, shield, part, def), frail) : -1;
+        int second = decoys ? weakened(r, decoy, decoy.top(era), "", equipped(decoy, shield, part, def), frail) : -1;
         BattleRecord.GuardGroup own = s.guards.remove(s.guards.size() - 1);
         for (int i = 1; i <= own.count; i++) {
             line(s, own.stat, false);
@@ -961,24 +1290,22 @@ public final class RecordBuilder {
         last.count++;
     }
 
-    /** Adds a defender, whom the attackers know how to weaken by so many percent, and whose hitpoints by so many more. */
-    private int weakened(BattleRecord r, UnitDef u, int level, String nation, Power power, int foe, int frail) {
-        int stat = add(r, u, level, nation, power, null);
-        for (int i : party(r, stat)) {
-            BattleRecord.UnitStat one = r.unitStats.get(i);
-            one.hp = percent(one.hp, left(foe + frail));
-            one.damage = percent(one.damage, left(foe));
-        }
-        return stat;
+    /** Adds a defender, from whose hitpoints the attackers know how to take so much. */
+    private int weakened(BattleRecord r, UnitDef u, int level, String nation, Power power, int frail) {
+        power.hp -= frail;
+        return add(r, u, level, nation, power, null);
     }
 
-    private void guard(BattleRecord r, BattleRecord.StructureStat s, UnitDef u, int level, String nation, Power power, int foe, int frail, int count, String role) {
+    private void guard(BattleRecord r, BattleRecord.StructureStat s, UnitDef u, int level, String nation, Power power, int frail, int count, String role) {
         BattleRecord.GuardGroup g = new BattleRecord.GuardGroup();
-        g.stat = weakened(r, u, level, nation, power, foe, frail);
+        if (role.equals(COMMANDER)) {
+            lead(power, u.id, 0, level, new Lead());
+        }
+        g.stat = weakened(r, u, level, nation, power, frail);
         g.count = count;
         g.role = role;
         if (role.equals(COMMANDER)) {
-            follow(r, g.stat, u.id, level, new Lead());
+            follow(r, g.stat, u.id, 0);
             if (power.standard > 0) {
                 BattleRecord.UnitStat leader = r.unitStats.get(g.stat);
                 leader.extra = leader.extra == null ? new BattleRecord.ExtraStat() : leader.extra;
@@ -991,11 +1318,22 @@ public final class RecordBuilder {
 
     // ------------------------------------------------------------------ who else defends, and who else attacks
 
-    /** One bit for each word. */
+    /** One bit for each word that some hit harder or softer. A word that is only asked for by name has none. */
     private int traits(Iterable<String> words) {
         int all = 0;
         for (String word : words) {
-            all |= 1 << content.traits.indexOf(word);
+            int bit = content.traits.indexOf(word);
+            all |= bit < 0 ? 0 : 1 << bit;
+        }
+        return all;
+    }
+
+    private int[] harder(BuildingDef def) {
+        int[] all = new int[2 * def.harder.size()];
+        int at = 0;
+        for (Map.Entry<String, Integer> e : def.harder.entrySet()) {
+            all[at++] = content.traits.indexOf(e.getKey());
+            all[at++] = e.getValue();
         }
         return all;
     }
@@ -1028,33 +1366,46 @@ public final class RecordBuilder {
         return troops;
     }
 
-    /** The best generals in the Castle, as many as would ride out together, and the best commander in the Town Center. {@code rested}: whoever is hurt stays in bed. */
+    /**
+     * The best generals in the Castle, as many as would ride out together, the one whom the player has sent there in the Pentagon, and every commander in the Town Center.
+     * {@code rested}: whoever is hurt stays in bed.
+     */
     private List<Host> leaders(Village v, int arms, boolean war, boolean rested) {
         List<Host> all = new ArrayList<>();
         List<String> generals = new ArrayList<>(v.generals.keySet());
         generals.removeIf(id -> rested && (v.generalsRest || v.generals.get(id).restUntil > 0));
         generals.sort((a, b) -> v.generals.get(b).level - v.generals.get(a).level);
+        String stationed = generals.contains(v.stationed) && pentagon(v, war) ? v.stationed : "";
+        generals.remove(stationed); // nobody is in two places
         int room = rules.best(v, Growth.CASTLE) == 0 ? 0 : 1 + rules.growth.sum(v, "most:generals", false);
-        for (String id : generals.subList(0, Math.min(generals.size(), room))) {
-            Host h = host(Growth.CASTLE, id, v.generals.get(id).level, 1, arms, "", GENERAL);
+        List<String> out = new ArrayList<>(generals.subList(0, Math.min(generals.size(), room)));
+        if (!stationed.isEmpty()) {
+            out.add(stationed);
+        }
+        for (String id : out) {
+            Host h = host(id.equals(stationed) ? Growth.PENTAGON : Growth.CASTLE, id, v.generals.get(id).level, 1, arms, "", GENERAL);
             h.hp = rules.growth.total(v, "hp:", List.of(id, "generals"), war);
             h.damage = rules.growth.total(v, "damage:", List.of(id, "generals"), war);
+            TacticDef art = artOf(v, id, war);
+            h.art = art == null ? "" : art.id;
             all.add(h);
         }
-        String best = "";
-        int most = 0;
         for (Map.Entry<String, Integer> e : v.commanders.entrySet()) {
-            int hp = rules.growth.leaderAt(e.getKey(), e.getValue()).hp;
-            best = hp > most ? e.getKey() : best;
-            most = Math.max(most, hp);
-        }
-        if (!best.isEmpty()) {
-            Host h = host(CORE, best, v.commanders.get(best), 1, 0, "", COMMANDER);
-            h.hp = rules.growth.total(v, "hp:", List.of(best, "commanders"), war);
-            h.damage = rules.growth.total(v, "damage:", List.of(best, "commanders"), war);
+            Host h = host(CORE, e.getKey(), e.getValue(), 1, 0, "", COMMANDER);
+            h.hp = rules.growth.total(v, "hp:", List.of(e.getKey(), "commanders"), war);
+            h.damage = rules.growth.total(v, "damage:", List.of(e.getKey(), "commanders"), war);
             all.add(h);
         }
         return all;
+    }
+
+    /** Whether a general can defend from the Pentagon. In a World War it has to stand in the War Base. */
+    private boolean pentagon(Village v, boolean war) {
+        boolean there = !war;
+        for (Village.Building b : v.buildings) {
+            there |= b.type.equals(Growth.PENTAGON) && rules.warBase.spot(v, b) >= 0;
+        }
+        return there && rules.posting(v);
     }
 
     /** One group of the nation's unique unit comes out of the Command Post. */
@@ -1063,28 +1414,28 @@ public final class RecordBuilder {
         String kind = nation == null ? "soldier" : nation.special.replaces;
         int post = rules.best(v, WarBase.POST);
         if (post > 0) {
-            String wave = "post" + kind;
+            String wave = POSTED + kind;
             hosts.add(host(WarBase.POST, wave, content.building(WarBase.POST).at(post).teaches.get(wave), content.alliances.warGuards.get(kind) + more, 0, v.nation, ""));
         }
     }
 
-    /** Who comes when a wonder of this town has fallen: a force of peacekeepers, or the best of the coalitions that defend. */
+    /** Who comes when a wonder of this town has fallen: unique soldiers of many nations, or twice as many as usual of a coalition that defends. All of the best ones are named: a battle draws one of them. */
     private List<Host> avengers(Village v) {
         List<Host> all = new ArrayList<>();
-        if (rules.complete(v, "unitednations")) {
-            TacticDef army = content.tactic(PEACEKEEPERS);
-            all.add(host("unitednations", army.unit, content.unit(army.unit).top(rules.era(v)), army.amounts.get(0), 0, "", AVENGER));
-        }
-        Host best = null;
-        for (Content.CoalitionDef c : content.coalitions) {
-            int level = Math.min(c.levels.size(), v.unitLevel(c.id));
-            if (c.side.equals("defence") && level > (best == null ? 0 : best.level) && rules.complete(v, "unisphere")) {
-                best = host("unisphere", c.unit, level, c.levels.get(level - 1).count, 0, "", AVENGER);
+        for (Content.CrewDef c : content.building("unitednations").avengers) {
+            if (rules.complete(v, "unitednations")) {
+                all.add(host("unitednations", c.unit, c.level, c.count, 0, c.nation, AVENGER));
             }
         }
-        if (best != null) {
-            all.add(best);
+        List<Host> best = new ArrayList<>();
+        for (Content.CoalitionDef c : content.coalitions) {
+            int level = Math.min(c.levels.size(), v.unitLevel(c.id));
+            if (c.side.equals("defence") && rules.best(v, Goods.EMBASSY) >= c.house && (best.isEmpty() || level >= best.get(0).level) && rules.complete(v, SPHERE)) {
+                best.removeIf(h -> h.level < level);
+                best.add(host(SPHERE, c.unit, level, 2 * c.levels.get(level - 1).count, 0, "", AVENGER));
+            }
         }
+        all.addAll(best);
         return all;
     }
 
@@ -1100,7 +1451,7 @@ public final class RecordBuilder {
         posted(v, 0, all);
         for (Village.Guest g : v.guests) {
             if (everybody || !v.guestsRest) {
-                all.add(host("alliancegate", g.unit, g.level, g.count, 0, "", DONATED));
+                all.add(host("alliancegate", g.unit, g.level, g.count, 0, g.nation, DONATED));
             }
         }
         return all;
@@ -1108,14 +1459,14 @@ public final class RecordBuilder {
 
     /**
      * Everybody who defends this town in a world war beside its own guards: troops donated by allies at the Alliance Gate,
-     * its leaders, a wave of the nation's unique unit from the Command Post, troops of coalitions from the Embassy, donated
+     * its leaders, a wave of the nation's unique unit from the Command Post, troops of coalitions from the edge of the map, donated
      * troop tactics from the Stronghold. Whose building is not in the War Base stays at home.
      */
     public List<Host> hosts(Village v, int allianceLevel, List<Village.Guest> donated, Map<String, Integer> donatedTactics) {
         int era = rules.era(v);
         List<Host> all = new ArrayList<>();
         for (Village.Guest g : donated) {
-            Host h = host("alliancegate", g.unit, g.level, g.count, 0, "", DONATED);
+            Host h = host("alliancegate", g.unit, g.level, g.count, 0, g.nation, DONATED);
             h.damage = content.unit(g.unit).heals ? 10 * content.alliances.perk(allianceLevel, "warHealing") : 0;
             all.add(h);
         }
@@ -1126,6 +1477,7 @@ public final class RecordBuilder {
         donatedTactics.forEach((id, count) -> {
             TacticDef t = content.tactic(id);
             all.add(host(Goods.STRONGHOLD, t.unit, content.unit(t.unit).top(era), t.amounts.get(0) * count, 0, "", ""));
+            all.getLast().apart = t.apart;
             for (Content.CrewDef c : t.crew) {
                 all.add(host(Goods.STRONGHOLD, c.unit, content.unit(c.unit).top(era), c.count * count, 0, "", ""));
             }
@@ -1133,19 +1485,17 @@ public final class RecordBuilder {
         return all;
     }
 
-    /** The War Base with the levels the buildings have now. What is not placed in it is left out. */
+    /** The War Base with the levels the buildings have now. Nothing is under work in it: only an Embassy that has never been finished stays as it is. What is not placed in it is left out. */
     public List<PlacedDef> warLayoutOf(Village v) {
         List<PlacedDef> layout = new ArrayList<>();
+        TreeSet<Integer> linked = rules.land.network(v).buildings;
         for (Village.Building b : v.buildings) {
-            int spot = b.level > 0 && !content.building(b.type).is(Land.YARD) ? rules.warBase.spot(v, b) : -1;
+            int spot = (b.level > 0 || b.job != null) && !content.building(b.type).is(Land.YARD) ? rules.warBase.spot(v, b) : -1;
             if (spot >= 0) {
-                PlacedDef p = new PlacedDef();
-                p.type = b.type;
-                p.level = b.level;
-                p.x = rules.warBase.tileX(spot);
-                p.y = rules.warBase.tileY(spot);
-                p.turn = rules.warBase.turnAt(spot);
-                p.busy = b.job != null;
+                PlacedDef p = placed(b, rules.warBase.tileX(spot), rules.warBase.tileY(spot), rules.warBase.turnAt(spot));
+                p.begun &= b.type.equals(Goods.EMBASSY);
+                p.busy = p.begun;
+                p.linked = linked.contains(b.id);
                 layout.add(p);
             }
         }
@@ -1166,14 +1516,29 @@ public final class RecordBuilder {
         return (int) VillageRules.more(value, tenths);
     }
 
-    /** So many tenths of a percent less, as far as the rules allow; what there is does not vanish. */
+    /** So many tenths of a percent less, as far as the rules allow, or more if there are fewer than none; what there is does not vanish. */
     private static int less(int value, int tenths) {
         return value == 0 ? 0 : Math.max(1, more(value, -Math.min(10 * Growth.MOST_OFF, tenths)));
+    }
+
+    /** From one shot of a building to the next: first one sum of percentages, then so many tenths of a second less. */
+    private int shots(BuildingLevel lv, int quick, int sooner) {
+        return beat(Math.max(0, more(lv.periodMs, -quick) - 100 * sooner), 100);
+    }
+
+    /** From one blow to the next, for whoever is so many tenths of a percent quicker. */
+    private int pause(int ms, int quick) {
+        return beat(more(ms, -quick), 100);
     }
 
     /** Tenths of a second, in steps. */
     private int steps(int tenths) {
         return tenths == 0 ? 0 : ticks(100 * tenths);
+    }
+
+    /** So many steps after the one in which it began a blow by hand is felt: that one counts already. */
+    private int felt(int ms) {
+        return ms == 0 ? 0 : ticks(ms) - 1;
     }
 
     /** What a town has learned as a number of seconds, in steps. */
@@ -1182,44 +1547,62 @@ public final class RecordBuilder {
         return seconds == 0 ? 0 : ticks(seconds * 1000);
     }
 
-    /** What makes one of the town's own troops better. {@code arms} is what its alliance adds, in percent, {@code group} another word that means them, or empty. */
-    private Power power(UnitDef u, Village owner, Edge edge, int arms, String group) {
+    /** What makes one of the town's own troops better. {@code own} is what its alliance adds to all of them, in percent, {@code led}: they are in a detachment. */
+    private Power power(UnitDef u, Village owner, Edge edge, int own, boolean led) {
+        return power(u, owner, edge, own, led, false);
+    }
+
+    /** {@code apart}: see TacticDef. */
+    private Power power(UnitDef u, Village owner, Edge edge, int own, boolean led, boolean apart) {
         boolean war = edge.war;
+        int arms = own + (u.kin.equals(HIRED) ? edge.mercenaryArms : 0);
+        String name = apart ? "" : u.id;
         List<String> words = Growth.wordsFor(u);
-        if (!group.isEmpty()) {
-            words.add(group);
+        words.set(0, name);
+        if (!led && !u.plane) {
+            words.add("loose");
+            if (!u.called) {
+                words.add("line");
+            }
         }
         Power p = new Power();
-        p.hp = 10 * arms + rules.growth.total(owner, "hp:", words, war);
+        p.apart = apart;
+        p.hp = (u.id.equals(Growth.DECOY) ? -rules.growth.undecoyed(owner, war) : 0) + 10 * arms + rules.growth.total(owner, "hp:", words, war);
         p.damage = 10 * (arms + (edge.raid ? owner.broken : 0) + (owner.victorious ? rules.bonus(owner.nation, VillageRules.VICTORY) : 0)) + rules.growth.total(owner, "damage:", words, war) + (u.heals ? rules.growth.tenths(owner, "healing", war) + 10 * edge.healing : 0);
-        p.speed = rules.growth.tenths(owner, "speed", war) + rules.growth.total(owner, "speed:", words, war);
-        p.quick = rules.growth.total(owner, "quick:", words, war) + (rules.growth.riders(owner).contains(ARTIST) ? rules.growth.tenths(owner, "artofwar", war) : 0);
+        p.speed = rules.growth.tenths(owner, "speed", war) + rules.growth.total(owner, "speed:", moving(u, words), war);
+        p.quick = rules.growth.total(owner, "quick:", words, war) + (u.traits.contains(SOLDIER) && !u.id.equals(SOLDIER) ? rules.growth.tenths(owner, "quick:soldier", war) : 0);
         p.reach = rules.growth.total(owner, "reach:", words, war);
         p.splash = rules.growth.total(owner, "splash:", words, war);
         p.farther = rules.growth.total(owner, "farther:", words, war);
         p.wider = rules.growth.total(owner, "wider:", words, war);
-        int hall = rules.best(owner, u.facility);
-        if (hall > 0) {
-            TreeMap<String, List<Integer>> skilled = content.building(u.facility).at(hall).skilled;
-            List<Integer> plus = skilled.getOrDefault(u.id + ":" + owner.nation, skilled.get(u.id));
-            p.plusHp = plus == null ? 0 : plus.get(0);
-            p.plusDamage = plus == null ? 0 : plus.get(1);
-        }
+        p.plusHp = rules.growth.plus(owner, u, 0);
+        p.plusDamage = rules.growth.plus(owner, u, 1);
         p.bonus = rules.growth.total(owner, "bonus:", words, war);
+        p.outfights = rules.growth.total(owner, "outfights:", words, war);
         p.coverUnits = rules.growth.total(owner, "coverunits:", words, war) / 10;
         p.coverGuns = rules.growth.total(owner, "coverguns:", words, war) / 10;
-        p.marks = u.marks > 0 ? rules.growth.sum(owner, "scan", war) : 0;
+        p.sparedRiders = rules.growth.total(owner, "coverriders:", words, war) / 10;
+        p.marks = u.marks > 0 ? rules.growth.tenths(owner, "scan", war) : 0;
         p.room = u.lets.isEmpty() ? 0 : rules.growth.total(owner, "cargo:", words, war) / 10; // so many more at the same time
+        p.brings = rules.growth.total(owner, "brings:", words, war) / 10;
+        p.drops = rules.growth.total(owner, "drops:", words, war);
+        p.volley = rules.growth.total(owner, "volley:", words, war) / 10;
         p.cargo = ((u.lets.isEmpty() ? rules.growth.total(owner, "cargo:", words, war) : 0) + rules.growth.total(owner, "survivor:", words, war)) / 10;
-        if (Manufactory.laden(owner, u.id)) { // some have learned to make more of two munitions than of each by itself
+        if (Manufactory.laden(owner, name)) { // some have learned to make more of two munitions than of each by itself
             p.hp += rules.growth.tenths(owner, "munition:troops:hp", war);
             p.damage += rules.growth.tenths(owner, "munition:troops:damage", war);
-            p.quick += rules.growth.tenths(owner, "munition:troops:quick", war);
+            p.quick += u.facility.equals("airstrip") ? 0 : rules.growth.tenths(owner, "munition:troops:quick", war);
         }
+        int best = Manufactory.best(owner, name); // and more of each of level 10 or higher
+        p.hp += best * rules.growth.tenths(owner, "best:troops:hp", war);
+        p.damage += best * rules.growth.tenths(owner, "best:troops:damage", war);
         p.escort = rules.growth.total(owner, "gunners:", words, war) / 10;
         int fervour = u.general ? content.alliances.perk(owner.allianceLevel, "generalRally") : 0;
         p.heirs = rules.growth.total(owner, "heirs:", words, war) / 10;
         p.waves = rules.growth.total(owner, "waves:", words, war) / 10;
+        p.sooner = 100 * rules.growth.total(owner, "sooner:", words, war);
+        p.wave = rules.growth.total(owner, "wave:", words, war) / 10;
+        p.overWalls = rules.growth.total(owner, "overwalls:", words, war) > 0;
         p.extra = extra(new Told(owner, words, war), p.splash, p.escort > 0 || fervour > 0 || p.heirs > 0);
         if (p.extra != null) {
             p.extra.ralliedRate = fervour;
@@ -1227,21 +1610,36 @@ public final class RecordBuilder {
             p.extra.ralliedReach += usual == 0 ? 0 : 100 * TENTH * rules.growth.total(owner, "ralliedfarther:", words, war) / usual;
             p.extra.breath = more(p.extra.breath, 10 * edge.healing);
             p.extra.mends = more(p.extra.mends, 10 * edge.healing);
+            p.extra.homeMends = more(p.extra.homeMends, 10 * edge.healing);
         }
         if (!u.lets.isEmpty()) {
-            p.crew = crew(u.lets, owner, words, edge, arms, group);
+            p.crew = crew(u.lets, owner, words, edge, own, led);
         } else if (!u.cargo.isEmpty() || p.cargo > 0) {
-            p.crew = crew(cargoOf(u), owner, words, edge, arms, group);
+            p.crew = crew(cargoOf(u), owner, words, edge, own, led);
         }
         if (p.escort > 0) {
-            p.escorts = crew(GUNNER, owner, words, edge, arms, group);
+            p.escorts = crew(GUNNER, owner, words, edge, own, led);
+        }
+        if (p.heirs > 0) {
+            p.heir = power(content.unit(content.rules.bonds.heirUnit), owner, edge, own, led);
         }
         return p;
     }
 
+    /** Whose speed is meant when something speaks of Generals or Transports: only those Generals who stay on the ground, and the Recon too. */
+    private static List<String> moving(UnitDef u, List<String> words) {
+        List<String> all = new ArrayList<>(words);
+        if (u.general && u.flies) {
+            all.remove("generals");
+        } else if (u.id.equals("recon")) {
+            all.add("transport");
+        }
+        return all;
+    }
+
     /** What makes those better who get out of whoever is meant by these words. */
-    private Power crew(String who, Village owner, List<String> words, Edge edge, int arms, String group) {
-        Power p = power(content.unit(who), owner, edge, arms, group);
+    private Power crew(String who, Village owner, List<String> words, Edge edge, int arms, boolean led) {
+        Power p = power(content.unit(who), owner, edge, arms, led);
         p.hp += rules.growth.total(owner, "crew:hp:", words, edge.war);
         p.damage += rules.growth.total(owner, "crew:damage:", words, edge.war);
         p.protect(steps(rules.growth.total(owner, "safe:", words, edge.war)));
@@ -1254,6 +1652,7 @@ public final class RecordBuilder {
         e.heal = t.of("heal:");
         e.breath = t.of("breath:");
         e.mends = t.tenths("mends:");
+        e.homeMends = 10 * t.tenths("refits:"); // so much every second, not in ten of them
         e.cover = t.of("cover:");
         e.coverGround = t.of("coverground:");
         e.coverPlanes = t.of("coverplanes:");
@@ -1277,20 +1676,26 @@ public final class RecordBuilder {
         e.slowsFor = e.slows == 0 ? 0 : ticks(SLOWED_MS);
         e.farRate = t.of("farquick:");
         e.farDamage = t.of("fardamage:");
+        for (int tiles : LONG_SHOTS) {
+            int more = t.of("damage" + tiles + ":");
+            if (more > 0) {
+                e.longDamage = more;
+                e.longReach = 1000 * tiles;
+            }
+        }
         e.hunts = t.of("hunts:");
-        e.breach = t.of("breach:");
+        e.harder = t.of("breach:");
         return t.any || needed ? e : null;
     }
 
-    /** What makes troops better that were sent by somebody else. */
-    private static Power power(Host h, int arms) {
-        Power p = Power.of(arms + h.arms);
+    /** The same, and what is for them alone. */
+    private static Power with(Host h, Power p) {
         p.hp += h.hp;
         p.damage += h.damage;
         return p;
     }
 
-    /** First what makes the unit special, then one sum of everything its town and alliance add. */
+    /** First what makes the unit special, then one sum of everything its town and alliance add and the other side takes off. */
     private BattleRecord.UnitStat unitStat(UnitDef u, int level, String nation, Power power, Edge edge) {
         boolean leads = u.general || u.commander;
         UnitLevel own = content.special(nation, u, level);
@@ -1298,51 +1703,99 @@ public final class RecordBuilder {
         BattleRecord.UnitStat s = new BattleRecord.UnitStat();
         s.type = u.id;
         s.level = level;
-        s.hp = more(lv.hp + power.plusHp, power.hp);
-        s.damage = more(lv.damage + power.plusDamage, power.damage);
+        int hp = power.hp;
+        int damage = power.damage;
+        int quick = power.quick;
         if (edge != null) { // they attack: what the defender has on display and has learned makes them weaker
-            String group = u.general ? "generals" : u.commander ? "commanders" : u.facility;
-            s.hp = less(s.hp, edge.shield.of("foe:hp:" + group) + edge.shield.of("foe:hp:" + u.id));
-            s.damage = less(s.damage, edge.shield.of("foe:damage:" + group) + edge.shield.of("foe:damage:" + u.id));
+            for (String who : List.of(u.general ? "generals" : u.commander ? "commanders" : u.facility, u.kin, power.apart ? "" : u.id)) { // "foe:hp:" alone says nothing
+                hp -= edge.shield.of("foe:hp:" + who);
+                damage -= edge.shield.of("foe:damage:" + who);
+                quick -= edge.shield.of("foe:quick:" + who);
+            }
         }
-        int held = edge == null ? 0 : (edge.shield.of("foe:quick:" + (u.general ? "generals" : u.facility)) + edge.shield.of("foe:quick:" + u.id)) / 10;
-        s.period = beat((own != null ? own.periodMs : u.periodAt(level)) * 1000 / (1000 + power.quick) * 100 / left(held), 100);
+        s.hp = Math.max(more(lv.hp, hp) + power.plusHp, percent(lv.hp, left(Growth.MOST_OFF)));
+        s.damage = less(lv.damage + power.plusDamage, -damage);
+        s.bare = lv.damage + power.plusDamage;
+        s.grown = s.bare == 0 ? 0 : damage;
+        s.period = pause(own != null ? own.periodMs : u.periodAt(level), quick);
+        s.beat = beat(own != null ? own.periodMs : u.periodAt(level), 100);
+        s.quicker = quick;
         s.range = more(own != null ? own.range : u.rangeAt(level), power.reach) + TENTH * power.farther;
-        s.speed = more(u.speed, power.speed) * content.rules.tickMs / 1000;
-        s.flight = u.flightMs == 0 ? 0 : ticks(u.flightMs);
-        s.splash = u.splash + power.wider == 0 ? 0 : more(u.splash, power.splash) + TENTH * power.wider;
+        int pace = edge == null && lv.homePace > 0 ? percent(u.speedAt(level), lv.homePace) : u.speedAt(level); // some generals are faster while they defend
+        s.speed = more(pace, power.speed) * content.rules.tickMs / 1000;
+        Content.ShotDef shot = own != null && own.shot != null ? own.shot : u.shotAt(level);
+        int lands = shot == null ? 0 : ticks(shot.landsMs);
+        s.flight = shot == null || u.gunRange > 0 ? felt(u.blowMs) : lands; // whoever has a gun beside lays a charge by hand
+        s.gunFlight = u.gunRange > 0 ? lands : 0;
+        s.fires = shot == null || shot.leavesMs == 0 ? 0 : ticks(shot.leavesMs);
+        s.splash = u.splash + power.wider == 0 || u.rams ? 0 : more(u.splash, power.splash) + TENTH * power.wider;
+        if (u.rams) { // what makes a blast wider makes the first charge wider
+            s.charge = lv.charge == 0 ? 0 : lv.charge + power.plusDamage;
+            s.chargeReach = lv.chargeReach + TENTH * power.wider;
+            s.chargeAll = lv.charge > 0;
+        }
+        s.spared = lv.spared == 0 ? s.spared : new int[] {content.traits.indexOf("defensive"), lv.spared};
         s.heals = u.heals;
         s.prefer = u.prefer;
         s.seeks = u.prefer.equals("storage") ? traits(List.of("resource")) : u.prefer.equals("defence") ? traits(List.of("defensive")) : 0;
         s.traits = traits(u.traits);
         s.heavy = u.heavy;
-        Map<String, Integer> against = own != null && own.against != null ? own.against : u.againstAt(level);
-        s.against = new int[2 * against.size()];
-        int at = 0;
-        for (Map.Entry<String, Integer> e : against.entrySet()) {
-            s.against[at++] = content.traits.indexOf(e.getKey());
-            s.against[at++] = e.getValue() > 100 || against.size() == 1 ? e.getValue() + 10 * power.bonus : e.getValue(); // once more as much for every 1
-        }
+        s.against = against(own != null && own.against != null ? own.against : u.againstAt(level), power);
+        s.rockets = arm(lv.rockets, power);
+        s.cannon = edge == null ? null : arm(lv.cannon, power); // whoever defends leaves it alone
         s.coverUnits = power.coverUnits;
         s.coverGuns = power.coverGuns;
+        s.rides = u.traits.contains(MOUNTED) || u.id.equals("bunkertank");
+        s.sparedRiders = power.sparedRiders;
         s.flies = u.flies;
-        s.aims = u.aims;
+        s.hovers = u.hovers;
+        s.unheard = u.unheard;
+        s.aims = u.aimsAt(level);
         s.space = leads ? 10 : Math.max(1, u.spaceAt(level));
         s.sneaks = u.sneaks;
-        s.loyal = leads || power.loyal;
-        s.steady = power.steady;
+        s.wide = u.wide;
+        s.loyal = leads;
+        s.loyalFor = power.loyal;
+        s.firm = power.firm;
         s.extra = power.extra;
+        if (power.explosion > 0) {
+            s.extra = s.extra == null ? new BattleRecord.ExtraStat() : s.extra;
+            s.extra.blast = percent(lv.damage, power.explosion);
+            s.extra.blastReach = EXPLOSION_REACH;
+        }
         s.general = u.general;
+        s.leads = leads;
         s.factory = u.facility.equals("factory");
         s.mounted = u.mounted;
-        s.marks = u.marks + power.marks;
+        s.marks = (10 * u.marks + power.marks) / 10;
+        s.markTenths = (10 * u.marks + power.marks) % 10;
         s.leaves = u.leaves;
+        if (edge != null && u.brings > 0) { // whoever defends only heals
+            s.brings = u.brings + power.brings;
+            s.drops = more(u.drops, power.drops);
+        }
         s.ultra = u.ultra;
         s.rams = u.rams;
         s.stolid = u.stolid;
-        s.sighted = u.sighted;
+        s.sighted = u.sighted && !power.overWalls;
         s.looks = u.looks;
         s.lobs = u.lobs;
+        s.bombards = u.bombards;
+        s.cone = u.cone;
+        s.rooted = u.rooted;
+        s.intercepts = u.intercepts;
+        s.minRange = u.minRange;
+        s.strip = u.strip;
+        s.volley = u.volley == 0 ? 0 : u.volley + power.volley;
+        s.volleyWide = u.volleyWide;
+        s.twice = u.twice;
+        s.bombsFrom = u.bombsFrom;
+        Content.PinDef pins = u.pinsAt(level);
+        if (pins != null) {
+            s.pinDamage = pins.damage;
+            s.pinSpeed = pins.speed;
+            s.pinFor = ticks(pins.ms);
+        }
         s.quarry = u.quarry.isEmpty() ? 0 : traits(List.of(u.quarry));
         s.quarryReach = u.quarryReach;
         s.gunRange = u.gunRange;
@@ -1350,10 +1803,43 @@ public final class RecordBuilder {
         s.plane = u.plane;
         s.bombs = u.bombs;
         s.runs = u.runs;
-        s.strafe = u.strafe;
-        s.waveEvery = u.restMs == 0 ? 0 : beat(u.restMs, 100);
+        s.strafe = more(u.strafe, power.speed); // a faster plane needs more room to turn
+        s.stallFor = u.stallMs == 0 ? 0 : ticks(u.stallMs);
+        s.waveEvery = u.restMs == 0 ? 0 : wave(u.restMs, left(power.waves), power.sooner, percent(u.restMs, left(Growth.MOST_OFF)));
         s.danger = u.sneaks ? 0 : u.plane ? PLANE_DANGER * s.space : s.space;
         return s;
+    }
+
+    private int[] against(Map<String, Integer> against, Power power) {
+        boolean outfights = power.outfights > 0 && !against.containsKey(ON_FOOT);
+        int[] all = new int[2 * against.size() + (outfights ? 2 : 0)];
+        int at = 0;
+        for (Map.Entry<String, Integer> e : against.entrySet()) {
+            int blow = e.getValue() > 100 || against.size() == 1 ? e.getValue() + 10 * power.bonus : e.getValue(); // once more as much for every 1
+            all[at++] = content.traits.indexOf(e.getKey());
+            all[at++] = e.getKey().equals(ON_FOOT) ? more(blow, power.outfights) : blow;
+        }
+        if (outfights) {
+            all[at++] = content.traits.indexOf(ON_FOOT);
+            all[at] = more(100, power.outfights);
+        }
+        return all;
+    }
+
+    /** A second weapon. What makes its owner's shots hit harder, farther and wider does so with its own. */
+    private BattleRecord.WeaponStat arm(Content.WeaponDef def, Power power) {
+        if (def == null) {
+            return null;
+        }
+        BattleRecord.WeaponStat w = new BattleRecord.WeaponStat();
+        w.type = def.like;
+        w.damage = def.damage + power.plusDamage;
+        w.period = beat(def.periodMs, 100);
+        w.range = more(def.range, power.reach) + TENTH * power.farther;
+        w.flight = ticks(def.shot.landsMs);
+        w.splash = def.splash == 0 ? 0 : more(def.splash, power.splash) + TENTH * power.wider;
+        w.against = against(def.against, power);
+        return w;
     }
 
     /** What goes off by itself: Committees of the attacker bring it, and one of the defender calls for help over the first wall that falls. */
@@ -1385,6 +1871,31 @@ public final class RecordBuilder {
         return s;
     }
 
+    /** What only this general can do in a battle, as well as his owner has learned it; null for nothing. */
+    private TacticDef artOf(Village owner, String general, boolean war) {
+        TacticDef best = null;
+        for (TacticDef t : content.tactics) {
+            best = t.general.equals(general) && rules.growth.sum(owner, t.learned, war) > 0 ? t : best;
+        }
+        return best;
+    }
+
+    /** The same for a record, at this level of his art. {@code joins} is what makes those better who come to him; {@code edge} is null if he defends. */
+    private BattleRecord.TacticSlot art(BattleRecord r, TacticDef def, int level, String nation, Power joins, Edge edge) {
+        BattleRecord.TacticSlot s = new BattleRecord.TacticSlot();
+        s.type = def.id;
+        s.level = level;
+        s.kind = def.kind;
+        s.radius = at(def.radii, level, def.radius);
+        s.rate = at(def.rates, level, 0);
+        s.lasts = ticks(at(def.lasts, level, 0));
+        s.also = add(r, content.unit(def.also), level, nation, joins, edge);
+        s.alsoCount = def.alsoCount;
+        s.again = def.againMs == 0 ? 0 : ticks(def.againMs);
+        s.count = 1;
+        return s;
+    }
+
     private BattleRecord.TacticSlot tactic(BattleRecord r, TacticDef def, Village attacker, int arms, Edge edge) {
         boolean silo = def.facility.equals(Command.SILO);
         int level = rules.command.tacticLevel(attacker, def);
@@ -1408,6 +1919,7 @@ public final class RecordBuilder {
         s.stings = def.stings;
         s.stingFor = def.stingMs == 0 ? 0 : ticks(def.stingMs) - 1; // the blow itself comes in the step before
         s.later = def.laterMs == 0 ? 0 : ticks(def.laterMs);
+        s.waits = def.waitMs == 0 ? 0 : ticks(less(def.waitMs, rules.growth.tenths(attacker, "wait:" + def.id, edge.war)));
         s.draws = def.draws;
         s.count = silo ? rules.command.missiles(attacker, edge.war) : lent ? 1 : attacker.inStock(def.id);
         int lasts = at(def.lasts, level, 0);
@@ -1419,18 +1931,20 @@ public final class RecordBuilder {
         switch (def.kind) {
             case "troops":
                 UnitDef u = content.unit(def.unit);
-                boolean hired = def.facility.equals(Land.CAMP);
-                Power power = power(u, attacker, edge, arms + (hired ? edge.mercenaryArms : 0), hired ? "mercenaries" : "");
+                Power power = power(u, attacker, edge, arms, false, def.apart);
                 s.stat = add(r, u, def.unitLevels.isEmpty() ? u.top(rules.era(attacker)) : at(def.unitLevels, level, 1), attacker.nation, power, edge);
+                bonds(r, s.stat, u, attacker, 0, false, edge);
                 if (!def.also.isEmpty()) {
                     UnitDef also = content.unit(def.also);
-                    s.also = add(r, also, also.top(rules.era(attacker)), attacker.nation, power(also, attacker, edge, arms, ""), edge);
+                    s.also = add(r, also, also.top(rules.era(attacker)), attacker.nation, power(also, attacker, edge, arms, false), edge);
+                    bonds(r, s.also, also, attacker, 0, false, edge);
                     s.alsoCount = def.alsoCount;
                 }
                 for (Content.CrewDef c : def.crew) {
                     UnitDef other = content.unit(c.unit);
                     BattleRecord.CrewStat more = new BattleRecord.CrewStat();
-                    more.stat = add(r, other, c.level, attacker.nation, power(other, attacker, edge, arms, ""), edge);
+                    more.stat = add(r, other, c.level, attacker.nation, power(other, attacker, edge, arms, false), edge);
+                    bonds(r, more.stat, other, attacker, 0, false, edge);
                     more.count = c.count;
                     s.crew.add(more);
                 }
@@ -1441,10 +1955,10 @@ public final class RecordBuilder {
             case "disarm":
                 break;
             case "lock":
-                s.amount = ticks(less(more(s.amount, stronger + longer) + 1000 * rules.growth.sum(attacker, "seconds:" + def.id, edge.war), shorter));
+                s.amount = ticks(less(s.amount, shorter - stronger - longer) + 1000 * rules.growth.sum(attacker, "seconds:" + def.id, edge.war));
                 break;
             case "shelter":
-                s.lasts = ticks(less(more(lasts, stronger + longer), shorter));
+                s.lasts = ticks(less(lasts, shorter - stronger - longer));
                 break;
             case "mend":
                 s.amount = more(s.amount, stronger + all + rules.growth.tenths(attacker, "healing", edge.war) + 10 * edge.healing);
@@ -1470,30 +1984,28 @@ public final class RecordBuilder {
         return values.isEmpty() ? usual : values.get(Math.min(level, values.size()) - 1);
     }
 
-    /** Shares go by storage size; the last store takes what rounding leaves over. */
-    private void spreadLoot(BattleRecord r, Map<String, Long> loot) {
+    /** What can be taken is taken from every store by the same part of what lies there. */
+    private void spreadLoot(BattleRecord r, List<BuildingLevel> levels, Booty booty) {
+        int many = r.structures.size();
         for (int k = 0; k < content.resources.size(); k++) {
             String res = content.resources.get(k).id;
-            long total = loot.getOrDefault(res, 0L);
-            long room = 0;
-            BattleRecord.StructureStat last = null;
-            for (BattleRecord.StructureStat s : r.structures) {
-                long size = content.building(s.type).at(s.level).stores.getOrDefault(res, 0L);
-                if (size > 0) {
-                    room += size;
-                    last = s;
-                }
+            long left = booty.stores.getOrDefault(res, 0L);
+            Map<Integer, Long> known = booty.lies.get(res);
+            long[] lies = new long[many];
+            for (int i = 0; i < many; i++) {
+                BattleRecord.StructureStat s = r.structures.get(i);
+                lies[i] = known == null ? levels.get(i).stores.getOrDefault(res, 0L) : known.getOrDefault(s.y * r.gridSize + s.x, 0L);
             }
-            if (last == null) {
-                continue;
+            lies = known == null ? VillageRules.spread(left, lies) : lies;
+            long all = 0;
+            for (long one : lies) {
+                all += one;
             }
-            long given = 0;
-            for (BattleRecord.StructureStat s : r.structures) {
-                long size = content.building(s.type).at(s.level).stores.getOrDefault(res, 0L);
-                s.loot[k] = total * size / room;
-                given += s.loot[k];
+            long offer = left;
+            for (int i = 0; i < many && all > 0; i++) {
+                r.structures.get(i).loot[k] = Math.min(left, (offer * lies[i] + all - 1) / all);
+                left -= r.structures.get(i).loot[k];
             }
-            last.loot[k] += total - given;
         }
     }
 

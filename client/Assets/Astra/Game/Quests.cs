@@ -62,18 +62,36 @@ namespace Astra.Game
             return all;
         }
 
-        public void Claim(Content.QuestDef g) => Claim(new PlayerAction { type = "claim", target = g.id });
+        public void Claim(Content.QuestDef g)
+        {
+            string full = g.main ? "" : Full(g);
+            PlayerAction claim = new() { type = "claim", target = g.id };
+            if (full.Length > 0) app.Overlay.Notice(full, true);
+            else if (g.guide) Claim(claim);
+            else app.Mind(new[] { new Content.RewardDef { loot = g.reward } }, () => Claim(claim));
+        }
 
-        /// <summary>Claims one quest or many, and says what came in.</summary>
+        /// <summary>Why the reward has to wait: it is more than the stores can hold at all, or more than there is room for now. Nothing if there is room.</summary>
+        private string Full(Content.QuestDef g)
+        {
+            List<string> small = g.reward.Where(e => e.Value > Rules.Storage(Village, e.Key)).Select(e => Content.buildings.Find(b => b.At(1).stores.Or(e.Key, 0) > 0)?.name).Where(n => n != null).ToList();
+            return small.Count > 0 ? Texts.Get("quests.small", string.Join(", ", small)) : g.reward.Any(e => Village.Amount(e.Key) + e.Value > Rules.Storage(Village, e.Key)) ? Texts.Get("quests.full") : "";
+        }
+
+        /// <summary>Claims one quest or many, and says what came in and what lies in the inventory now. Main quests go on with what there is room for; every other reward waits.</summary>
         private void Claim(PlayerAction a)
         {
             HashSet<string> before = new(Village.claimed);
+            Bag over = a.type == "claim" ? Rules.goods.Spills(Village, Pays(Content.Quest(a.target))) : new Bag();
             if (!app.Try(a)) return;
-            Bag all = new();
+            Bag all = new(), kept = new();
             foreach (Content.QuestDef g in Content.quests.Where(g => Village.claimed.Contains(g.id) && !before.Contains(g.id)))
-                foreach (KeyValuePair<string, long> e in Pays(g)) all.Plus(e.Key, e.Value);
+                foreach (KeyValuePair<string, long> e in Pays(g)) (g.items.ContainsKey(e.Key) ? kept : all).Plus(e.Key, e.Value);
+            foreach (KeyValuePair<string, long> e in over) all.Plus(e.Key, -e.Value);
             App.Sound.Play("claim");
-            app.Overlay.Notice(Texts.Get("quest.claimed", Texts.Amounts(Content, all)));
+            if (all.Count > 0) app.Overlay.Notice(Texts.Get("quest.claimed", Texts.Amounts(Content, all)));
+            if (kept.Count > 0) app.Overlay.Notice(Texts.Get("quest.kept", Texts.Amounts(Content, kept)));
+            if (over.Count > 0) app.Overlay.Notice(Texts.Get("received.over", Texts.Amounts(Content, over)), true);
         }
 
         public void Open()
@@ -147,7 +165,7 @@ namespace Astra.Game
                 bool complete = Rules.agenda.Done(v, era, true) == Rules.agenda.All(era, true) && Rules.agenda.Done(v, era, false) == Rules.agenda.All(era, false);
                 if (complete) Kit.Pin(Kit.Picture(cell.transform, Icons.Of("sign/check")), 1, 1, -3, -3, 26, 26);
                 if (waits == 0) continue;
-                Kit.Badge(cell.transform, waits.ToString());
+                Kit.Badge(cell.transform, waits.ToString(), over: 0);
             }
             strip.anchoredPosition = new Vector2(at, 0);
         }
@@ -255,7 +273,7 @@ namespace Astra.Game
             }
             Chest(app.Windows.Aside(Beside), goals);
             Text ends = Kit.Size(Kit.Label(column, "", 18, TextAnchor.MiddleLeft, Kit.Dim), -1, 26);
-            app.Windows.Live(() => ends.text = Texts.Get("daily.reset", Texts.Time(Rules.daily.DayEnds(Client.Now) - Client.Now)));
+            app.Windows.Live(() => ends.text = Texts.Get("daily.reset", Texts.Time(Rules.daily.Ends(Village) - Client.Now)));
             foreach (Content.DailyGoalDef g in goals) Goal(column, g);
         }
 
@@ -303,8 +321,8 @@ namespace Astra.Game
             RectTransform box = Kit.Pin(Kit.Part(side, "slot"), 0.5f, 1, 0, -170, Beside - 10, 262).rectTransform;
             Kit.Pin(Kit.Label(box, Texts.Get("daily.chest", Rules.daily.Reached(Village), goals.Count), 18, TextAnchor.MiddleCenter), 0.5f, 1, 0, -14, Beside - 44, 66);
             for (int i = 0; i < goals.Count; i++)
-                Kit.Tick(box, Village.goalsPaid.Contains(goals[i].id), 0.5f, 1, (i % Across - 1) * 56, -88 - i / Across * 54, 38);
-            Key open = Kit.Pin(Kit.Button(side, Texts.Get(Village.goalChest ? "events.taken" : "claim"), () => app.Bring(new PlayerAction { type = "goalChest" }), Village.goalChest ? Kit.Plain : Kit.Go), 0.5f, 1, 0, -446, Beside - 10, 66);
+                Kit.Tick(box, Rules.daily.Progress(Village, goals[i]) >= Rules.daily.Target(Village, goals[i]), 0.5f, 1, (i % Across - 1) * 56, -88 - i / Across * 54, 38);
+            Key open = Kit.Pin(Kit.Button(side, Texts.Get(Village.goalChest ? "events.taken" : "claim"), () => app.Mind(Content.daily.chests, () => app.Bring(new PlayerAction { type = "goalChest" })), Village.goalChest ? Kit.Plain : Kit.Go), 0.5f, 1, 0, -446, Beside - 10, 66);
             open.interactable = Rules.daily.ChestReady(Village);
         }
 
@@ -463,7 +481,7 @@ namespace Astra.Game
                     app.Strikes.Open();
                     break;
                 case "warStars":
-                    app.Alliance.Open("war");
+                    app.Alliance.Together("war");
                     break;
                 case "sent":
                     app.Alliance.Open("troops");

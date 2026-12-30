@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Astra.Sim;
 
 namespace Astra.Trial
@@ -11,6 +12,10 @@ namespace Astra.Trial
         public List<Order> orders;
         public List<string> hashes;
         public BattleResult result;
+
+        /// <summary>The one with the most buildings, for whoever wants to fill it with a crowd. Those that were thrown together by chance are only there to be compared.</summary>
+        public static GoldenBattle Largest(IEnumerable<GoldenBattle> all) =>
+            all.Where(g => !g.name.StartsWith("strange", System.StringComparison.Ordinal)).OrderByDescending(g => g.record.structures.Count).First();
 
         /// <summary>Computes the battle here. Returns the first step that differs from the server's, or -1 if none does.</summary>
         public int FirstDifference()

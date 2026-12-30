@@ -120,7 +120,7 @@ for r in renewed("levels", read(T / "entity_upgrades_all.csv"), ("entity", "leve
         rises.setdefault(r["entity"], {})[int(r["level"])] = r
 bought = {}
 for r in renewed("prices", read(T / "building_levels.csv"), ("entity", "level"),
-                 dict(req_tc_level=of_level(lambda known: known["age"]), cost=joined("cost"), time_sec=of_level(lambda known: str(float(known["minutes"] or 0) * 60)),
+                 dict(req_tc_level=of_level(lambda known: known["age"]), cost=joined("cost"), alt_cost=joined("other"), time_sec=of_level(lambda known: str(float(known["minutes"] or 0) * 60)),
                       citizens=of_level(lambda known: known["citizens"]), xp=of_level(lambda known: dict(known["player"]).get("XP", ""))),
                  lambda config: [(e, str(n)) for e in BUILDINGS.values() for n in newer.levels(config, e) if n]):
     bought.setdefault(r["entity"], {})[int(r["level"])] = r
@@ -128,7 +128,7 @@ for r in renewed("prices", read(T / "building_levels.csv"), ("entity", "level"),
 
 def building(entity):
     """Every level with its own price; stats are what all levels up to it add up to. Barracks and the like also say which troops they teach how far."""
-    now, teaches, opens, skilled, out = {}, {}, {}, {}, []
+    now, teaches, opens, skilled, out, begun = {}, {}, {}, {}, [], {}
     for n in sorted(rises[entity]):
         r = rises[entity][n]
         for k, v in pairs(r["nonPersistentItemDeltas"]) + pairs(r["nonPersistentPlayerDeltas"]) + pairs(r["extraAttrs"]):
@@ -143,14 +143,17 @@ def building(entity):
                     now[k] = round(now.get(k, 0) + number(v), 4)
         b = bought.get(entity, {}).get(n)
         if n == 0 or not b or not b["req_tc_level"]:
+            begun = dict(begun=now["MAX_HEALTH"]) if n == 0 and "MAX_HEALTH" in now else begun  # what it can take before its first level is done
             continue
         lv = dict(era=int(b["req_tc_level"]), cost=money(b["cost"]), seconds=round(float(b["time_sec"] or 0)), crew=int(float(b["citizens"] or 0)), xp=int(float(b["xp"] or 0)), **{k: v for k, v in now.items()})
+        if b["alt_cost"]:  # paid in something else, if the player likes that better
+            lv["otherCost"] = money(b["alt_cost"])
         if entity in ("barracks", "oil_barracks", "air_barracks", "armory", "spell_factory", "embassy", "fort", "drone_factory"):
             lv["teaches"] = dict(teaches)
         if skilled:
             lv["skilled"] = dict(skilled)
         out.append(lv)
-    return dict(count=counts.get(entity) or counts.get(entity.lower()) or [], tags=tags(entity), levels=out, opens=opens)
+    return dict(count=counts.get(entity) or counts.get(entity.lower()) or [], tags=tags(entity), levels=out, opens=opens, **begun)
 
 
 names = {r["name"]: r for r in reversed(read(HERE / "phase56/T-combat/out/troop-combat-stats-v1.csv"))}
@@ -177,7 +180,8 @@ for t in hired:
     hits[t, "", 1] = {of_troop("damageBonusTarget")(newer.new, t, "1"): round(100 * float(of_troop("damageBonusModifier")(newer.new, t, "1")))}
 carried = {r["entity"]: [t for t in re.split(r"[;,| ]+", r["tags"]) if t] for r in read(T / "entity_helpers_tags.csv")}
 carried.update({t: newer.tags(newer.new, t) for t in hired})
-ASKED = {t for one in hits.values() for t in one} | {"resistant_to_damage_spells"}  # a tag that nobody asks for is left out
+# a tag that nobody asks for is left out. "attack_goal_defensive" says what has to fall before an army comes home
+ASKED = {t for one in hits.values() for t in one} | {"resistant_to_damage_spells", "attack_goal_defensive", "heli", "flying", "scan_for_defenders", "targeted_by_directive_cripple", "defender_factory_stealth", "knockback_immune", "building_splash"}
 NATIONS = dict(greece="GREECE", rome="ROME", china="CHINA", japan="JAPAN", england="ENGLAND", france="FRANCE", germany="GERMANY", korea="KOREA")
 
 
@@ -201,7 +205,34 @@ def own(nation, troop):
     for r in sorted((r for r in all_troops if r["nation"] == nation and r["troop"] == troop), key=lambda r: int(r["level"])):
         f = lambda k: number(r[k]) if r[k] else 0
         out.append(dict(level=int(r["level"]), name=r["name_en"], hp=f("maxHealth"), damage=f("damage"), beat=f("attackSpeed"), reach=f("attackRadius"), against=hits.get((troop, nation, int(r["level"])), {})))
+    for lv in out:
+        lv.update(newer.fighting(troop, lv["level"], nation))
     return out
+
+
+def beside(id, level):
+    """What only a few have: a blow of its own against walls, how far the first one goes, by how many percent less the shots of defenses hurt, a pace that is not that of its body,
+    how much faster a general is who defends a town (commanders have that number too, but nobody asks for it), and a second weapon: one only for buildings, or one beside the other."""
+    t = newer.troops(newer.new).get(id)
+    row = next((c for c in t.iterfind("config") if c.get("level") == str(level) and not c.get("nation")), None) if t is not None else None
+    if row is None:
+        return {}
+    dual, out = row.find("dualAttack[@dualTargetOnly='wall']"), {}
+    ram = dual if dual is not None else row
+    if ram.get("multiplySapOnly") == "true":
+        out = dict(charge=number(ram.get("damage")) if dual is not None else 0, chargeReach=number(ram.get("splashRadius")))
+    less = {r.get("attackerTag"): number(r.get("reductionPercentage")) for r in row.iterfind("damageReductions/damageReduction")}
+    assert set(less) <= {"defensive_building"}, (id, level, less)
+    out.update(spared=less.get("defensive_building", 0), pace=number(row.get("moveSpeed") or row.get("flightSpeed") or "0"),
+               homePace=number(row.get("defenseMoveSpeedMultiplier") or "0") if id.startswith("general_") else 0)
+    arm = row.find("dualAttack[@dualTargetOnly='building']")
+    if arm is not None:
+        out["rockets"] = dict(damage=number(arm.get("damage")), beat=number(arm.get("attackSpeed")), reach=number(arm.get("attackRadius")), splash=number(arm.get("splashRadius")), shot=newer.shots()[arm.get("projectileAnimation")],
+                              against={m.get("target"): round(100 * number(m.get("multiplier"))) for m in arm.iterfind("damageMultipliers/damageMultiplier")})
+    if row.get("secondaryAttackDamage"):
+        out["cannon"] = dict(damage=number(row.get("secondaryAttackDamage")), beat=number(row.get("secondaryAttackSpeed")), reach=number(row.get("secondaryAttackRadius")),
+                             shot=newer.shots()[row.get("secondaryProjectileAnimation")])
+    return {k: v for k, v in out.items() if v}
 
 
 def troop(id):
@@ -212,11 +243,15 @@ def troop(id):
         for kind, n in ((r["researchCostType"], f("researchCostAmount")), (r["secondResearchCostType"], f("secondResearchCostAmount"))):
             if kind in MONEY and n:
                 study[MONEY[kind]] = n
+        more = beside(id, int(r["level"]))
+        others = more.get("rockets", {}).get("against", {})  # the list of the research does not say which weapon
         out.append(dict(name=r["name_en"], era=int(r["unlockAge"] or 0), space=f("popValue"), cost={MONEY[r["buildCostType"]]: f("buildCostAmount")} if r["buildCostType"] in MONEY and f("buildCostAmount") else {},
                         train=f("buildTime"), study=study, seconds=f("researchTime"), xp=f("xp"), hp=f("maxHealth"), damage=f("damage"), beat=f("attackSpeed"), reach=f("attackRadius"),
-                        likes=r["preferredTarget"], against=hits.get((id, "", int(r["level"])), {})))
+                        likes=r["preferredTarget"], against={t: n for t, n in hits.get((id, "", int(r["level"])), {}).items() if t not in others}, **more))
+    for n, lv in enumerate(out, 1):
+        lv.update(newer.fighting(id, n))
     keep = {k: extra.get(k) for k in ("minRange", "splashRadius", "entity_speed", "multiAttackCount", "damageDelay") if extra.get(k)}
-    return dict(**{k: number(v) for k, v in keep.items()}, tags=tags(id), levels=out)
+    return dict(**{k: number(v) for k, v in keep.items()}, **newer.manner(id), tags=tags(id), levels=out)
 
 
 def technologies():
@@ -265,6 +300,9 @@ for r in renewed("ramps", read(T / "market_ramping_costs.csv"), ("market_item", 
     tables["ramps"].setdefault(r["market_item"], []).append([r["costType"].lower(), int(r["costAmount"])])
 # how many seconds the first one of a building takes, the second and so on: in no table of the research, so read from the newer configuration alone
 tables["first"] = {id: [int(t.get("amount")) for t in m.iterfind("rampingTimes/time")] for m in newer.new.iter("marketItem") for id, e in BUILDINGS.items() if m.get("name") == e and m.find("rampingTimes/time") is not None}
+# what a wonder can take in each age of its town: in no table either
+for id, w in WONDERS.items():
+    tables["wonders"][id]["hp"] = [int(m.get("amount")) for m in sorted(newer.entity("new", "wonder_" + w).iter("maxHealth"), key=lambda m: int(m.get("age")))]
 (ROOT / "content/tables.json").write_text(json.dumps(tables, ensure_ascii=False, separators=(",", ":")).replace('{"era"', '\n{"era"').replace('{"name"', '\n{"name"') + "\n", encoding="utf-8")
 print({k: len(v) for k, v in tables.items()}, [i for i in BUILDINGS if i not in tables["buildings"]], [i for i in TROOPS if i not in tables["troops"]])
 print(len(newer.changed), "cells from the newer configuration:", dict(Counter(name[0] for name, *_ in newer.changed)))

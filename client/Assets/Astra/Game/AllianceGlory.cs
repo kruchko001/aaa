@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using Astra.Net;
 using Astra.Rules;
 using UnityEngine;
@@ -49,14 +51,16 @@ namespace Astra.Game
 
             RectTransform prizes = Shelf(column, 72, Kit.Plain);
             int ready = Client.Membership.stars;
-            Words(prizes, Texts.Get("glory.rewards"), Texts.Get("glory.rewards.how"));
-            Button claim = Kit.Size(Kit.Button(prizes, Texts.Get("claim") + (ready > 0 ? " (" + ready + ")" : ""), () => app.Run(async () =>
+            Text left = Words(prizes, Texts.Get("glory.rewards"), Texts.Get("glory.rewards.how")).GetComponentsInChildren<Text>()[1];
+            if (ready > 0) app.Windows.Live(() => left.text = Texts.Get("glory.rewards.claim", Texts.Time(g.until - Client.Now)));
+            IEnumerable<Content.RewardDef> Waiting() => Enumerable.Range(g.claimed + 1, Math.Max(0, g.best - g.claimed)).Select(i => ladder.Reward(i, Rules.Era(Village)));
+            Button claim = Kit.Size(Kit.Button(prizes, Texts.Get("claim") + (ready > 0 ? " (" + ready + ")" : ""), () => app.MindAll(Waiting(), () => app.Run(async () =>
             {
                 Bag got = await Client.ClaimGlory();
-                await Load();
+                await Afterwards(Load);
                 app.Windows.Rebuild();
                 app.Received(got);
-            }), Kit.Go), 150, 54);
+            })), Kit.Go), 150, 54);
             claim.interactable = ready > 0;
 
             Words(Shelf(column, 62), Texts.Get("glory.streak", g.streak), Texts.Get("glory.streak.how", rules.streak));
@@ -74,6 +78,7 @@ namespace Astra.Game
                 Kit.Size(Kit.Button(row, Texts.Get("glory.rewards"), () => Stars(which), Kit.Plain, null, 16), 190, 44).name = "Button stars " + (i + 1);
             }
             Note(column, Texts.Get("glory.how", rules.fall), 50);
+            Note(column, Texts.Get("glory.rewards.lapse"));
         }
 
         /// <summary>The stars of a division: the Glory at which each begins, and what it brings to a town of this age.</summary>

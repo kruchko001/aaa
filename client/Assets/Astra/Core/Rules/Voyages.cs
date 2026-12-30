@@ -5,8 +5,8 @@ using static Astra.Rules.Content;
 
 namespace Astra.Rules
 {
-    /// <summary>Expeditions: one citizen sails from the Dock, for nothing, and cannot be called back. The citizen is free when the
-    /// time is up; what came with the ship is brought in with a tap.</summary>
+    /// <summary>Expeditions: one citizen sails from the Dock, for nothing, and cannot be called back, only brought home sooner. The
+    /// citizen is free when the time is up; what came with the ship is brought in with a tap.</summary>
     public sealed class Voyages {
         public const string DOCK = "dock";
 
@@ -60,25 +60,15 @@ namespace Astra.Rules
 
         /// <summary>What it brings home.</summary>
         public RewardDef Brings(Village v, PortDef port) {
-            RewardDef all = rules.goods.Richer(port.brings, rules.growth.Sum(v, "voyage:loot", false), true);
+            RewardDef all = rules.goods.Richer(port.brings, rules.growth.Sum(v, "voyage:loot", false), false);
             all.goods = port.brings.goods + rules.growth.Sum(v, "voyage:goods", false);
             return all;
         }
 
-        /// <summary>No work on the Dock while somebody is under way or a cargo waits.</summary>
+        /// <summary>No work on the Dock while somebody is under way.</summary>
         internal bool Busy(Village v) {
             foreach (Village.Voyage s in v.voyages) {
-                if (s.endsAt > 0) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        /// <summary>Whether any general is at sea.</summary>
-        internal bool Anybody(Village v) {
-            foreach (Village.Voyage s in v.voyages) {
-                if (s.endsAt > 0 && !s.back && s.general != "") {
+                if (s.endsAt > 0 && !s.back) {
                     return true;
                 }
             }
@@ -93,6 +83,21 @@ namespace Astra.Rules
                 }
             }
             return false;
+        }
+
+        /// <summary>When the ship of this slot comes home, 0 if none is under way.</summary>
+        internal long HomeAt(Village v, int x) {
+            Village.Voyage trip = Slot(v, x);
+            return trip == null || trip.back ? 0 : trip.endsAt;
+        }
+
+        /// <summary>It comes home so much sooner, with everybody on board.</summary>
+        internal void Sooner(Village v, int x, long ms) {
+            Village.Voyage trip = Slot(v, x);
+            trip.endsAt -= ms;
+            if (trip.general != "") {
+                v.generals.Get(trip.general).restUntil -= ms;
+            }
         }
 
         internal void Settle(Village v, long now) {
@@ -158,7 +163,7 @@ namespace Astra.Rules
             if (s.endsAt > 0 || dock.job != null) {
                 return VillageRules.BUSY;
             }
-            if (rules.BusyCitizens(v) + Crew(v) > rules.Citizens(v)) {
+            if (!rules.Hands(v, Crew(v))) {
                 return VillageRules.NO_CITIZEN;
             }
             long until = now + Takes(v, port);
@@ -253,7 +258,7 @@ namespace Astra.Rules
             if (s == null) {
                 return VillageRules.BAD_REQUEST;
             }
-            if (s.endsAt > 0) {
+            if (s.endsAt > 0 || rules.Shut(v, DOCK)) {
                 return VillageRules.BUSY;
             }
             Bag price = new();

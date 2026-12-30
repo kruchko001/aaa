@@ -23,8 +23,8 @@ class EncyclopediaTest {
     /** Some numbers stand in the rules themselves and not in the content. */
     @Test
     void numbersOfTheRulesAreTold() {
-        assertEquals(List.of(Growth.MOST_OFF), numbers("museum", "battle-modifier-limits"));
-        assertEquals(List.of(Growth.MOST_OFF), numbers("council", "battle-modifier-limits"));
+        assertEquals(List.of(Growth.MOST_OFF, 100 - VillageRules.LEAST_TRAINING), numbers("museum", "battle-modifier-limits"));
+        assertEquals(List.of(Growth.MOST_OFF, 100 - VillageRules.LEAST_TRAINING), numbers("council", "battle-modifier-limits"));
         assertEquals(List.of(Museum.BENEFITS), numbers("museum", "artifacts"));
         assertEquals(List.of(Museum.BENEFITS + 1), numbers("museum", "mythical-artifacts"));
         assertEquals(List.of(Council.FUSE), numbers("council", "fusion"));

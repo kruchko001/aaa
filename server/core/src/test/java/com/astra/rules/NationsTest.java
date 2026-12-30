@@ -176,6 +176,20 @@ class NationsTest {
         }
     }
 
+    /** What comes back goes into the stores like everything else: only as much as there is room for. */
+    @Test
+    void whatTheGreeksGetBackNeedsRoom() {
+        Village v = town(9, "greece");
+        long price = RULES.land.placePrice(v, CONTENT.building("stables")).get("gold");
+        assertTrue(price > 100);
+        for (long room : new long[] {price, 1}) {
+            v.resources.put("gold", RULES.storage(v, "gold") - room + price);
+            assertEquals("OK", RULES.apply(v, VillageRulesTest.spot(v, "stables"), VillageRulesTest.T0));
+            assertEquals("OK", RULES.apply(v, VillageRulesTest.act("finish", "building", v.buildings.get(v.buildings.size() - 1).id, 0, 0, 1), VillageRulesTest.T0));
+            assertEquals(RULES.storage(v, "gold") - room + Math.min(room, price / 20), v.amount("gold"));
+        }
+    }
+
     /** What is said of the nations: who has which own unit, and what it has at its last level beside the common one: hitpoints, damage, period and range. */
     @Test
     void ownUnitsAreWhatTheResearchSays() {
@@ -239,9 +253,12 @@ class NationsTest {
         return (v.amount("gold") - gold) / 1000;
     }
 
-    /** Greeks end the last minutes of a building for nothing, others only the last five; a lesson costs them what it costs everybody. */
+    /**
+     * Greeks end the last minutes of whatever is built or learned for nothing, others only the last five: 15 minutes in the fourth age, 5 more with every age after it. Lessons of the
+     * University, training, trips and the like cost everybody the same, to the last minute.
+     */
     @Test
-    void theLastMinutesOfABuildingAreFree() {
+    void theLastMinutesOfWorkAreFree() {
         for (String nation : List.of("greece", "rome")) {
             Village v = town(4, nation);
             Village.Building b = v.buildings.stream().filter(x -> x.type.equals("barracks")).findFirst().orElseThrow();
@@ -251,7 +268,20 @@ class NationsTest {
             long crowns = v.amount("crowns");
             assertEquals("OK", RULES.apply(v, VillageRulesTest.act("finish", Haste.BUILDING, b.id, 0, 0, 1), T0));
             assertEquals(nation.equals("greece"), crowns == v.amount("crowns"));
-            assertEquals(300_000, RULES.haste.freeMs(v, Haste.STUDY));
+            for (int era : new int[] {4, 5, 18}) {
+                Village grown = town(era, nation);
+                long free = nation.equals("greece") ? (era - 1) * 5 * 60_000L : 300_000;
+                for (String what : List.of(Haste.BUILDING, Haste.CLEARING, Haste.PAVING, Haste.STUDY, Haste.SECOND_STUDY, "library", "library+", Growth.CASTLE, Command.LESSON, Command.ACADEMY, Command.DRONES,
+                        Museum.HOUSE, Depot.VAULT, Haste.REST + "alexander")) {
+                    assertEquals(free, RULES.haste.freeMs(grown, what), what + " in age " + era);
+                    assertEquals(0, RULES.haste.crownsToEnd(grown, what, free), what);
+                    assertTrue(RULES.haste.crownsToEnd(grown, what, free + 1000) > 0, what);
+                }
+                for (String what : List.of("university", "university+", Haste.QUEUE + "barracks", Manufactory.ORDER, Haste.SENDING, Haste.ERRAND, Haste.RIPENING, Haste.VOYAGE)) {
+                    assertEquals(0, RULES.haste.freeMs(grown, what), what);
+                    assertEquals(1, RULES.haste.crownsToEnd(grown, what, 1000), what);
+                }
+            }
         }
     }
 
@@ -289,6 +319,103 @@ class NationsTest {
                 assertEquals(n.id, hosts.get(0).nation);
                 Content.BuildingDef house = CONTENT.building(WarBase.POST);
                 assertEquals(house.at(house.top(era)).teaches.get(post.id), hosts.get(0).level);
+            }
+        }
+    }
+
+    /** Where the United Nations have fallen, one soldier each comes whom only one nation has: who they are and how good, the research says. */
+    @Test
+    void eightNationsSendSomebodyWhenTheirHouseFalls() {
+        RecordBuilder records = new RecordBuilder(CONTENT, RULES);
+        for (int era : new int[] {CONTENT.building("unitednations").at(1).era, LAST}) {
+            Village v = VillageRulesTest.developed(era);
+            v.nation = "japan";
+            Village.Building wonder = VillageRulesTest.stand(v, "unitednations");
+            RecordBuilder.Edge edge = new RecordBuilder.Edge();
+            edge.hosts = records.homeHosts(v);
+            BattleRecord r = records.build(v, RecordBuilder.layoutOf(v), v.nation, Map.of(), 1, edge);
+            List<String> sent = new java.util.ArrayList<>();
+            for (BattleRecord.StructureStat s : r.structures) {
+                for (BattleRecord.GuardGroup g : s.avengers) {
+                    BattleRecord.UnitStat u = r.unitStats.get(g.stat);
+                    Content.SpecialDef own = CONTENT.nation(g.nation).special;
+                    assertEquals("unitednations", s.type);
+                    assertEquals("post" + own.replaces, u.type);
+                    assertEquals(List.of(own.post.get(u.level - 1).hp, own.post.get(u.level - 1).damage), List.of(u.hp, u.damage), g.nation);
+                    sent.add(g.count + " " + g.nation + " " + u.level);
+                }
+            }
+            assertEquals(List.of("1 greece 9", "1 france 9", "1 japan 10", "1 germany 10", "1 rome 10", "1 china 10", "1 korea 10", "1 england 10"), sent);
+            wonder.level--;
+            assertTrue(records.homeHosts(v).stream().noneMatch(h -> h.from.equals("unitednations")), "nobody comes to a building site");
+        }
+    }
+
+    /** Where a Unisphere has fallen, one of the best coalitions that defend comes, with twice as many as in a war. Each battle draws another one, and the same battle always the same. */
+    @Test
+    void oneOfTheBestCoalitionsComesWhenTheUnisphereFalls() {
+        RecordBuilder records = new RecordBuilder(CONTENT, RULES);
+        Village v = VillageRulesTest.developed(LAST);
+        Village.Building wonder = VillageRulesTest.stand(v, "unisphere");
+        Village.Building embassy = v.buildings.stream().filter(b -> b.type.equals(Goods.EMBASSY)).findFirst().orElseThrow();
+        v.buildings.removeIf(b -> b.type.equals(Goods.EMBASSY) && b != embassy);
+        embassy.level = 7;
+        v.unitLevels.keySet().removeIf(id -> id.startsWith("a-"));
+        assertEquals(java.util.Set.of("6 chariotarcher 1", "16 toa 1", "4 urumi 1", "4 t34 1", "8 md500 1"), sent(records, v));
+        embassy.level = 2;
+        assertEquals(java.util.Set.of("6 chariotarcher 1", "16 toa 1"), sent(records, v), "the others are not known yet");
+        embassy.level = 7;
+        v.unitLevels.putAll(Map.of("a-maori", 8, "a-russians", 8, "a-indians", 7, "a-aztecs", 8));
+        assertEquals(java.util.Set.of("32 toa 8", "4 t34 8"), sent(records, v));
+        wonder.level--;
+        assertTrue(sent(records, v).isEmpty(), "nobody comes to a building site");
+        v.buildings.remove(embassy);
+        wonder.level++;
+        assertTrue(sent(records, v).isEmpty(), "without an Embassy there are no coalitions");
+    }
+
+    private static java.util.Set<String> sent(RecordBuilder records, Village v) {
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        RecordBuilder.Edge edge = new RecordBuilder.Edge();
+        edge.hosts = records.homeHosts(v);
+        for (int seed = 0; seed < 60; seed++) {
+            List<String> once = avengers(records.build(v, RecordBuilder.layoutOf(v), "", Map.of(), seed, edge));
+            assertEquals(once, avengers(records.build(v, RecordBuilder.layoutOf(v), "", Map.of(), seed, edge)));
+            assertTrue(once.size() <= 1);
+            seen.addAll(once);
+        }
+        return seen;
+    }
+
+    private static List<String> avengers(BattleRecord r) {
+        return r.structures.stream().filter(s -> s.type.equals("unisphere")).flatMap(s -> s.avengers.stream())
+                .map(g -> g.count + " " + r.unitStats.get(g.stat).type + " " + r.unitStats.get(g.stat).level).toList();
+    }
+
+    /** Out of a Blacksmith that has fallen come those whom only its nation has, as good as the Command Post of the town makes them; where there is none they are of the third level. */
+    @Test
+    void aFallenBlacksmithSendsWhomOnlyItsNationHas() {
+        RecordBuilder records = new RecordBuilder(CONTENT, RULES);
+        Map<String, Integer> many = Map.of("soldier", 4, "archer", 3, "cavalry", 2);
+        for (Content.NationDef n : CONTENT.nations) {
+            for (int post : new int[] {0, 1, 9}) {
+                Village v = VillageRulesTest.developed(LAST);
+                v.nation = n.id;
+                v.learned.put("tech-resistance", 5);
+                v.buildings.removeIf(b -> b.type.equals(WarBase.POST));
+                if (post > 0) {
+                    VillageRulesTest.stand(v, WarBase.POST, post);
+                }
+                BattleRecord r = records.build(v, RecordBuilder.layoutOf(v), n.id, Map.of(), 1, new RecordBuilder.Edge().with(RULES.growth.shieldOf(v, false)));
+                BattleRecord.StructureStat smith = r.structures.stream().filter(s -> s.type.equals(VillageRules.BLACKSMITH)).findFirst().orElseThrow();
+                assertEquals(1, smith.avengers.size());
+                BattleRecord.GuardGroup g = smith.avengers.get(0);
+                BattleRecord.UnitStat u = r.unitStats.get(g.stat);
+                String who = "post" + n.special.replaces;
+                int level = post == 0 ? 3 : CONTENT.building(WarBase.POST).at(post).teaches.get(who);
+                Content.UnitLevel own = n.special.post.get(level - 1);
+                assertEquals(List.of(who, level, many.get(n.special.replaces), n.id), List.of(u.type, u.level, g.count, g.nation), n.id);
+                assertEquals(List.of(own.hp, own.damage), List.of(u.hp, u.damage), n.id);
             }
         }
     }

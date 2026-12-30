@@ -8,9 +8,14 @@ namespace Astra.Game
         /// <summary>asin(84 / 112).</summary>
         public const float Pitch = 48.5904f;
         public static readonly Quaternion Facing = Quaternion.Euler(Pitch, 45, 0);
-        private const float Nearest = 4f, Farthest = 24f, Distance = 80f;
-        /// <summary>A shock is over after so many seconds. Two fingers may pull by so much further than the limit; let go, the picture springs back.</summary>
-        private const float Shock = 0.4f, Slack = 1.18f;
+        /// <summary>The research measures half the height that is seen, and a tile is 91 high there. Here one is as high as its diagonal looks from above.</summary>
+        private const float Unit = 1.0607f / 91;
+        /// <summary>How near and how far one sees at rest: 8 and 31 tiles from the lower edge to the upper one, on a weak phone no more than 16.</summary>
+        private static readonly float Nearest = 360 * Unit, Farthest = (Device.Weak ? 750 : 1400) * Unit;
+        /// <summary>Two fingers may pull a little further; let go, the picture springs back.</summary>
+        private static readonly float Near = 300 * Unit, Far = (Device.Weak ? 810 : 1500) * Unit;
+        /// <summary>A shock is over after so many seconds.</summary>
+        private const float Shock = 0.4f, Distance = 80f;
         /// <summary>How the picture comes nearer when the player gets somewhere: from how much further away, and for how long. The first picture after
         /// loading may take long; so that it does not swallow the whole way, no picture counts for more than the last of these.</summary>
         private const float From = 1.22f, Nears = 0.7f, Hitch = 0.05f;
@@ -49,14 +54,15 @@ namespace Astra.Game
             focus = ground;
             glide = Vector3.zero;
             nearing = 0;
-            lens.orthographicSize = size;
+            lens.orthographicSize = Mathf.Clamp(size, Nearest, Farthest);
         }
 
         /// <summary>The player gets somewhere: the picture comes nearer until it has this size.</summary>
         public void Arrive(Vector3 ground, float size)
         {
-            LookAt(ground, size * From);
-            (nearing, goal) = (1, size);
+            LookAt(ground, size);
+            (nearing, goal) = (1, Size);
+            lens.orthographicSize = goal * From;
         }
 
         /// <summary>The spot at this height that lies under a point of the screen.</summary>
@@ -67,6 +73,9 @@ namespace Astra.Game
         }
 
         public Vector3 ToScreen(Vector3 world) => lens.WorldToScreenPoint(world);
+
+        /// <summary>How far a point of the screen lies to the right of a spot in the world and above it, as the pictures are painted: in units of the world.</summary>
+        public Vector2 Beside(Vector3 world, Vector2 screen) => (screen - (Vector2)ToScreen(world)) * (2 * lens.orthographicSize / lens.pixelHeight);
 
         public void Pan(Vector2 from, Vector2 to)
         {
@@ -82,7 +91,7 @@ namespace Astra.Game
             nearing = 0;
             float size = lens.orthographicSize;
             if (size < Nearest && factor > 1 || size > Farthest && factor < 1) factor = Mathf.Lerp(1, factor, 0.35f); // it gives way, but unwillingly
-            lens.orthographicSize = Mathf.Clamp(size / factor, Nearest / Slack, Farthest * Slack);
+            lens.orthographicSize = Mathf.Clamp(size / factor, Near, Far);
             Shift(before - Ground(around));
         }
 

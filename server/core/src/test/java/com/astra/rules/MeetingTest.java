@@ -75,20 +75,133 @@ class MeetingTest {
     }
 
     @Test
-    void aLibraryIsNotRaisedWhileSomebodyLearnsThereNorACastleWhoseGeneralIsAtSea() {
-        Village.Building library = house("library"), castle = house("castle");
-        library.level = 1;
-        castle.level = 3;
-        String subject = subjects("library").get(0);
-        ok("learn", subject, 0, 0, T0);
-        assertEquals("BUSY", run("upgrade", "", library.id, 0, T0));
-        ok("cancelLesson", "library", 0, 0, T0);
+    void onlyBlacksmithAndDockFinishBeforeTheyAreRaised() {
+        Village.Building library = house("library"), castle = house("castle"), smithy = house("blacksmith"), dock = house("dock");
+        for (Village.Building b : List.of(library, castle, smithy, dock)) { // so that there is a next level
+            b.level--;
+        }
+        List<String> two = subjects("library");
+        ok("learn", two.get(0), 0, 0, T0);
         ok("upgrade", "", library.id, 0, T0);
+        ok("cancelLesson", "library", 0, 0, T0);
+        ok("learn", two.get(1), 0, 0, T0); // and somebody can begin there in the meantime
+        RULES.settle(v, T0 + 400L * 24 * HOUR);
+        assertEquals(1, RULES.growth.levelOf(v, two.get(1)));
+        assertEquals(12, library.level);
+
+        long now = T0 + 400L * 24 * HOUR;
+        String unit = CONTENT.units.stream().filter(u -> u.trainable && RULES.growth.levelOf(v, u.id) == 0 && v.unitLevel(u.id) < u.top(12)).findFirst().orElseThrow().id;
+        ok("study", unit, 0, 0, now);
+        assertEquals("BUSY", run("upgrade", "", smithy.id, 0, now));
+        assertTrue(RULES.advisor.tips(v, now).stream().noneMatch(t -> t.def.id.equals("blacksmith")), "and nobody is told to");
+        now = v.study.endsAt;
+        assertTrue(RULES.advisor.tips(v, now).stream().anyMatch(t -> t.def.id.equals("blacksmith")));
+        ok("upgrade", "", smithy.id, 0, now); // what is done need not be taken over first
+
         v.generals.put("alexander", new Village.General());
-        ok("sail", "alexander", 0, 0, T0);
-        assertEquals("GENERAL_AWAY", run("upgrade", "", castle.id, 0, T0));
-        RULES.settle(v, v.voyages.get(0).endsAt);
-        ok("upgrade", "", castle.id, 0, v.voyages.get(0).endsAt);
+        v.generals.get("alexander").level = 1;
+        ok("sail", "alexander", 0, 0, now);
+        ok("upgrade", "", castle.id, 0, now);
+        assertEquals("BUSY", run("upgrade", "", dock.id, 0, now));
+        now = v.voyages.get(0).endsAt;
+        ok("upgrade", "", dock.id, 0, now);
+        ok("unload", "", 0, 0, now); // the cargo waits, and can be taken at any time
+    }
+
+    @Test
+    void aHouseThatIsRaisedTakesNothingNew() {
+        v = developed(16);
+        for (String more : List.of("temple", "vault", "waracademy", "dronefactory")) {
+            stand(v, more);
+        }
+        CONTENT.resources.forEach(r -> v.resources.put(r.id, 90_000_000L));
+        CONTENT.items.stream().filter(i -> i.temple > 0).forEach(i -> i.price.forEach((good, n) -> v.resources.put(good, 1_000L)));
+        v.generals.put("alexander", new Village.General());
+        v.generals.get("alexander").level = 2;
+        v.leader = "alexander";
+        RULES.settle(v, T0);
+        String unit = CONTENT.units.stream().filter(u -> u.trainable && v.unitLevel(u.id) < u.top(16)).findFirst().orElseThrow().id;
+        String coalition = CONTENT.coalitions.get(0).id;
+        String hired = CONTENT.tactics.stream().filter(t -> t.facility.equals("mercenarycamp") && t.era <= 16 && t.houseTo >= RULES.facilityLevel(v, "mercenarycamp")).findFirst().orElseThrow().id;
+        String flies = CONTENT.units.stream().filter(u -> u.trainable && u.facility.equals("airstrip")).findFirst().orElseThrow().id;
+        Map<String, List<Action>> shut = Map.of(
+            "blacksmith", List.of(act("study", unit, 0, 0, 0, 1), act("study", coalition, 0, 0, 0, 1)),
+            "waracademy", List.of(act("train", "firstaid", 0, 0, 0, 1)),
+            "mercenarycamp", List.of(act("train", hired, 0, 0, 0, 1)),
+            "castle", List.of(act("train", "alexander", 0, 0, 0, 1)),
+            "dronefactory", List.of(act("train", Command.DRONES, 0, 0, 0, 1)),
+            "embassy", List.of(act("form", coalition, 0, 0, 0, 1)),
+            "temple", List.of(act("bless", "b-gathering", 0, 0, 0, 1)),
+            "vault", List.of(act("deposit", "food", 0, 0, 0, 100)),
+            "dock", List.of(act("sail", "", 0, 0, 0, 1), act("nextOffer", "", 0, 0, 0, 1)));
+        Map<String, List<Action>> open = Map.of(
+            "library", List.of(act("learn", subjects("library").get(0), 0, 0, 0, 1)),
+            "university", List.of(act("learn", subjects("university").get(0), 0, 0, 0, 1)),
+            "waracademy", List.of(act("learn", "firstaid", 0, 0, 0, 1)),
+            "castle", List.of(act("learn", "alexander", 0, 0, 0, 1)),
+            "barracks", List.of(act("train", unit, 0, 0, 0, 1)),
+            "airstrip", List.of(act("train", flies, 0, 0, 0, 1)),
+            "manufactory", List.of(act("produce", CONTENT.manufactory.materials.get(0).id, 0, 0, 0, 1)));
+        stand(v, "barracks");
+        stand(v, "airstrip");
+        shut.forEach((house, all) -> all.forEach(a -> begun(house, a, "BUSY")));
+        open.forEach((house, all) -> all.forEach(a -> begun(house, a, "OK")));
+    }
+
+    /** What this action says while its house stands, and while it is raised. */
+    private void begun(String house, Action a, String raised) {
+        for (boolean job : new boolean[] {false, true}) {
+            Village copy = LandTest.copy(v);
+            if (job) {
+                copy.buildings.stream().filter(b -> b.type.equals(house)).forEach(b -> {
+                    b.job = new Village.Job();
+                    b.job.endsAt = T0 + HOUR;
+                });
+            }
+            assertEquals(job ? raised : "OK", RULES.apply(copy, a, T0), house + " " + a.type + " " + a.target);
+        }
+    }
+
+    @Test
+    void theLostWaitForTheHouseThatTrainsThem() {
+        stand(v, "barracks");
+        stand(v, "waracademy").job = new Village.Job();
+        house("waracademy").job.endsAt = T0 + HOUR;
+        v.stock.clear();
+        v.lost.put("firstaid", 1);
+        assertEquals("BUSY", run("retrain", "", 0, 0, T0));
+        v.lost.put("soldier", 2);
+        assertEquals(Map.of("soldier", 2), RULES.haste.replacements(v), "the Barracks go on");
+        v.bag.put("b-retrain-1", 1);
+        ok("use", "b-retrain-1", 0, 0, T0);
+        ok("retrain", "", 0, 0, T0);
+        assertEquals(Map.of("firstaid", 1, "soldier", 2), v.stock, "with this blessing nobody has to train them");
+    }
+
+    /** Towns could raise the Blacksmith while somebody was at work there, and whatever is begun before a house is raised goes on in it. */
+    @Test
+    void whatHasBegunGoesOnWhileTheHouseIsRaised() {
+        stand(v, "waracademy");
+        stand(v, "vault").level = 1;
+        String unit = CONTENT.units.stream().filter(u -> u.trainable && v.unitLevel(u.id) < u.top(12)).findFirst().orElseThrow().id;
+        int level = v.unitLevel(unit);
+        ok("study", unit, 0, 0, T0);
+        ok("train", "firstaid", 0, 0, T0);
+        ok("deposit", "food", 0, 100, T0);
+        for (String house : List.of("blacksmith", "waracademy", "vault")) {
+            house(house).job = new Village.Job();
+            house(house).job.endsAt = T0 + 90L * 24 * HOUR;
+        }
+        long ends = v.study.endsAt;
+        assertTrue(ends < T0 + 90L * 24 * HOUR);
+        ok("claimStudy", "", 0, 0, ends);
+        assertEquals(level + 1, v.unitLevel(unit));
+        assertEquals(1, v.inStock("firstaid"));
+        assertEquals("BUSY", run("study", unit, 0, 0, ends));
+        assertEquals("BUSY", run("withdraw", "", 0, 0, ends));
+        RULES.settle(v, T0 + 90L * 24 * HOUR);
+        assertTrue(RULES.depot.vaultHolds(v, T0 + 90L * 24 * HOUR) >= v.deposited);
+        ok("withdraw", "", 0, 0, T0 + 90L * 24 * HOUR);
     }
 
     @Test

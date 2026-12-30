@@ -82,7 +82,7 @@ namespace Astra.Game
                 for (int n = i * Across + 1; n <= Mathf.Min(asks, (i + 1) * Across); n++) Kit.Size(Kit.Picture(stars, Icons.Of(n <= Village.strikeStars ? "sign/star" : "sign/star-off")), 32, 32);
             }
             Kit.Label(words, Texts.Get("strikes.carry", Strikes.starsMost), 15, TextAnchor.MiddleLeft, Kit.Dim);
-            Button open = Kit.Size(Kit.Button(row, Texts.Get("strikes.open"), () => app.Bring(new PlayerAction { type = "strikeChest" }), Kit.Go), 180, 68);
+            Button open = Kit.Size(Kit.Button(row, Texts.Get("strikes.open"), () => app.Mind(Strikes.chests, () => app.Bring(new PlayerAction { type = "strikeChest" })), Kit.Go), 180, 68);
             open.interactable = ChestReady;
         }
 

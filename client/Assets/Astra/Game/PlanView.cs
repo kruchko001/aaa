@@ -251,7 +251,7 @@ namespace Astra.Game
         {
             Content.BuildingDef def = Content.Building(b.type);
             Vector3 near = chosen != 0 && Village.At(chosen)?.type == b.type ? Middle(def.size, x, y) + new Vector3(def.size, 0, 0) : app.Rig.Focus;
-            (int at, int up) = Stage.Nearest(def.size, near, (a, c) => Rules.Free(Village, Plan, def, TownView.Outward(def, a, c), a, c, b.id));
+            (int at, int up, _) = Stage.Nearest(def.size, near, (a, c) => Rules.Free(Village, Plan, def, TownView.Outward(def, a, c), a, c, b.id));
             chosen = 0;
             if (!app.Try(new PlayerAction { type = "plan", target = slot, building = b.id, x = at, y = up, turn = TownView.Outward(def, at, up) })) return;
             App.Sound.Play("place");
@@ -280,7 +280,7 @@ namespace Astra.Game
         /// <summary>Whether it is in the layout as well as on the screen: what was taken out stays to be seen until the next picture.</summary>
         private bool Laid(int id) => pieces.ContainsKey(id) && Plan.ContainsKey(id) && Village.At(id) != null;
 
-        private int At(Vector2 screen) => Stage.Under(app.Rig, screen, pieces.Where(p => Laid(p.Key)).Select(p => (p.Key, Rules.TileX(Plan[p.Key]), Rules.TileY(Plan[p.Key]), p.Value.def.size, p.Value.body.Height)));
+        private int At(Vector2 screen) => Stage.Under(app.Rig, screen, pieces.Where(p => Laid(p.Key)).Select(p => (p.Key, Rules.TileX(Plan[p.Key]), Rules.TileY(Plan[p.Key]), Rules.TurnAt(Plan[p.Key]), p.Value.def, p.Value.body)));
 
         private void Choose(int id)
         {
@@ -341,6 +341,6 @@ namespace Astra.Game
             if (id != chosen) Choose(id);
         }
 
-        public void Hold(Vector2 screen, float seconds) { }
+        public bool Hold(Vector2 screen, float seconds) => false;
     }
 }

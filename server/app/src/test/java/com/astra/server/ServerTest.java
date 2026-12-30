@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.astra.rules.Action;
+import com.astra.rules.Growth;
+import com.astra.rules.Haste;
 import com.astra.rules.Village;
 import com.astra.sim.Battle;
 import com.astra.sim.BattleRecord;
@@ -103,6 +105,87 @@ class ServerTest extends OnServer {
         }
     }
 
+    /** An army of several kinds may be the very first to come. Until then a device has only what the scouts have told, and that must hold everybody it can call. */
+    @Test
+    void everyArmyCanBeginABattle() {
+        Player p = new Player();
+        for (com.astra.content.Content.TacticDef t : content.tactics) {
+            if (!t.kind.equals("troops")) {
+                continue;
+            }
+            p.edit(h -> {
+                h.village.stock.clear();
+                h.village.stock.put("soldier", 1);
+                h.village.stock.put(t.id, 1);
+            });
+            BattleRecord seen = json.convertValue(p.offer("fertile-crescent").get("record"), BattleRecord.class);
+            assertEquals(1, seen.tactics.size(), t.id);
+            assertTrue(new com.astra.sim.Battle(seen).give(new Order(0, Order.INVOKE, 0, 1000, 12_000)), t.id);
+        }
+    }
+
+    /** The player goes on with a new building long before the server hears of it, and meanwhile an animal has come and has been given that number. */
+    @Test
+    void theNumberOfTheDeviceCounts() {
+        Player p = new Player();
+        int number = p.village().nextId;
+        p.edit(h -> {
+            Village.Thing animal = new Village.Thing();
+            animal.id = h.village.nextId++;
+            animal.kind = "deer";
+            animal.x = 30;
+            animal.y = 30;
+            animal.left = 1;
+            h.village.things.add(animal);
+        });
+        Action built = p.action("place", "barracks", 0, 21, 15, 1);
+        built.made = number;
+        assertEquals("OK", p.act(built, p.action("move", "", number, 22, 15, 1), p.action("work", "", 0, number + 1, 0, 1)));
+        Village v = p.village();
+        assertEquals("barracks", v.at(number).type);
+        assertEquals(22, v.at(number).x);
+        assertEquals("deer", v.lying(number + 1).kind);
+        assertEquals(number + 2, v.nextId);
+    }
+
+    /** Another phone has built meanwhile: then what this one has made gets another number, and the answer says which. Whatever goes on with it means it all the same, also if that answer got lost. */
+    @Test
+    void theServerSaysWhichNumberItHasGiven() {
+        Player p = new Player();
+        int number = p.village().nextId;
+        assertEquals("OK", p.act(p.action("place", "house", 0, 21, 34, 1)));
+        Action built = p.action("place", "barracks", 0, 21, 15, 1);
+        built.made = number;
+        Action moved = p.action("move", "", -number, 22, 15, 1);
+        JsonNode answers = p.post("/v1/actions", Map.of("actions", List.of(built, moved))).body().get("answers");
+        assertEquals(json.valueToTree(List.of(Map.of("id", built.id, "code", "OK", "made", number + 1), Map.of("id", moved.id, "code", "OK"))), answers);
+        assertEquals(List.of("house", "barracks", 22), List.of(p.village().at(number).type, p.village().at(number + 1).type, p.village().at(number + 1).x));
+
+        Action again = p.action("move", "", -number, 23, 15, 1); // the phone has not heard of it: everything once more, and one more step
+        answers = p.post("/v1/actions", Map.of("actions", List.of(built, moved, again))).body().get("answers");
+        assertEquals(number + 1, answers.get(0).get("made").asInt());
+        assertEquals(23, p.village().at(number + 1).x);
+
+        Action refused = p.action("place", "farm", 0, 21, 34, 1); // the house stands there
+        refused.made = number;
+        assertEquals("NOTHING_THERE", p.act(refused, p.action("move", "", -number, 24, 34, 1)));
+        assertEquals(21, p.village().at(number).x);
+        assertEquals("NOTHING_THERE", p.act(refused, p.action("cancel", "", -number, 0, 0, 1)), "nor later");
+        assertEquals(2, p.village().buildings.stream().filter(b -> b.id >= number).count());
+    }
+
+    /** What an app calls a step or a request is plain text. Anything else is no fault of the server. */
+    @Test
+    void namesArePlain() {
+        Player p = new Player();
+        for (String name : List.of("", "é", "two words", "\n", "\ud83d\ude80", "x".repeat(65))) {
+            Action a = p.action("collect", "", 1, 0, 0, 1);
+            a.id = name;
+            assertEquals("BAD_REQUEST", p.post("/v1/actions", Map.of("actions", List.of(a))).code(), name);
+            assertEquals("BAD_REQUEST", p.post("/v1/battles", Map.of("requestId", name, "mission", "")).code(), name);
+        }
+    }
+
     @Test
     void gapInSequenceIsRefusedAsAWhole() {
         Player p = new Player();
@@ -122,6 +205,56 @@ class ServerTest extends OnServer {
         }
         assertEquals(content.start.buildings.size() + 1, p.town().get("village").get("buildings").size());
         assertEquals(content.start.resources.get("food") - content.building("barracks").at(1).cost.get("food"), p.town().get("village").get("resources").get("food").asLong());
+    }
+
+    /** Whoever is out on the land is called back, or comes home for Crowns, and the tree becomes ripe. All of it may arrive twice, and is paid for once. */
+    @Test
+    void homeFromTheLandForCrowns() {
+        Player p = new Player();
+        p.edit(h -> h.village.resources.put("food", 0L));
+        int tree = p.village().buildings.stream().filter(b -> b.type.equals("fruittree")).findFirst().orElseThrow().id;
+        long crowns = p.village().amount("crowns");
+        long price = 1 + rules.haste.crownsForAll(content.thing("fruittree").rest.get(0) * 1000L);
+        Action[] all = {p.action("work", "", tree, 0, 0, 1), p.action("cancelWork", "", tree, 0, 0, 1), p.action("work", "", tree, 0, 0, 1),
+            p.action("finish", Haste.ERRAND, tree, 0, 0, 1), p.action("finish", Haste.RIPENING, tree, 0, 0, 1), p.action("work", "", tree, 0, 0, 1)};
+        for (int i = 0; i < 2; i++) {
+            assertEquals("OK", p.act(all));
+            Village v = p.village();
+            assertEquals(List.of(crowns - price, 1L), List.of(v.amount("crowns"), v.stats.get("gathered")));
+            assertTrue(v.amount("food") > 0);
+            assertNotNull(v.at(tree).errand, "and somebody has gone there again");
+        }
+        clock.forward(20_000);
+        assertEquals("NOTHING_THERE", p.act(p.action("finish", Haste.ERRAND, tree, 0, 0, 1)), "they are home already");
+        assertEquals(List.of(crowns - price, 2L), List.of(p.village().amount("crowns"), p.village().stats.get("gathered")));
+    }
+
+    /** A ship comes home for Crowns and is unloaded in the same breath. What a General has found on the way is drawn by the server, and only once: the steps may arrive twice. */
+    @Test
+    void homeFromTheSeaForCrowns() {
+        Player p = new Player();
+        p.edit(h -> {
+            h.village.buildings.get(0).level = 7;
+            house(h.village, "dock", content.expeditions.generalAt);
+            house(h.village, "stronghold", 3); // some ports send an army along
+            h.village.generals.put("alexander", new Village.General());
+            h.village.generals.get("alexander").level = 3;
+            h.village.resources.put("crowns", 5_000L);
+        });
+        assertEquals("OK", p.act(p.action("sail", "alexander", 0, 0, 0, 1)));
+        long price = rules.haste.crownsForAll(p.village().voyages.get(0).endsAt - clock.now);
+        assertEquals("NOT_DONE", p.act(p.action("unload", "", 0, 0, 0, 1)));
+        Action[] all = {p.action("finish", Haste.VOYAGE, 0, 0, 0, 1), p.action("unload", "", 0, 0, 0, 1)};
+        Village before = null;
+        for (int i = 0; i < 2; i++) {
+            assertEquals("OK", p.act(all));
+            Village v = p.village();
+            assertEquals(5_000 - price + v.cargo.getOrDefault("crowns", 0L), v.amount("crowns"));
+            assertEquals(1, v.stats.get("sailed"));
+            assertEquals(List.of(0L, 0L), List.of(v.voyages.get(0).endsAt, v.generals.get("alexander").restUntil));
+            before = before == null ? v : before;
+            assertEquals(before.digest(), v.digest());
+        }
     }
 
     /** The same town as it was written before it had the names of the research. There were no Crowns. */
@@ -237,6 +370,16 @@ class ServerTest extends OnServer {
         assertEquals(200, p.post("/v1/battles", Map.of("requestId", "r3", "mission", "assyria")).status());
     }
 
+    /** The towns of the later maps belong to nations: that is what they look like. */
+    @Test
+    void aTownOfTheCampaignIsThatOfItsNation() {
+        Player p = new Player();
+        p.army();
+        p.edit(h -> content.mission("paris").requires.forEach(before -> h.village.missionStars.put(before, 1)));
+        assertEquals("france", recordOf(p.offer("paris")).defenderNation);
+        assertEquals("", recordOf(p.offer("fertile-crescent")).defenderNation);
+    }
+
     /** C15: a forged result is worth nothing, the server's own run counts. */
     @Test
     void forgedResultIsIgnored() {
@@ -283,6 +426,47 @@ class ServerTest extends OnServer {
         assertEquals(404, stranger.post("/v1/battles/" + id + "/finish", null).status());
     }
 
+    /** A search was stuck on the line, its repeat was answered, and the player has looked further. When the first copy arrives after all, it costs nothing and takes no opponent away. */
+    @Test
+    void aSearchThatArrivesLateFindsNothing() {
+        Player p = new Player();
+        p.army();
+        p.raider();
+        Reply first = p.post("/v1/battles", Map.of("requestId", "a"));
+        ok(first);
+        assertEquals(first.body().get("battleId"), p.post("/v1/battles", Map.of("requestId", "a")).body().get("battleId"), "it is still on the screen");
+        JsonNode next = p.post("/v1/battles", Map.of("requestId", "b", "after", first.body().get("battleId").asLong())).body();
+        long gold = p.village().amount("gold");
+        assertEquals("OFFER_LAPSED", p.post("/v1/battles", Map.of("requestId", "a")).code());
+        assertEquals(gold, p.village().amount("gold"));
+        ok(p.post("/v1/battles/" + next.get("battleId").asLong() + "/start", null));
+    }
+
+    /** The answer to a search came when the time to look around was over. The fee is good for another opponent, but not for one after the other. */
+    @Test
+    void anOpponentNobodySawIsReplacedOnce() {
+        Player p = new Player();
+        p.army();
+        p.raider();
+        long fee = content.rules.searchCost.get(2);
+        long gold = p.village().amount("gold");
+        long first = p.offer("").get("battleId").asLong();
+        java.util.function.LongFunction<Reply> instead = unseen -> p.post("/v1/battles", Map.of("requestId", UUID.randomUUID().toString(), "unseen", unseen));
+        long second = instead.apply(first).body().get("battleId").asLong();
+        assertEquals(gold - 2 * fee, p.village().amount("gold"), "there was time enough");
+        clock.forward(31_000);
+        JsonNode third = instead.apply(second).body();
+        assertEquals(gold - 2 * fee, p.village().amount("gold"));
+        assertEquals(clock.now + 30_000, third.get("expiresAt").asLong());
+        clock.forward(31_000);
+        ok(instead.apply(third.get("battleId").asLong()));
+        assertEquals(gold - 3 * fee, p.village().amount("gold"));
+        long mission = p.offer("fertile-crescent").get("battleId").asLong();
+        clock.forward(3_700_000);
+        ok(instead.apply(mission));
+        assertEquals(gold - 4 * fee, p.village().amount("gold"), "that one had cost nothing");
+    }
+
     /** An app with an offer on the screen hears only what is different in the next one, and at the start only what scouts could not see. */
     @Test
     void aBattleIsToldInParts() throws Exception {
@@ -325,7 +509,7 @@ class ServerTest extends OnServer {
             brief.addAll(List.of(o.tick - tick, 0, o.slot, o.x, o.y));
             tick = o.tick;
         }
-        clock.forward(LONG_AGO);
+        clock.forward(200_000); // the battle is over by now, and the server still waits for its end
         ok(p.post(battle + "/orders", new Api.OrderBatch(0, orders.subList(0, half), null)));
         assertEquals("BAD_REQUEST", p.post(battle + "/finish", Map.of("from", half, "brief", List.of(1, 2, 3))).code());
         JsonNode outcome = p.post(battle + "/finish", Map.of("from", half, "brief", brief)).body().get("outcome");
@@ -369,7 +553,10 @@ class ServerTest extends OnServer {
         p.post("/v1/battles/" + id + "/orders", new Api.OrderBatch(0, sent, null));
         while (battles.settleOneAbandoned()) { } // others from other tests may be due, ours is not
         assertEquals(id, p.town().get("openBattle").asLong());
+        java.util.function.Supplier<Reply> runs = () -> p.post("/v1/battles/" + id + "/orders", new Api.OrderBatch(sent.size(), List.of(), null)); // what an app asks that was put aside
+        assertEquals(sent.size(), runs.get().body().get("total").asInt());
         clock.forward(LONG_AGO);
+        assertEquals("BATTLE_OVER", runs.get().code(), "even if it has not been counted yet");
         assertTrue(battles.settleOneAbandoned());
         while (battles.settleOneAbandoned()) { }
         JsonNode town = p.town();
@@ -590,7 +777,7 @@ class ServerTest extends OnServer {
         assertFalse(a.get("/v1/battles/" + id + "/replay").body().get("ours").asBoolean(), "the attacker learns only of those that went off");
     }
 
-    /** A raid suffered can be answered once, but not through a shield. */
+    /** A raid suffered can be answered once, but not through a shield; and nobody takes revenge for a Revenge. */
     @Test
     void revengeIsTakenOnce() {
         Player[] r = rivals(11_000);
@@ -632,6 +819,13 @@ class ServerTest extends OnServer {
         assertEquals("ALREADY_DONE", answer.get().code());
         assertEquals("NOTHING_THERE", r[0].post("/v1/battles", Map.of("requestId", "x", "revenge", raid)).code());
         assertFalse(r[1].get("/v1/battles").body().get(1).get("revenge").asBoolean());
+
+        JsonNode suffered = r[0].get("/v1/battles").body().get(0);
+        assertEquals(id, suffered.get("battleId").asLong());
+        assertFalse(suffered.get("attacking").asBoolean());
+        assertFalse(suffered.get("revenge").asBoolean());
+        clock.forward(24 * 3_600_000);
+        assertEquals("NOTHING_THERE", r[0].post("/v1/battles", Map.of("requestId", "again", "revenge", id, "breakTreaty", true)).code());
     }
 
     /** Its owner learns that somebody looks at it, then that somebody attacks it, and is let in as soon as that is over. */
@@ -874,7 +1068,7 @@ class ServerTest extends OnServer {
         List<Order> orders = assault(record);
         com.astra.sim.BattleResult result = Battle.run(record, orders);
         JsonNode done = me.post("/v1/battles/" + id + "/finish", new Api.OrderBatch(0, orders, null)).body();
-        assertTrue(result.stars > 0);
+        assertTrue(result.stars > 0 && result.defencesDown);
         assertEquals(new com.astra.rules.VillageRules(content).museum.won(result.stars, 7, 7), done.get("outcome").get("bonus").get("fragments").asLong());
         JsonNode v = done.get("town").get("village");
         assertEquals(done.get("outcome").get("bonus").get("fragments"), v.get("resources").get("fragments"));
@@ -892,24 +1086,125 @@ class ServerTest extends OnServer {
         assertTrue(recordOf(me.offer("fertile-crescent")).unitStats.stream().anyMatch(u -> u.type.equals("alexander")));
     }
 
+    /** Training is good for one attack, unless nobody has as much as scratched the general in it. Whoever leaves while a defense still stands rests a whole day, however well he is. */
+    @Test
+    void whoComesHomeUnhurtNeedsNoTraining() {
+        Player me = new Player();
+        me.edit(h -> {
+            h.village.buildings.get(0).level = 7;
+            h.village.generals.put("alexander", new Village.General());
+            h.village.generals.get("alexander").level = 3;
+            h.village.leader = "alexander";
+            h.village.unitLevels.put("soldier", 7);
+            content.missions.forEach(m -> h.village.missionStars.put(m.id, 1));
+        });
+        for (String how : List.of("stays at home", "comes when it is over", "called back at once", "falls")) {
+            JsonNode offer = null;
+            BattleRecord record = null;
+            List<Order> orders = new java.util.ArrayList<>();
+            int comes = 0;
+            for (int stop = 0; comes == 0; stop++) { // to a town where other buildings still stand when the last defense has fallen
+                if (offer != null) {
+                    ok(me.post("/v1/battles/" + offer.get("battleId").asLong() + "/finish", new Api.OrderBatch(0, List.of(new Order(2, Order.RETREAT, 0, 0, 0)), null)));
+                }
+                me.edit(h -> {
+                    h.village.generals.get("alexander").trained = true;
+                    h.village.generals.get("alexander").restUntil = 0;
+                    h.village.stock.put("soldier", 60);
+                });
+                offer = me.offer(content.missions.get(stop).id);
+                record = start(me, offer);
+                BattleRecord there = record;
+                assertEquals(List.of("soldier", "alexander"), record.army.stream().map(s -> there.unitStats.get(s.stat).type).toList());
+                assertFalse(me.village().generals.get("alexander").trained, "that was for this attack");
+                orders.clear();
+                comes = 2;
+                if (how.equals("comes when it is over")) {
+                    orders.addAll(assault(record).stream().filter(o -> o.slot == 0).toList());
+                    comes = opened(record, orders);
+                } else if (how.equals("falls")) { // to one that defends itself well enough
+                    comes = Battle.run(record, List.of(new Order(2, Order.DEPLOY, 1, 1000, 12000))).leaders[1] == 0 ? 2 : 0;
+                }
+            }
+            if (!how.equals("stays at home")) {
+                orders.add(new Order(comes, Order.DEPLOY, 1, 1000, 12000));
+            }
+            if (!how.equals("falls")) {
+                orders.add(new Order(comes + 1, Order.RETREAT, 0, 0, 0));
+            }
+            com.astra.sim.BattleResult result = Battle.run(record, orders);
+            assertEquals(how.equals("falls") ? 0 : 100, result.leaders[1], how);
+            assertEquals(how.equals("stays at home") ? 1 : 0, result.returning[1], how);
+            assertEquals(how.equals("comes when it is over"), result.defencesDown, how);
+            clock.forward(600_000);
+            ok(me.post("/v1/battles/" + offer.get("battleId").asLong() + "/finish", new Api.OrderBatch(0, orders, null)));
+            Village.General after = me.village().generals.get("alexander");
+            boolean rests = how.equals("called back at once") || how.equals("falls");
+            assertEquals(List.of(!rests, rests ? clock.now + content.growth.rest.attackSeconds * 1_000L : 0), List.of(after.trained, after.restUntil), how);
+        }
+    }
+
+    /** In which step no defense stands any more while the battle goes on for a while; 0 if there is none. */
+    private static int opened(BattleRecord record, List<Order> orders) {
+        int ends = Battle.run(record, orders).ticks;
+        for (int tick = 70; tick < ends - 20; tick += 5) {
+            if (until(record, orders, tick).defencesDown) {
+                return tick;
+            }
+        }
+        return 0;
+    }
+
+    private static com.astra.sim.BattleResult until(BattleRecord record, List<Order> orders, int tick) {
+        List<Order> all = new java.util.ArrayList<>(orders);
+        all.add(new Order(tick, Order.RETREAT, 0, 0, 0));
+        return Battle.run(record, all);
+    }
+
+    /** What only this general can do is an order like a tactic. It is there again for every battle, and nobody trains it. */
+    @Test
+    void whatAGeneralHasLearnedIsNotUsedUp() {
+        Player me = new Player();
+        me.edit(h -> {
+            Village.General c = new Village.General();
+            c.trained = true;
+            c.level = 3;
+            h.village.generals.put("suntzu", c);
+            h.village.leader = "suntzu";
+            h.village.learned.put("suntzu-c6", 1);
+        });
+        JsonNode offer = me.offer("fertile-crescent");
+        BattleRecord record = start(me, offer);
+        int slot = record.army.size() - 1;
+        assertEquals(List.of("suntzu", 1, slot), List.of(record.unitStats.get(record.army.get(slot).stat).type, record.tactics.size(), record.tactics.get(0).by));
+        List<Order> orders = List.of(new Order(2, Order.DEPLOY, slot, 1000, 12000), new Order(9, Order.INVOKE, 0, 1000, 12000), new Order(60, Order.RETREAT, 0, 0, 0));
+        assertEquals(0, Battle.run(record, orders).tacticsLeft[0]);
+        clock.forward(600_000);
+        Reply done = me.post("/v1/battles/" + offer.get("battleId").asLong() + "/finish", new Api.OrderBatch(0, orders, null));
+        ok(done);
+        JsonNode v = done.body().get("town").get("village");
+        String does = record.tactics.get(0).type;
+        assertFalse(v.get("stock").has(does) || v.path("lost").has(does));
+        me.edit(h -> h.village.generals.values().forEach(g -> {
+            g.trained = true;
+            g.restUntil = 0;
+        }));
+        assertEquals(does, recordOf(me.offer("fertile-crescent")).tactics.get(0).type);
+    }
+
     /** What a town has grown into defends it, too. */
     @Test
     void growthDefends() {
         Player[] r = rivals(99_000);
-        String stone = teaches("strength");
-        r[1].edit(h -> h.village.learned.put(stone, 1));
+        r[1].edit(h -> master(h.village, "strength:towncenter"));
         JsonNode offer = r[0].offer("");
         assertEquals("raid", offer.get("kind").asText());
         BattleRecord record = recordOf(offer);
-        int more = rules.growth.tenths(r[1].village(), "strength", false);
-        assertTrue(more > 0);
+        Growth.Shield shield = rules.growth.shieldOf(r[1].village(), false);
+        assertTrue(shield.solid(content.building("towncenter")) > 0);
         for (BattleRecord.StructureStat s : record.structures) {
-            assertEquals((content.building(s.type).at(s.level).hp * (1000L + more) + 500) / 1000, s.hp);
+            assertEquals(content.building(s.type).at(s.level).hp * (1000L + shield.solid(content.building(s.type))) / 1000, s.hp);
         }
-    }
-
-    private String teaches(String kind) {
-        return content.growth.subjects.stream().filter(s -> s.gives.stream().anyMatch(g -> g.kind.equals(kind))).findFirst().orElseThrow().id;
     }
 
     private void master(Village v, String... kinds) {
@@ -934,7 +1229,7 @@ class ServerTest extends OnServer {
                 h.village.resources.clear(); // room in the stores, and only the fee for the search
                 h.village.resources.put("gold", (long) content.rules.searchCost.get(rules.era(h.village) - 1));
                 if (learned) {
-                    master(h.village, "domination", "domination:gold", "goods:battle", "won:fragments");
+                    master(h.village, "domination:food", "domination:gold", "bounty:food", "bounty:gold", "goods:battle", "won:fragments");
                 }
             });
             r[1].edit(h -> h.village.buildings.get(0).level = 7);
@@ -952,10 +1247,11 @@ class ServerTest extends OnServer {
         JsonNode plain = outcomes.get(0).get("bonus");
         JsonNode more = outcomes.get(1).get("bonus");
         for (String res : List.of("food", "gold")) {
-            int percent = 100 + rules.growth.sum(v, "bounty", false) + rules.growth.sum(v, "domination", false)
-                    + (res.equals("gold") ? rules.growth.sum(v, "domination:gold", false) + rules.growth.sum(v, "bounty:gold", false) : 0);
-            assertTrue(percent > 100);
-            assertEquals(com.astra.rules.VillageRules.portion(content.rules.raid.bounty(res, content.rules.mostStars(), rules.era(v), rules.era(v)) + content.league(23_000).bonus.get(res), percent), more.get(res).asLong(), res);
+            int victory = 100 + rules.growth.sum(v, "domination", false) + rules.growth.sum(v, "domination:" + res, false);
+            int league = 100 + rules.growth.sum(v, "bounty:" + res, false);
+            assertTrue(victory != league);
+            assertEquals(com.astra.rules.VillageRules.portion(content.rules.raid.bounty(res, content.rules.mostStars(), rules.era(v), rules.era(v)), victory)
+                    + com.astra.rules.VillageRules.portion(content.league(23_000).bonus.get(res), league), more.get(res).asLong(), res);
             assertTrue(more.get(res).asLong() > plain.get(res).asLong(), res);
         }
         assertEquals(com.astra.rules.VillageRules.portion(plain.get("fragments").asLong(), 100 + rules.growth.sum(v, "won:fragments", false)), more.get("fragments").asLong());

@@ -138,7 +138,7 @@ await me.BeginBattle(cut);
 await me.SendOrders(cut.battleId, 0, new() { new() { tick = 2, kind = Order.DEPLOY, slot = 0, x = 1_000, y = 21_000 } });
 me = new(http, store, clock, line: line);
 long told = 0;
-me.CutOff += id => told = id;
+me.CutOff += (id, _) => told = id;
 await me.Connect();
 Check(told == cut.battleId, "a battle that was cut off is settled at the next start");
 Replay ended = await me.LoadReplay(told);

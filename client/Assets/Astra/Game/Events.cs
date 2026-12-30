@@ -39,6 +39,7 @@ namespace Astra.Game
         {
             if (loading || Time.unscaledTime < next || Client.State != Connection.Online) return;
             loading = true;
+            (long, string) shown = (chosen, tab);
             try
             {
                 await load();
@@ -51,7 +52,7 @@ namespace Astra.Game
             finally
             {
                 loading = false;
-                next = Time.unscaledTime + Again;
+                next = (chosen, tab) == shown ? Time.unscaledTime + Again : 0; // something else was opened meanwhile, which needs a list of its own
             }
         }
 
@@ -59,7 +60,23 @@ namespace Astra.Game
         {
             events = await Client.LoadEvents();
             if (events.All(e => e.id != chosen)) chosen = events.Count == 1 ? events[0].id : 0;
-            ranks = chosen != 0 && tab == "ranks" ? await Client.EventRanking(chosen) : null;
+            long whose = chosen;
+            EventRanks list = whose != 0 && tab == "ranks" ? await Client.EventRanking(whose) : null;
+            ranks = whose == chosen ? list : null;
+        }
+
+        /// <summary>After something has been claimed. It is there even if this answer gets lost: then the window asks once more by itself.</summary>
+        private async Task Afterwards(Func<Task> load)
+        {
+            try
+            {
+                await load();
+                next = Time.unscaledTime + Again;
+            }
+            catch (RequestFailed)
+            {
+                next = 0;
+            }
         }
 
         private async Task LoadSeason() => season = await Client.LoadSeason();
@@ -154,8 +171,10 @@ namespace Astra.Game
 
         private void Choose(long id, string show)
         {
+            if (chosen != id) ranks = null; // that is the list of the other event
             chosen = id;
             tab = show;
+            if (show == "ranks") next = 0;
             app.Windows.Rebuild(false);
         }
 
@@ -164,7 +183,7 @@ namespace Astra.Game
             RectTransform head = TownWindows.Shelf(column, Icons.Of("sign/event"), 78);
             RectTransform words = TownWindows.Words(head, def.name, "");
             Left(Kit.Label(words, "", 17, TextAnchor.MiddleLeft, Kit.Gold), "events." + e.phase, e.until);
-            if (e.ready.Count > 0) Kit.Size(Kit.Button(head, Texts.Get("events.all"), () => Claim(e.id, GameClient.Everything), Kit.Go, null, 18), 150, 56);
+            if (e.ready.Count > 0) Kit.Size(Kit.Button(head, Texts.Get("events.all"), () => Claim(e, e.ready.ToArray(), GameClient.Everything), Kit.Go, null, 18), 150, 56);
             if (events.Count > 1) Kit.Size(Kit.Button(head, Texts.Get("back"), () => Choose(0, tab)), 100, 56);
             app.Windows.Tabs(EventTabs, tab, t => Texts.Get("events.tab." + t), t =>
             {
@@ -226,7 +245,7 @@ namespace Astra.Game
         /// <summary>A button if this reward waits, a word if it has been taken.</summary>
         private void Take(RectTransform row, LiveEvent e, string what, float width = 96)
         {
-            if (e.ready.Contains(what)) Kit.Size(Kit.Button(row, Texts.Get("claim"), () => Claim(e.id, what), Kit.Go, null, 17), width, 46).name = "Button claim " + what;
+            if (e.ready.Contains(what)) Kit.Size(Kit.Button(row, Texts.Get("claim"), () => Claim(e, new[] { what }, what), Kit.Go, null, 17), width, 46).name = "Button claim " + what;
             else Kit.Size(Kit.Label(row, e.claimed.Contains(what) ? Texts.Get("events.taken") : "", 15, TextAnchor.MiddleCenter, Kit.Dim), width, 46);
         }
 
@@ -272,7 +291,7 @@ namespace Astra.Game
                 }, 240, 18);
             int place = own ? e.group : e.place;
             RectTransform mine = TownWindows.Shelf(column, Icons.Of("sign/laurel"), 66);
-            TownWindows.Words(mine, place == 0 ? Texts.Get("events.unplaced") : Texts.Get("events.place", place), Texts.Get("events.score", Texts.Number(e.score)) + (def.alliance ? "   " + For(e) : ""));
+            TownWindows.Words(mine, place == 0 ? Texts.Get("events.unplaced") : Texts.Get("events.place", Texts.Place(place)), Texts.Get("events.score", Texts.Number(e.score)) + (def.alliance ? "   " + For(e) : ""));
             Take(mine, e, own ? "group" : "place", 120);
             TownWindows.Heading(column, Texts.Get("events.ranks.rewards"));
             int from = 1;
@@ -301,13 +320,23 @@ namespace Astra.Game
             }
         }
 
-        private void Claim(long id, string what) => app.Run(async () =>
+        private void Claim(LiveEvent e, string[] prizes, string what) => app.MindAll(prizes.Select(p => Reward(e, p)), () => app.Run(async () =>
         {
-            Bag got = await Client.ClaimPrize(id, what);
-            await LoadEvents();
+            Bag got = await Client.ClaimPrize(e.id, what);
+            await Afterwards(LoadEvents);
             app.Windows.Rebuild();
-            Got(got, what == GameClient.Everything && events.Any(e => e.id == id && e.ready.Count > 0));
-        });
+            Got(got, what == GameClient.Everything && events.Any(x => x.id == e.id && x.ready.Count > 0));
+        }));
+
+        /// <summary>The reward that has this name in <see cref="LiveEvent.ready"/>.</summary>
+        private Content.RewardDef Reward(LiveEvent e, string name)
+        {
+            Content.EventDef def = Def(e);
+            if (name == "place") return def.places.First(p => e.place <= p.place).brings;
+            if (name == "group") return def.group.First(p => e.group <= p.place).brings;
+            int i = int.Parse(name.Substring(1));
+            return name[0] == 's' ? def.stages[i].chest : name[0] == 'f' ? def.track[i].free : def.track[i].paid;
+        }
 
         private void Got(Bag got, bool more) => app.Received(got, more ? Texts.Get("claim.more") : null);
 
@@ -315,7 +344,7 @@ namespace Astra.Game
         {
             await Client.BuyPass(id);
             App.Sound.Play("claim");
-            await LoadEvents();
+            await Afterwards(LoadEvents);
             app.Windows.Open(Texts.Get("events"), Show);
         });
 
@@ -328,21 +357,30 @@ namespace Astra.Game
             app.Windows.Open(Texts.Get("season"), Showing);
         });
 
+        /// <summary>What waits at the end of a season: for one's own rank, and for that of the alliance if it is still the one that got the Triumph. When only one is left it is one's own: that may have no room.</summary>
+        private IEnumerable<Content.RewardDef> Ends(Season s)
+        {
+            List<Content.RewardDef> all = new();
+            if (s.rank > 0) all.Add(Content.season.ranks[s.rank - 1].brings);
+            if (s.counts && s.given > 0 && s.allianceRank > 0) all.Add(Content.season.allianceRanks[s.allianceRank - 1].brings);
+            return all.Take(s.ready);
+        }
+
         private void Showing(RectTransform column)
         {
             app.Windows.Live(() => Quietly(LoadSeason));
             app.Encyclopedia.Explains("season", seasonTab switch { "own" => "seasonal-leaderboards", "alliance" => "alliance-triumph", _ => "ranking" });
             Season s = season;
             RectTransform head = TownWindows.Shelf(column, Icons.Of("sign/season"), 84);
-            RectTransform words = TownWindows.Words(head, Texts.Get("season.head", Texts.Number(s.triumph)), s.place == 0 ? Texts.Get("season.unplaced") : Texts.Get("events.place", s.place));
+            RectTransform words = TownWindows.Words(head, Texts.Get("season.head", Texts.Number(s.triumph)), s.place == 0 ? Texts.Get("season.unplaced") : Texts.Get("events.place", Texts.Place(s.place)));
             Left(Kit.Label(words, "", 16, TextAnchor.MiddleLeft, Kit.Gold), "season." + s.phase, s.until);
-            if (s.ready > 0) Kit.Size(Kit.Button(head, Texts.Get("claim"), () => app.Run(async () =>
+            if (s.ready > 0) Kit.Size(Kit.Button(head, Texts.Get("claim"), () => app.MindAll(Ends(s), () => app.Run(async () =>
             {
                 Bag got = await Client.ClaimSeason();
-                await LoadSeason();
+                await Afterwards(LoadSeason);
                 app.Windows.Rebuild();
                 Got(got, season.ready > 0);
-            }), Kit.Go), 150, 60);
+            })), Kit.Go), 150, 60);
             app.Windows.Tabs(SeasonTabs, seasonTab, t => Texts.Get("season.tab." + t), t =>
             {
                 seasonTab = t;
@@ -352,7 +390,7 @@ namespace Astra.Game
             {
                 case "alliance":
                     TownWindows.Note(column, s.alliance.Length == 0 ? Texts.Get("season.alone")
-                        : s.members < Content.season.members ? Texts.Get("season.few", Content.season.members)
+                        : s.members < Content.season.members && s.allianceRank == 0 ? Texts.Get("season.few", Content.season.members)
                         : Texts.Get(s.counts ? "season.together" : "season.other", s.alliance, Texts.Number(s.allianceTriumph), Texts.Number(s.given)), null, 50);
                     Buffs(column, Content.season.allianceRanks, s.alliance.Length == 0 ? 0 : s.allianceRank);
                     break;

@@ -63,8 +63,8 @@ public class Parliament {
 
     // ------------------------------------------------------------------ laws
 
-    /** {@code pays} is food, gold or oil for a law that takes any of them. */
-    void contribute(long account, long alliance, String name, String id, String pays, long now) {
+    /** {@code pays} is food, gold or oil for a law that takes any of them, {@code crowns} so many the player has said yes to for what is missing of it. */
+    void contribute(long account, long alliance, String name, String id, String pays, long crowns, long now) {
         LawDef law = known(id);
         TreeMap<String, Integer> passed = json.read(db.sql("SELECT laws FROM alliance WHERE id = ?").param(alliance).query(String.class).single(), LEVELS);
         int before = passed.getOrDefault(law.id, 0);
@@ -78,6 +78,9 @@ public class Parliament {
         rules.settle(h.village, now);
         String with = pays == null ? "" : pays;
         Map<String, Long> price = rules.laws.price(h.village, law, with, now);
+        if (price != null) {
+            towns.topUp(h, price, crowns, true, now);
+        }
         check(rules.laws.contribute(h.village, law, with, RANDOM.nextInt(Laws.DICE), now));
         towns.save(h);
         towns.book(account, null, "law", price, -1, now);
@@ -148,18 +151,19 @@ public class Parliament {
                         content.help.minutes.get(level - 1), content.help.helpers.get(level - 1), rules.laws.workEnds(v, kind, id)).update();
     }
 
-    private record Open(long account, String kind, int building, String what, int level, int minutes, int helpers) {}
+    private record Open(String kind, int building, String what, int level, int minutes, int helpers) {}
 
     /** Every ally can help once with each request, and needs a Parliament of their own. */
     void help(long account, long alliance, long request, long now) {
-        Open o = db.sql("SELECT account_id, kind, building, what, level, minutes, helpers FROM help WHERE id = ? AND alliance_id = ? AND ends_at > ? FOR UPDATE")
-                .params(request, alliance, now).query((r, n) -> new Open(r.getLong(1), r.getString(2), r.getInt(3), r.getString(4), r.getInt(5), r.getInt(6), r.getInt(7)))
-                .optional().orElseThrow(() -> ApiException.conflict("NOTHING_THERE"));
-        if (o.account == account) {
+        long whose = db.sql("SELECT account_id FROM help WHERE id = ? AND alliance_id = ?").params(request, alliance).query(Long.class).optional().orElseThrow(() -> ApiException.conflict("NOTHING_THERE"));
+        if (whose == account) {
             throw ApiException.badRequest();
         }
-        Towns.Held low = towns.lock(Math.min(account, o.account));
-        Towns.Held high = towns.lock(Math.max(account, o.account));
+        Towns.Held low = towns.lock(Math.min(account, whose)); // the towns first, as whoever asks does it; then the request as it is by now
+        Towns.Held high = towns.lock(Math.max(account, whose));
+        Open o = db.sql("SELECT kind, building, what, level, minutes, helpers FROM help WHERE id = ? AND alliance_id = ? AND ends_at > ? FOR UPDATE")
+                .params(request, alliance, now).query((r, n) -> new Open(r.getString(1), r.getInt(2), r.getString(3), r.getInt(4), r.getInt(5), r.getInt(6)))
+                .optional().orElseThrow(() -> ApiException.conflict("NOTHING_THERE"));
         Towns.Held other = low.id == account ? high : low;
         Village mine = (low.id == account ? low : high).village;
         rules.settle(mine, now); // it may have been finished since the town was written down

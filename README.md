@@ -78,7 +78,8 @@ Settings in `.env`:
 
 Without Docker, `ASTRA_CONNECTIONS` (100000) says how many connections one server keeps open, two for every player who is there: the line, and one for HTTP. The system must allow as many open files (`ulimit -n`).
 
-Several servers behind one entrance, on one database:
+Several servers behind one entrance, on one database. The clocks of their computers have to be right (NTP): the game follows the one that is furthest ahead, and
+[its time never goes back](docs/ARCHITECTURE.md#saving-c14).
 
     ASTRA_SERVERS=4 docker compose -f docker-compose.yml -f docker-compose.many.yml up --build
 
@@ -117,7 +118,8 @@ place and delete old ones by hand. To play from such a folder:
 3. Start Astra's server with its address. Everything that happened after the backup is lost.
 
 `mysqldump --single-transaction --routines --triggers --set-gtid-purged=OFF astra | gzip` works too and fits other versions of MySQL, but takes much longer: 1.5 minutes to write and 4 to read for a million towns without
-old battles, and hours with a month of them.
+old battles, and hours with a month of them. To read such a file in, stop Astra's server and **empty the database first** (`DROP DATABASE astra; CREATE DATABASE astra;`): a file from before an update does not know the tables that
+came with it, they would stay there, and the next start of the server would fail on them.
 
 ### Be told when something breaks
 
@@ -410,6 +412,7 @@ It needs JDK 21, Maven, .NET SDK 8, Python 3 and Docker, and takes two to three 
   [bundles](docs/ARCHITECTURE.md#from-the-rules-to-the-screen) by itself, but only from the menu Astra/Build or from the command line, not from Unity's own build window. A role without a painted picture falls back to a
   generated model in `Art/Catalogue.cs`.
 - **A button, a frame or a background of the windows**: `PARTS` and `BACKS` in `tools/art/windows.py`. Run that file by itself; it takes a few seconds and leaves everything else alone.
+- **Where a finger hits a building**: `import_art.py` notes in `art.json` (`edges`) in which cells of a coarse grid each picture shows something. `import_art.py --outlines` only does that, in half a minute.
 - **How somebody fights** (weapon, what flies, what is heard): `FIGHTERS`, `GUARDS` and `WEAPONS` in `tools/art/looks.py`, then `tools/art/import_art.py --fights`. That takes a few seconds,
   for it leaves the pictures alone.
 - **A text**: `client/Assets/Astra/Resources/texts-en.txt`, and the same key in the files of the other languages. Names and descriptions of game objects are in the

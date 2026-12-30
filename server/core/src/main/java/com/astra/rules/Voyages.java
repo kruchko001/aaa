@@ -11,8 +11,8 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * Expeditions: one citizen sails from the Dock, for nothing, and cannot be called back. The citizen is free when the
- * time is up; what came with the ship is brought in with a tap.
+ * Expeditions: one citizen sails from the Dock, for nothing, and cannot be called back, only brought home sooner. The
+ * citizen is free when the time is up; what came with the ship is brought in with a tap.
  */
 public final class Voyages {
     public static final String DOCK = "dock";
@@ -67,25 +67,15 @@ public final class Voyages {
 
     /** What it brings home. */
     public RewardDef brings(Village v, PortDef port) {
-        RewardDef all = rules.goods.richer(port.brings, rules.growth.sum(v, "voyage:loot", false), true);
+        RewardDef all = rules.goods.richer(port.brings, rules.growth.sum(v, "voyage:loot", false), false);
         all.goods = port.brings.goods + rules.growth.sum(v, "voyage:goods", false);
         return all;
     }
 
-    /** No work on the Dock while somebody is under way or a cargo waits. */
+    /** No work on the Dock while somebody is under way. */
     boolean busy(Village v) {
         for (Village.Voyage s : v.voyages) {
-            if (s.endsAt > 0) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** Whether any general is at sea. */
-    boolean anybody(Village v) {
-        for (Village.Voyage s : v.voyages) {
-            if (s.endsAt > 0 && !s.back && !s.general.equals("")) {
+            if (s.endsAt > 0 && !s.back) {
                 return true;
             }
         }
@@ -100,6 +90,21 @@ public final class Voyages {
             }
         }
         return false;
+    }
+
+    /** When the ship of this slot comes home, 0 if none is under way. */
+    long homeAt(Village v, int x) {
+        Village.Voyage trip = slot(v, x);
+        return trip == null || trip.back ? 0 : trip.endsAt;
+    }
+
+    /** It comes home so much sooner, with everybody on board. */
+    void sooner(Village v, int x, long ms) {
+        Village.Voyage trip = slot(v, x);
+        trip.endsAt -= ms;
+        if (!trip.general.isEmpty()) {
+            v.generals.get(trip.general).restUntil -= ms;
+        }
     }
 
     void settle(Village v, long now) {
@@ -165,7 +170,7 @@ public final class Voyages {
         if (s.endsAt > 0 || dock.job != null) {
             return VillageRules.BUSY;
         }
-        if (rules.busyCitizens(v) + crew(v) > rules.citizens(v)) {
+        if (!rules.hands(v, crew(v))) {
             return VillageRules.NO_CITIZEN;
         }
         long until = now + takes(v, port);
@@ -260,7 +265,7 @@ public final class Voyages {
         if (s == null) {
             return VillageRules.BAD_REQUEST;
         }
-        if (s.endsAt > 0) {
+        if (s.endsAt > 0 || rules.shut(v, DOCK)) {
             return VillageRules.BUSY;
         }
         Map<String, Long> price = new TreeMap<>();

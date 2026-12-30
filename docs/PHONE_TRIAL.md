@@ -37,7 +37,7 @@ Battles are the same on every phone.
 |---|---|---|
 | T1 | time per picture | at 60: 95 % within 16.7 ms, 99 % within 33.3. At 30: 33.3 and 50. One stall over 100 ms a minute. 1 ms is allowed for the display's jitter |
 | T2 | main thread | 95 % within 70 % of the time for one picture. In brackets stands what a battle takes of it, as the middle value and the 95th percentile |
-| T3 | crowd | T1 holds up to the largest army, 539 people, **on L1**: every hall full, whoever rides in a carrier among them, all growth that makes room, donated troops, coalitions, a Stronghold, a War Academy and a Mercenary Camp full of armies, two commanders and a general |
+| T3 | crowd | T1 holds up to the largest army, 545 people, **on L1**: every hall full, whoever rides in a carrier among them, all growth that makes room, donated troops, coalitions, a Stronghold, a War Academy and a Mercenary Camp full of armies, two commanders and a general |
 | T4 | memory, 30 rounds of town and battle | growth surely under 0.1 MB a round; after each battle within 5 % of round 1 |
 | T5 | waiting | cold start 15 s, to and from battle 2 s, without the network |
 | T6 | sound | the output keeps running. Gaps and delay: by ear |
@@ -53,7 +53,7 @@ delay between a hit and its sound (T6: film it).
 - **T3** on L1: lower the army size in `content/build_content.py` (capacity of the halls and of the Stronghold, and the lesson and the nation that add to it), or draw people more cheaply.
 - **T1 or T2** elsewhere: the numbers name the scene. In a battle T2 also says what takes the time: *steps* is the battle itself (every 130 ms), *showing them* is the part of it that
   makes shots, flashes and new people, and *moving everybody* comes with every picture. If all three are small and T1 still fails, the phone cannot draw that much.
-  Then look at the number of draw calls beside it. A town in the widest view needs about 320, a battle with 10 to 150 people 130 to 300: a new one begins wherever two neighbours lie on different sheets of pictures. Fewer
+  Then look at the number of draw calls beside it. A town in the widest view needs about 270 (until 2026-12-30 the trial's town owned no land, so bushes stood all over it and made it 320 to 410), a battle with 10 to 150 people 130 to 300: a new one begins wherever two neighbours lie on different sheets of pictures. Fewer
   trees, fewer effects or both sides' people on common sheets make them fewer.
 - **T4**: find what stays in memory with Unity's Memory Profiler.
 

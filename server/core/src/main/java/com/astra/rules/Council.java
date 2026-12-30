@@ -49,36 +49,47 @@ public final class Council {
         return quality == 0 ? 0 : b.amounts.get(Math.min(quality, b.amounts.size()) - 1);
     }
 
+    /** The same with what a law adds to every benefit that is there at this quality. */
+    private static int worth(BoonDef b, int quality, int more) {
+        int worth = worth(b, quality);
+        return worth > 0 ? worth + more : 0;
+    }
+
+    /** What a councilor of this quality makes of a benefit in this town. */
+    public int worthIn(Village v, BoonDef b, int quality) {
+        return worth(b, quality, rules.laws.sum(v, "councilors"));
+    }
+
     private boolean speaksOf(BoonDef b, String kind) {
         return content.aid(b.benefit).kinds.contains(kind);
     }
 
-    /** What a councilor gives of this kind in that chamber. */
-    public int given(Village.Find f, String kind, String wing) {
+    /** What a councilor gives of this kind in that chamber. {@code more} is added to each benefit. */
+    public int given(Village.Find f, String kind, String wing, int more) {
         FindDef d = content.find(f.kind);
         int total = 0;
         if (d != null) {
             for (BoonDef b : benefits(d, wing)) {
-                total += speaksOf(b, kind) ? worth(b, f.rank) : 0;
+                total += speaksOf(b, kind) ? worth(b, f.rank, more) : 0;
             }
         }
         return total;
     }
 
-    /** All councilors of one chamber and its Committees. A law makes what the councilors give more, but not what the Committees add. */
+    /** All councilors of one chamber and its Committees. A law adds a point to every benefit of a councilor, but none to what the Committees add. */
     public int sum(Village v, String kind, String wing) {
         int total = 0;
+        int more = rules.laws.sum(v, "councilors");
         boolean anybody = false;
         for (Village.Find f : v.finds) {
             if (f.wing.equals(wing) && f.house.equals(HOUSE)) {
-                total += given(f, kind, wing);
+                total += given(f, kind, wing, more);
                 anybody = true;
             }
         }
         if (!anybody) {
             return 0;
         }
-        total = total == 0 ? 0 : (int) VillageRules.portion(total, 100 + rules.laws.sum(v, "councilors"));
         for (CommitteeDef c : def.committees) {
             total += c.wing.equals(wing) ? adds(v, c, kind) : 0;
         }

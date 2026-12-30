@@ -60,7 +60,7 @@ public final class Agenda {
                 }
                 return n;
             case "troop":
-                return v.unitLevel(g.about);
+                return rules.troopLevel(v, content.unit(g.about));
             case "room":
                 for (Map.Entry<String, Integer> e : v.stock.entrySet()) {
                     n += content.unit(e.getKey()) == null ? 0 : (long) rules.spaceOf(v, e.getKey()) * e.getValue();
@@ -180,8 +180,8 @@ public final class Agenda {
     }
 
     private String take(Village v, QuestDef g) {
-        for (Map.Entry<String, Long> e : g.reward.entrySet()) { // a reward waits for room; only the guide of a new town goes on with what fits
-            if (!g.guide && v.amount(e.getKey()) + e.getValue() > rules.storage(v, e.getKey())) {
+        for (Map.Entry<String, Long> e : g.reward.entrySet()) { // that of a side quest waits for room; a story that is told goes on with what fits
+            if (!g.main && v.amount(e.getKey()) + e.getValue() > rules.storage(v, e.getKey())) {
                 return VillageRules.STORAGE_FULL;
             }
         }

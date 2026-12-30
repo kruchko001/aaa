@@ -137,7 +137,7 @@ def nation(id, name, info, bonus, percent, bonus_info, base, unit_info, gifts=()
 nation("greece", "Greeks", "They build once, and they build it right.",
        "back:building", 5, "When a building is finished, 5% of its food, gold and oil comes back.",
        "cavalry", "Heavy Cavalry that has fought side by side for years. Tougher, and hits harder.",
-       gifts=[gift("free:building", 15, "The last {0} minutes of every building are free. Each age adds to them.", more=5, every=1)])
+       gifts=[gift("free:building", 15, "Building, research and the recovery of your Generals are free in their last {0} minutes. Each age adds to them.", more=5, every=1)])
 nation("rome", "Romans", "A people of lists, ranks and straight roads.",
        "capacity", 10, "Your Barracks hold 10% more troops.",
        "soldier", "Heavy Infantry that stands like a wall, and is very hard to move.")
@@ -154,7 +154,7 @@ nation("england", "British", "They know the way to every harbor, and what lies i
        "loot", 15, "Battles bring 15% more loot.",
        "archer", "Ranged Infantry with a long reach. Hits from further off than most towers expect.")
 nation("france", "French", "Always the first on the field, and always in good order.",
-       "training", -20, "Training and preparing take 20% less time.",
+       "training", -20, "Training troops takes 20% less time.",
        "cavalry", "Heavy Cavalry that hates to wait. Takes more, and gives more back.",
        gifts=[gift("guests", 3, "Room for {0} more donated troops. It grows with the ages.", more=3, every=3, most=6)])
 nation("germany", "Germans", "They practice until it works, and then once more.",
@@ -184,14 +184,14 @@ class Layout:
         inside = MARGIN <= x and MARGIN <= y and x + size <= LAID - MARGIN and y + size <= LAID - MARGIN
         return inside and not cells & self.used, cells
 
-    def put(self, type_, level, x, y, turn=0):
+    def put(self, type_, level, x, y, turn=0, outpost=""):
         ok, cells = self.fits(BY[type_]["size"], x, y)
         if ok:
             self.used |= cells
-            self.items.append(dict(dict(type=type_, level=level, x=x, y=y), **(dict(turn=turn) if turn else {})))
+            self.items.append(dict(dict(type=type_, level=level, x=x, y=y), **(dict(turn=turn) if turn else {}), **(dict(outpost=outpost) if outpost else {})))
         return ok
 
-    def scatter(self, type_, level, count, near, far):
+    def scatter(self, type_, level, count, near, far, outpost=""):
         """Place around the centre, between two ring distances; keeps one free lane around each."""
         size, placed, tries = BY[type_]["size"], 0, 0
         while placed < count and tries < 9000:
@@ -200,7 +200,7 @@ class Layout:
             x, y = self.rng.randrange(MARGIN, LAID - MARGIN), self.rng.randrange(MARGIN, LAID - MARGIN)
             d = max(abs(x + size / 2 - MIDDLE), abs(y + size / 2 - MIDDLE))
             ring = {(i, j) for i in range(x - 1, x + size + 1) for j in range(y - 1, y + size + 1)}
-            if near <= d <= far + 2 * wide and not ring & self.used and self.put(type_, level, x, y):
+            if near <= d <= far + 2 * wide and not ring & self.used and self.put(type_, level, x, y, outpost=outpost):
                 placed += 1
         assert placed == count, f"layout: could not place {count} x {type_}"
 
@@ -317,17 +317,17 @@ RINGS = [(7,), (9,), (11,), (13,), (15,), (7, 14), (8, 16), (9, 18), (8, 15, 22)
 def stop(seed, there):
     """The town at a stop of the campaign: everything that stands there in the research, at the same levels."""
     lay = Layout(seed)
-    many = lambda id: sorted(level for level, n in there.get(id, {}).items() for _ in range(n))
-    middle = many("towncenter")
-    lay.put("towncenter", middle[-1], MIDDLE - 3, MIDDLE - 3)
+    many = lambda id: sorted(level for (level, _), n in there.get(id, {}).items() for _ in range(n))
+    (level, outpost), = there["towncenter"]
+    lay.put("towncenter", level, MIDDLE - 3, MIDDLE - 3, outpost=outpost)
     walls, gates = many("wall"), many("gate")
     rings = next(r for r in RINGS if sum(8 * half - 7 for half in r) - len(gates) >= len(walls)) if walls else ()
     for k, half in enumerate(rings):  # the best walls stand on the inside
         lay.wall_ring(half, walls, gates, gaps=1 + -(-len(gates) // (len(rings) - k)))
     for id in sorted(there, key=lambda id: (-BY[id]["size"], id)):
         if id not in ("towncenter", "wall", "gate"):
-            for level, count in sorted(there[id].items(), reverse=True):
-                lay.scatter(id, level, count, *NEAR.get(id, WIDE.get(id, (4, 15))))
+            for (level, outpost), count in sorted(there[id].items(), reverse=True):
+                lay.scatter(id, level, count, *NEAR.get(id, WIDE.get(id, (4, 15))), outpost)
     assert not walls and not gates, f"no room for {len(walls)} walls and {len(gates)} gates"
     return lay.items
 
@@ -335,7 +335,8 @@ def stop(seed, there):
 missions, WHOLE = [], campaign.crowns()
 for m in campaign.stops():
     k = len(missions)
-    missions.append(dict(id=m["id"], name=m["name"], campaign=m["campaign"], era=m["era"], text=m["text"], layout=stop(101 + k, m["there"]), loot=m["loot"],
+    seed = 101 + k + (1000 if m["id"] == "capital-of-wei" else 0)  # with the usual one its wonder leaves no room for the Vault
+    missions.append(dict(id=m["id"], name=m["name"], campaign=m["campaign"], era=m["era"], nation=m["nation"], text=m["text"], layout=stop(seed, m["there"]), loot=m["loot"],
                          mapReward=WHOLE[m["campaign"]], requires=campaign.before(m["id"])))
 
 # Always-available opponents when no player fits the search (research declaration D16.2).
@@ -382,7 +383,7 @@ quest("train-200", "Train 200 troops", "trained", 200, dict(food=6000), 3)
 quest("raids-3", "Win 3 battles against other towns", "raidsWon", 3, dict(food=4000, gold=4000, crowns=5), 3)
 quest("era4", "Upgrade the Town Center to level 4", "level:towncenter", 4, dict(food=8000, gold=8000, crowns=10), 3)
 quest("nation", "Choose a nation", "nation", 1, dict(food=9000, gold=9000), 4)
-quest("alliance-in", "Join an alliance, or create one", "joined", 1, dict(crowns=100), 4)
+quest("alliance-in", "Join an alliance, or create one", "joined", 1, dict(food=9000, gold=9000), 4)  # the Crowns come with the alliance itself: firstGift
 quest("raids-15", "Win 15 battles against other towns", "raidsWon", 15, dict(gold=12000, crowns=10), 4)
 quest("laws-1", "Contribute to a law", "contributed", 1, dict(food=9000, gold=9000, crowns=10), 4)
 quest("stars-30", "Earn 30 campaign stars", "campaignStars", 30, dict(food=15000, gold=15000), 4)
@@ -431,10 +432,11 @@ perks = [dict(level=i, name=n, kind=k, amount=a, info=t) for i, (n, k, a, t) in 
     ("Ramparts", "warStrength", 5, "Buildings of your War Base are another 5% stronger"), ("Hired Hands", "guests", 3, "Room for 3 more donated troops"),
     ("Reinforcements", "warMore", 1, "Every defending building of your War Base sends one defender more in its first wave"), ("Emergency Medical Technicians", "warHealing", 10, "All healing is 10% stronger in a World War"),
     ("Space Age Promotion", "guestEra", 1, "Donated troops fight at least as in the Space Age")], 1)]
-alliances = dict(era=4, foundingCost=dict(gold=research.FOUNDING), members=50, perks=perks,
+alliances = dict(era=4, bands=[dict(name=n) for n in ("Visigoths", "Vandals", "Scythians", "Picts", "Huns", "Sea Peoples", "Saxons", "Numidians")], foundingCost=dict(gold=research.FOUNDING), firstGift=dict(crowns=150), members=50, perks=perks,
                  levels=research.ALLIANCE_LEVELS,
-                 # from the research: one member can donate this many troops for one request
-                 askMinutes=20, donorMost=20, medalShares=[50, 25, 13, 8, 4], shouts=12,
+                 # from the research: one member can donate this many troops for one request. There a request has an end as well, which its server sets; after how long nobody knows, so a day is
+                 # Astra's own, as long as a Friendly Challenge stays open
+                 askMinutes=20, donorMost=20, callHours=24, medalShares=[50, 25, 13, 8, 4], shouts=12,
                  divisions=systems.divisions(), tournament=systems.tournament(),
                  # Alliance XP: for the first win against each War Base by its age, for 40 % and for 60 % of all stars, and for the victory. And war loot and Rubies for the outcome
                  **systems.war(),
@@ -448,7 +450,7 @@ alliances = dict(era=4, foundingCost=dict(gold=research.FOUNDING), members=50, p
 # Whole sentences, so that a translation can put the number where it belongs.
 KINDS = dict(gathering="+{0}% food, gold and oil production", stores="+{0}% room in your stores", building="{0}% less time for building",
              training="{0}% less time for training", study="{0}% less time for upgrades and research", raided="{0}% less for attackers to find",
-             bounty="+{0}% bonus for won battles", capacity="+{0}% room in your Barracks", strength="+{0}% hitpoints of buildings",
+             capacity="+{0}% room in your Barracks", strength="+{0}% hitpoints of buildings",
              guns="+{0}% damage of your defenses", guard="+{0}% strength of your defenders", light="+{0}% power of war tactics",
              **{f"{k}:{f}": f"+{{0}}% {a} of {w} troops" for f, w in (("barracks", "Barracks"), ("factory", "Factory"), ("airstrip", "Airstrip"))
                 for k, a in (("hp", "hitpoints"), ("damage", "damage"))})
@@ -509,22 +511,24 @@ BONDS = dict(lastMs=5000, starMs=3000, wardMs=bond("interval_between_hit_ignore"
              prize=bond("troop_destroyed_tenths"), prizeGuns=bond("building_destroyed_tenths"), prizeMost=bond("max_destroyed_units_bonus_tenths"),
              standardReach=bond("commander_damage_increase_range_hundreths") * 10, surgeMs=bond("building_damage_increase_interval") * 1000, surge=bond("building_damage_increase_tenths") // 10,
              rearmMs=bond("trap_rearm_timer") * 1000, rearms=["spiketrap", "gciradar", "claymore", "sambattery"],
-             waveUnit="bunkerdefender", firstUnit="coalitioncannon", starUnit="archer", campUnit="spartan", castleUnit="swordsaint", heirUnit="eventmarine", raiderUnit="rangedcav")
+             waveUnit="bunkerdefender", firstUnit="coalitioncannon", starUnit="archer", campUnit="spartan", castleUnit="swordsaint", heirUnit="eventmarine", raiderUnit="rangedcav",
+             smiths=dict(soldier=4, archer=3, cavalry=2), militiaMost=3)
 content = dict(
     land=land.land(B_OF), depot=land.depot(B_OF), haste=land.haste(), laws=systems.laws(B_OF), help=systems.HELP, items=systems.items(B_OF) + exhibits.items() + arms.charges(), museum=exhibits.museum(U, B), manufactory=workshop.manufactory(U, B), emissary=systems.emissary(B_OF), expeditions=systems.expeditions(B_OF), coalitions=systems.coalitions(),
     merchant=systems.MERCHANT, daily=systems.daily(B_OF), achievements=systems.achievements(B_OF), recruits=systems.recruits(B_OF), events=systems.events(), season=systems.season(), drones=drones,
     rules=dict(gridSize=GRID, margin=MARGIN, plotSize=PLOT, tickMs=130, battleTicks=1385, baseCitizens=CITIZENS, maxBatch=50,
                deployGap=2000,
-               # who comes out once only: reach, first, every; the Garrison and the like have theirs with their levels. The last ones are Astra's own
-               hosts={"commandpost": [10000, 10000, 0], "castle:general": [20000, 3000, 0], "stronghold": [8000, 1000, 130], "alliancegate": [8000, 1000, 130], "towncenter": [8000, 1000, 130],
-                      "towncenter:commander": [8000, 3000, 0], "parliament": [12000, 8000, 25000], "burjalarab": [10000, 3000, 0], "colosseum": [20000, 5000, 40000], "": [8500, 0, 500]},
+               # who comes out once only: how near to the walls, first, every; the Garrison and the like have theirs with their levels. The last ones are Astra's own.
+               # Those of the Parliament and of a House are the only ones here who come again and again
+               hosts={"commandpost": [10000, 10000, 0], "castle:general": [20000, 3000, 0], "pentagon:general": [5000, 3000, 0], "stronghold": [8000, 1000, 130], "alliancegate": [8000, 1000, 130], "towncenter": [8000, 2000, 130],
+                      "towncenter:commander": [8000, 3000, 0], "parliament": [12000, 8000, 25000], "burjalarab": [10000, 3000, 0], "colosseum": [20000, 5000, 40000], "house": [10000, 0, 15000], "": [6500, 0, 500]},
                wallCost=40, climbCost=60, wallRanged=10, wallMelee=5, wallLeast=2, wallMost=15, bonds=BONDS, raid=systems.raid(B_OF),
                # five stars: for these shares of a town, for its Town Center, and for a building that falls in the first minute if there is any other star
                starShares=[50, 75, 100], quickSeconds=60,
                **RALLY, markSeconds=8,
-               # three loadouts of three detachments: up to three kinds of troops, each at most this percentage of all the room for troops
+               # three loadouts of three detachments: up to three kinds of troops, all of them together at most this percentage of the room for ground troops
                detachments=dict(era=6, sets=3, each=3, kinds=3, percent=40),
-               searchCost=research.SEARCH,
+               searchCost=research.SEARCH, eraCrowns=research.AGE_CROWNS,
                battleGraceSeconds=90, startRating=1000,
                replaceCost=dict(crowns=600), replaceCitizens=4,
                nationEra=4, nationChangeEra=6, nationChangeCost=[dict(crowns=600), dict(crowns=1000)],
@@ -536,7 +540,7 @@ content = dict(
                levelXp=LEVEL_XP, levelXpMore=LEVEL_XP_MORE, regretSeconds=60, regretPercent=50),
     resources=[dict(id="food", name="Food"), dict(id="gold", name="Gold"), dict(id="oil", name="Oil")],
     currencies=currencies,
-    eras=[dict(id=i + 1, name=f"{n} Age", bounty=cost(food=nice(LOOT[i] / 4), gold=nice(LOOT[i] / 4), oil=nice(GLOW[i] / 4)),
+    eras=[dict(id=i + 1, name=f"{n} Age", wage=research.wages()[i], bounty=cost(food=nice(LOOT[i] / 4), gold=nice(LOOT[i] / 4), oil=nice(GLOW[i] / 4)),
                crown=cost(food=nice(LOOT[i] * .04), gold=nice(LOOT[i] * .04), oil=nice(GLOW[i] * .04))) for i, n in enumerate(AGES)],  # crown: what one of them buys
     start=dict(resources=dict(food=1000, gold=1000, crowns=50),
                buildings=[dict(type="towncenter", level=1, x=24, y=24),
@@ -544,7 +548,7 @@ content = dict(
                           dict(type="fruittree", level=1, x=22, y=22), dict(type="fruittree", level=1, x=33, y=21), dict(type="fruittree", level=1, x=31, y=34),
                           # what others have left behind: ruins that can be repaired one day
                           dict(type="alliancegate", level=0, x=15, y=29), dict(type="embassy", level=0, x=35, y=29), dict(type="museum", level=0, x=25, y=35)]),
-    traits=people.TRAITS, buildings=B, units=U, tactics=I, nations=N, missions=missions, bots=bots, quests=quests, chapters=agequests.chapters(), leagues=leagues, alliances=alliances, growth=growth, council=council.council())
+    traits=people.TRAITS, buildings=B, units=U, tactics=I, nations=N, outposts=campaign.outposts(), missions=missions, bots=bots, quests=quests, chapters=agequests.chapters(), leagues=leagues, alliances=alliances, growth=growth, council=council.council())
 own = {**KINDS, **systems.NAMES, **exhibits.names()}
 growth["kinds"] = effects.use(list(dict.fromkeys([*own, *exhibits.AMOUNTS, *(g["kind"] for x in subjects for g in x["gives"]), *workshop.kinds(U, B), *systems.kinds(B_OF), *council.kinds(), *(g["kind"] for b in B for g in b.get("gives", []))])), U, B, I, content["items"], currencies, content["land"]["things"], own)
 R = content["rules"]
@@ -560,7 +564,8 @@ def learnable():
     """What nobody can ever learn, because what comes before it comes after it."""
     done, left = {}, {s["id"]: s for s in subjects}
     while True:
-        now = [i for i, s in left.items() if not s["roots"] or (any if s["any"] else all)(done.get(r, 0) >= n for r, n in s["roots"].items())]
+        now = [i for i, s in left.items() if (not s["roots"] or (any if s["any"] else all)(done.get(r, 0) >= n for r, n in s["roots"].items()))
+               and all(done.get(a["subject"], 0) >= a["known"] for a in s.get("later", []))]
         if not now:
             return [f"{i}: can never be learned" for i in left]
         for i in now:
@@ -584,7 +589,7 @@ def validate():
         errors.append(f"player levels: a later age asks for less: {asked}")
     for e in range(3, ERAS):  # whoever builds and learns all there is must get there before the end of the age
         gained = sum(lv.get("xp", 0) * n for d in range(1, e + 1) for b, lv, n in works(d) if not (b["id"] == "towncenter" and lv is core[e]))
-        gained += sum(lv.get("xp", 0) for u in U if u["trainable"] for lv in u["levels"][1:] if lv["era"] <= e)
+        gained += sum(lv.get("xp", 0) for u in U if u["trainable"] for lv in u["levels"] if lv["era"] <= e)
         gained += sum(step.get("xp", 0) for x in subjects for step in LADDERS[x["ladder"]][:x["most"]] if step["era"] <= e)
         if xp_for(asked[e]) > gained * .95:
             errors.append(f"age {e + 1} asks for player level {asked[e]}, that is {xp_for(asked[e]) / gained:.0%} of the XP there are")
@@ -623,6 +628,7 @@ def validate():
     for lv in (lv for b in B for lv in b["levels"] if lv.get("guard")):
         if not any(u["id"] == lv["guard"] and u["era"] <= lv["era"] for u in U):
             errors.append(f"nobody comes out in age {lv['era']}: {lv['guard']}")
+    errors += [f"{o['id']}: nobody is called {o['has']['guard']}" for o in content["outposts"] if o["has"].get("guard", "defender") not in people.BY]
     if [sum(x["side"] == s for x in DIRECTIVES) for s in ("attack", "defence")] != [10, 10]:
         errors.append("ten directives for each side")
     errors += [f"directive {x['id']}: {len(x['levels'])} levels, but lessons for {y['most'] + x['first']}" for x in DIRECTIVES for y in subjects if x["id"] == y["id"] and len(x["levels"]) != y["most"] + x["first"]]
@@ -718,7 +724,7 @@ def pace():
         core = B[0]["levels"][e]["cost"]["gold"] if e < ERAS else 0
         learn = sum(food_and_gold(step["cost"]) for house in ("library", "university", "waracademy") for step in steps_of(house, e)) \
             + sum(food_and_gold(lv["researchCost"]) for u in U if u.get("general") for lv in u["levels"] if lv["era"] == e and lv.get("researchCost"))
-        troops = sum(food_and_gold(lv["researchCost"]) for u in U if u["trainable"] for lv in u["levels"][1:] if lv["era"] == e)
+        troops = sum(food_and_gold(lv.get("researchCost", {})) for u in U if u["trainable"] for lv in u["levels"] if lv["era"] == e)
         print(f"{e:3} {sum(lv['seconds'] for b, lv, _ in made if lv['era'] == e) / 86400:12.2f} {busy(e):15.2f} {len(prices):6} "
               f"{sum(food_and_gold(lv['cost']) * n for b, lv, n in made) / income:19.1f} {learn / income:8.1f} {troops / income:7.1f}  | "
               f"{sum(prices) / len(prices) / full:21.2f} {max(prices) / full:8.2f} {core / full:5.2f} | {LOOT[e - 1] / (sum(prices) / len(prices)):14.2f} {2 * full / income:20.1f}")

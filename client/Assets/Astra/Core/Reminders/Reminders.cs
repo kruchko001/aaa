@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Newtonsoft.Json;
 
 namespace Astra.Rules
 {
@@ -33,6 +34,8 @@ namespace Astra.Rules
             {
                 if (at > now) all.Add(new Reminder { kind = kind, at = at, text = text, about = about, until = until });
             }
+            // what fills up little by little, and when that is done in a town where nothing else changes
+            List<(string text, string about, Func<Village, long> at)> filling = new();
 
             foreach (Village.Building b in v.buildings)
             {
@@ -45,18 +48,47 @@ namespace Astra.Rules
                 }
                 if (b.level == 0) continue;
                 Content.BuildingLevel lv = d.At(b.level);
-                long rate = rules.Rate(v, lv);
-                if (content.EventBuilding(b.type) != null) Add(COLLECT, rules.eventBuildings.ReadyAt(b), "given", d.id);
-                else if (lv.produces != "" && rate > 0) Add(COLLECT, b.since + (rules.Holds(v, d, b.level) * Hour + rate - 1) / rate, "full", d.id);
+                if (content.EventBuilding(b.type) != null)
+                {
+                    long ready = rules.eventBuildings.ReadyAt(b);
+                    if (ready + Hour <= b.until) Add(COLLECT, ready, "given", d.id); // it leaves by itself, and a phone may be an hour late
+                }
+                else if (lv.produces != "" && rules.Rate(v, lv) > 0) filling.Add(("full", d.id, town =>
+                {
+                    Village.Building stands = town.buildings.Find(o => o.id == b.id);
+                    long rate = rules.Rate(town, lv, stands);
+                    return stands.since + (rules.Holds(town, d, b.level) * Hour + rate - 1) / rate;
+                }));
                 else if (content.Thing(b.type) != null && b.errand == null) Add(RIPE, rules.land.RipeAt(v, b), "ripe", d.id);
             }
-            foreach (Village.Line l in v.lines)
-                if (l.material != "") Add(COLLECT, rules.manufactory.FullAt(v, l), "full", Growth.MANUFACTORY);
+            for (int i = 0; i < v.lines.Count; i++)
+            {
+                int slot = i;
+                if (v.lines[i].material != "") filling.Add(("full", Growth.MANUFACTORY, town => rules.manufactory.FullAt(town, town.lines[slot])));
+            }
             foreach (Village.Assembly o in v.assemblies) Add(STUDIED, o.endsAt, "assembled", o.part);
-            Land.Paths roads = rules.land.Network(v);
-            long toll = rules.land.TollRate(v, roads, v.paved);
-            if (toll > 0 && v.paving == null) Add(COLLECT, v.tollSince + (rules.land.TollMost(v, roads, v.paved) - v.toll) * Hour / toll, "toll");
+            if (v.paving == null) filling.Add(("toll", "", town =>
+            {
+                Land.Paths roads = rules.land.Network(town);
+                long toll = rules.land.TollRate(town, roads, town.paved);
+                return toll > 0 ? town.tollSince + (rules.land.TollMost(town, roads, town.paved) - town.toll) * Hour / toll : 0;
+            }));
+            // When a Blessing ends less comes in, and everything takes longer. So whatever is not full by then is asked again in the town as it is from then on.
+            Village later = v;
+            foreach (long ends in v.boosts.Where(b => b.uses == 0 && b.until > now).Select(b => b.until).Append(long.MaxValue).OrderBy(e => e))
+            {
+                filling.RemoveAll(f =>
+                {
+                    long at = f.at(later);
+                    if (at <= ends) Add(COLLECT, at, f.text, f.about);
+                    return at <= ends;
+                });
+                if (filling.Count == 0) break;
+                if (later == v) later = JsonConvert.DeserializeObject<Village>(JsonConvert.SerializeObject(v));
+                rules.Settle(later, ends);
+            }
             if (v.study != null) Add(STUDIED, v.study.endsAt, "studied", v.study.unit);
+            if (v.secondStudy != null) Add(STUDIED, v.secondStudy.endsAt, "studied", v.secondStudy.unit);
             if (peaceUntil > 0) Add(OTHER, peaceUntil - BeforePeaceEnds, "peace", until: peaceUntil);
             Add(OTHER, now + Absence, "absence");
             return all;

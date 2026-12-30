@@ -115,7 +115,9 @@ class DayTest extends OnServer {
         assertEquals(before.get("rating"), town.get("rating"));
         assertEquals(before.get("shieldUntil"), town.get("shieldUntil"), "one's own shield stays");
         assertEquals(stars, town.get("village").get("strikeStars").asInt());
-        assertEquals("strike", me.get("/v1/battles").body().get(0).get("kind").asText());
+        JsonNode entry = me.get("/v1/battles").body().get(0);
+        assertEquals("strike", entry.get("kind").asText());
+        assertEquals(List.of(food, sapphires), List.of(entry.get("loot").get("food").asLong(), entry.get("loot").get("sapphires").asLong()));
         ok(me.get("/v1/battles/" + id + "/replay"));
 
         // the other town does not even hear of it
@@ -190,9 +192,15 @@ class DayTest extends OnServer {
         db.sql("UPDATE village SET shield_until = ? WHERE account_id <> ?").params(clock.now + 24 * HOUR, p.id).update(); // the towns of other tests: only barbarians are left
         assertEquals(3, p.village().goalEra);
 
-        // the campaign counts for buildings and for troops that come home, not as an attack
-        JsonNode mission = fight(p, p.offer("fertile-crescent")).get("outcome").get("result");
+        // the campaign counts for buildings, for troops that come home and for what they bring, not as an attack
+        p.edit(h -> List.of("food", "gold").forEach(r -> h.village.resources.put(r, 0L))); // full stores take nothing
+        JsonNode campaign = fight(p, p.offer("fertile-crescent")).get("outcome");
+        JsonNode mission = campaign.get("result");
         assertEquals(5, mission.get("stars").asInt());
+        for (String r : List.of("food", "gold")) {
+            assertEquals(content.mission("fertile-crescent").loot.get(r), campaign.get("banked").get(r).asLong());
+            assertEquals(content.mission("fertile-crescent").loot.get(r), stat(p, "got:" + r), r);
+        }
         long razed = stat(p, "razed");
         long home = stat(p, "survivors");
         assertTrue(razed > 0 && home > 0);
@@ -240,6 +248,38 @@ class DayTest extends OnServer {
         assertEquals(new TreeSet<>(), next.goalsPaid);
         assertFalse(next.goalChest);
         assertEquals("NOT_DONE", p.act(p.action("goalChest", "", 0, 0, 0, 1)));
+    }
+
+    /** A battle of the campaign brings a trade good each time it is won, and one against barbarians what every other town brings. What has no room is lost, and the page of the battle says so. */
+    @Test
+    void goodsFromTheCampaignAndFromBarbarians() {
+        Player p = town(4);
+        p.edit(h -> h.rating = 60_000);
+        db.sql("UPDATE village SET shield_until = ? WHERE account_id <> ?").params(clock.now + 24 * HOUR, p.id).update(); // the towns of other tests: only barbarians are left
+        content.currencies.stream().filter(c -> c.good).forEach(c -> assertEquals(0, p.village().amount(c.id), c.id));
+        JsonNode offer = p.offer("fertile-crescent");
+        JsonNode bonus = fight(p, offer).get("outcome").get("bonus");
+        List<String> found = content.depot.common.stream().filter(bonus::has).toList();
+        assertEquals(1, found.size(), bonus.toString());
+        assertEquals(1, bonus.get(found.get(0)).asInt());
+        assertEquals(1, p.village().amount(found.get(0)));
+        assertEquals(1, db.sql("SELECT JSON_EXTRACT(amounts, CONCAT('$.', ?)) FROM ledger WHERE battle_id = ? AND reason = 'finds'")
+                .params(found.get(0), offer.get("battleId").asLong()).query(Integer.class).single());
+
+        long room = rules.depot.goodsRoom(p.village());
+        p.edit(h -> content.depot.common.forEach(good -> h.village.resources.put(good, room)));
+        p.greatArmy();
+        offer = p.offer("fertile-crescent");
+        JsonNode full = fight(p, offer).get("outcome").get("bonus");
+        assertEquals(1, content.depot.common.stream().filter(good -> full.path("lost:" + good).asInt() == 1).count(), full.toString());
+        content.depot.common.forEach(good -> assertEquals(room, p.village().amount(good), good));
+        assertEquals(0, db.sql("SELECT COUNT(*) FROM ledger WHERE battle_id = ? AND reason = 'finds'").param(offer.get("battleId").asLong()).query(Integer.class).single());
+
+        p.edit(h -> h.village.resources.put("diamonds", 0L));
+        JsonNode one = barbarians(p);
+        assertEquals(5, one.get("result").get("stars").asInt());
+        assertEquals(1, one.get("bonus").get("diamonds").asInt(), "always for five stars");
+        assertEquals(1, p.village().amount("diamonds"));
     }
 
     /** The server was renewed while a Strike was running, and battles are computed in another way since: the Strike is given back. */

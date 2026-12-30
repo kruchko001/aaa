@@ -19,8 +19,11 @@ namespace Astra.Game
         private static readonly string[] Rooms = { Growth.HOME, Growth.WAR, Museum.SHOWCASE, Storage, Workshop, Benefits };
         /// <summary>Standard, Remarkable, Exceptional, Immaculate, Pristine, Mythical: one for each star.</summary>
         internal static readonly Color[] Qualities = { new(0.75f, 0.77f, 0.82f), new(0.5f, 0.84f, 0.5f), new(0.52f, 0.7f, 1f), new(0.82f, 0.6f, 1f), new(1f, 0.8f, 0.35f), new(1f, 0.52f, 0.45f) };
-        /// <summary>A display case is twice as high as it is wide. On their cards eight of them stand side by side, and seven artifacts of the storage, which are Broad.</summary>
-        private const float Wide = 94, Broad = 109, Gap = 8, Stand = 84, Star = 14, Name = 30, Tall = Stand * 2 + Star + Name + 4;
+        /// <summary>
+        /// A display case is twice as high as it is wide. On their cards eight of them stand side by side, and seven artifacts of the storage, which are Broad.
+        /// The longest names need three lines.
+        /// </summary>
+        private const float Wide = 94, Broad = 109, Gap = 8, Stand = 84, Star = 14, Name = 38, Tall = Stand * 2 + Star + Name + 4;
 
         private readonly App app;
         private string room = Growth.HOME;
@@ -110,7 +113,7 @@ namespace Astra.Game
         {
             RectTransform row = Kit.Pin(Kit.Row(card, 0, TextAnchor.MiddleCenter), 0.5f, 0, 0, Name + 2, width, Star);
             for (int i = 0; i < stars; i++) Kit.Size(Kit.Picture(row, Icons.Of("sign/star")), Star, Star);
-            Kit.Pin(Kit.OneLine(Kit.Label(card, name, 14, TextAnchor.MiddleCenter, c)), 0.5f, 0, 0, 2, width - 4, Name);
+            Kit.Pin(Kit.OneLine(Kit.Unbroken(Kit.Label(card, name, 14, TextAnchor.MiddleCenter, c), width - 4)), 0.5f, 0, 0, 2, width - 4, Name);
         }
 
         /// <summary>A display case: with an artifact in the glass, free, or still under its cloth. The brass plate tells what for it is.</summary>
@@ -239,8 +242,7 @@ namespace Astra.Game
         {
             string kind = Museum.Benefit(f, at);
             if (kind.Length == 0) return "..."; // drawn anew, and only the server knows it yet
-            string now = Texts.Tenths(Museum.WorthAt(f, at, f.levels[at]) * 100);
-            return Texts.Gives(Content, kind, next ? now + " > " + Texts.Tenths(Museum.WorthAt(f, at, f.levels[at] + 1) * 100) : now);
+            return Texts.Grows(Content, kind, Museum.WorthIn(Village, f, at, f.levels[at]), next ? Museum.WorthIn(Village, f, at, f.levels[at] + 1) : 0);
         }
 
         // ---------------------------------------------------------------- one artifact
@@ -273,6 +275,8 @@ namespace Astra.Game
                 16, TextAnchor.MiddleLeft, f.wing == "" ? Kit.Dim : Kit.Gold);
             Work(top, f, busy, shut);
             for (int i = 0; i < f.levels.Count; i++) Benefit(column, f, i, shut);
+            bool gate = Museum.Opens(Village, hall);
+            if (!gate) TownWindows.Note(column, Texts.Get("museum.war.gate"), Kit.Bad, 44);
 
             RectTransform foot = app.Windows.Foot();
             Button Do(string text, Action act, Skin skin, string name)
@@ -284,12 +288,12 @@ namespace Astra.Game
             if (f.wing != "") Do(Texts.Get("museum.remove"), () => Move(id, ""), Kit.Plain, "remove").interactable = !shut;
             if (f.wing != hall)
             {
-                bool room = Museum.Opens(Village, hall) && Museum.Free(Village, hall, type);
-                Do(Texts.Get(room ? "museum.display" : "museum.full"), () => Move(id, hall), Kit.Go, "display").interactable = room && !busy && !shut;
+                bool room = gate && Museum.Free(Village, hall, type);
+                Do(Texts.Get(room || !gate ? "museum.display" : "museum.full"), () => Move(id, hall), Kit.Go, "display").interactable = room && !busy && !shut;
             }
             if (Museum.Precious(f) && f.wing != Museum.SHOWCASE)
                 Do(Texts.Get("museum.tab.showcase"), () => Move(id, Museum.SHOWCASE), Kit.Go, "showcase").interactable =
-                    Museum.Opens(Village, hall) && Museum.Showing(Village, hall) < Museum.Places(Museum.Level(Village)) && !busy && !shut;
+                    gate && Museum.Showing(Village, hall) < Museum.Places(Museum.Level(Village)) && !busy && !shut;
             if (Museum.Precious(f) && f.wing == Museum.SHOWCASE) Do(Texts.Get("museum.pick"), () => Pick(id), Kit.Go, "pick").interactable = !shut;
             if (f.wing == "") Do(Texts.Get("museum.sell"), () => app.Windows.Ask(Of(f).name, Texts.Get("museum.sell.sure", string.Join(", ", Loot.Of(Content, Museum.Price(Village, f)).Select(x => Texts.Number(x.n) + " " + Loot.Name(Content, x.id)))), Texts.Get("museum.sell"), () =>
             {
@@ -492,7 +496,7 @@ namespace Astra.Game
                 foreach (int n in new[] { 1, Def.many })
                 {
                     int count = n;
-                    long takes = crowns ? Museum.CraftCrowns(n) : Museum.CraftPrice(Village, n), there = Village.Amount(with);
+                    long takes = crowns ? Museum.CraftCrowns(n) : Museum.CraftPrice(Village, n, Client.Now), there = Village.Amount(with);
                     Key go = Kit.Size(Kit.Button(row, Texts.Get(n == 1 ? "museum.craft" : "museum.craft.many", n), () => Bring(new PlayerAction { type = "craft", target = with, count = count }), crowns ? Kit.Crowns : Kit.Go, null, 16), 150, 66);
                     go.name = "Button craft " + with + " " + n;
                     go.interactable = there >= takes;
@@ -504,11 +508,11 @@ namespace Astra.Game
                 }
             }
 
-            TownWindows.Note(column, Texts.Get("museum.odds", string.Join("   ", Museum.StarOdds(Village).Select((n, i) => (n, i)).Where(x => x.n > 0).Select(x => Quality(x.i + 1) + " " + x.n + "%"))), null, 30);
+            TownWindows.Note(column, Texts.Get("museum.odds", string.Join("   ", Museum.StarOdds(Village).Select((n, i) => (n, i)).Where(x => x.n > 0).Select(x => Quality(x.i + 1) + " " + Texts.Percent(x.n)))), null, 30);
 
             TownWindows.Heading(column, Texts.Get("museum.resources"));
             RectTransform all = Kit.Size(Kit.Row(column, Gap), -1, 56);
-            foreach (string id in Content.currencies.Select(c => c.id).Where(c => Def.sellRare.ContainsKey(c) || c == Museum.BLUEPRINTS))
+            foreach (string id in Content.currencies.Select(c => c.id).Where(c => c == Museum.BLUEPRINTS || Def.sellsRare.Any(s => s.id == c)))
             {
                 RectTransform one = Kit.Size(Kit.Plate(all, 54, 8), 197, 54);
                 Kit.Size(Kit.Picture(one, Loot.Picture(Content, id)), 40, 40);
@@ -531,13 +535,13 @@ namespace Astra.Game
                     when.text = left <= 0 ? Texts.Get("museum.chest.ready", wonder) : Texts.Get("museum.chest.next", wonder, Texts.Time(left));
                 });
             }
-            else when.text = Texts.Get("museum.chest.how", wonder, Museum.ChestMs(Village) / 3_600_000);
+            else when.text = Texts.Get("museum.chest.how", wonder, Texts.Time(Museum.ChestMs(Village)));
             HasteWindows.ForCrowns(chest, Texts.Get("museum.chest.buy"), Def.chestCrowns, () => Chest(Goods.CROWNS), 130, 56).button.name = "Button buy chest";
             TownWindows.Heading(column, Texts.Get("museum.chest.one"));
             Loot.Cards(column, Content, Rules, Def.chest, Rules.Era(Village), 3, 48);
         }
 
-        private void Chest(string from) => app.Bring(new PlayerAction { type = "museumChest", target = from });
+        private void Chest(string from) => app.Mind(Def.chest, () => app.Bring(new PlayerAction { type = "museumChest", target = from }));
 
         /// <summary>An artifact from the inventory.</summary>
         internal void Unpack(Content.ItemDef i) => Bring(new PlayerAction { type = "use", target = i.id });
@@ -545,10 +549,10 @@ namespace Astra.Game
         /// <summary>Something comes, and only the server knows what: as soon as it has said so, it is shown.</summary>
         private void Bring(PlayerAction a)
         {
-            int from = Village.nextId;
+            HashSet<int> before = Village.finds.Select(f => f.id).ToHashSet();
             app.Bring(a, null, () =>
             {
-                List<int> come = All.Where(f => f.id >= from).Select(f => f.id).ToList();
+                List<int> come = All.Select(f => f.id).Where(id => !before.Contains(id)).ToList();
                 App.Sound.Play("claim");
                 app.Windows.Tell(Texts.Get("museum.new"), column =>
                 {

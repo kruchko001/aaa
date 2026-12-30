@@ -105,6 +105,17 @@ for number, id, name in (("54", "c-huang", "Qin Shi Huang"),):
 pays = {a.get("locId"): RES[a.get("resource")] for a in newer.new.iterfind("artifactLeveling/resourceLevelConfig/legendaryResource/artifact")}
 for number, id in (("957", "f-crownofsaintwenceslas"), ("958", "f-goldenetruscanorphicbook"), ("1977", "f-canadiantransformationmask"), ("1978", "f-hnefatafl")):
     out["museum"]["legendaryPays"][id] = pays[number]
+# what an artifact is sold for: so much for every level of its open benefits, times a number for its stars; the Legendary and the Mythical ones bring something else, by what their benefits
+# give and by their levels. And what a missing Blueprint costs in Crowns. The column xp of the levels is their price in Blueprints
+leveling = newer.new.find("artifactLeveling")
+called_ = dict(ARTIFACT_SUPPLIES="supplies", ARTIFACT_UNLOCK1="researchers", ARTIFACT_UNLOCK2="benefactors")
+mod, stars = leveling.find("renownConfig/levelMod"), leveling.findall("renownConfig/qualityMod/mod")
+assert [m.get("quality") for m in stars] == ["TATTERED", "STANDARD", "REMARKABLE", "EXCEPTIONAL", "IMMACULATE", "PRISTINE"]  # none, one ... five stars
+rare = [{called_[p.get("type")]: dict(base=num(p.get("categoryBonus")), perPoint=num(p.get("tierMod")) / 100, perLevel=round(float(p.get("qualityMod")) * float(p.get("levelMod")), 4)) for p in s}
+        for s in leveling.iterfind("sellConfigs/sellConfig")]
+assert len(rare) == 2 and rare[0] == rare[1]
+out["museum"]["sale"] = {what: dict(perLevel=num(mod.get(key)), byStars=[num(m.get(key)) for m in stars[1:]]) for what, key in (("fragments", "amount"), ("blueprints", "worthAmount"))} | dict(rare=rare[0])
+out["museum"]["blueprintCrowns"] = next(num(g.get("value")) for g in newer.new.iter("globalVar") if g.get("attrib") == "BlueprintConversionRate")
 # the armies for hire: those that are there tell what the goods are called
 trade = out["trade"]
 armies = lambda c: recipes(c, "mercenary_camp")

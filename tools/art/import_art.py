@@ -2,13 +2,14 @@
 """
 Takes the pictures and sounds named in looks.py out of ccc-assets and packs them for the client.
 
-    tools/art/import_art.py [--fights] [path to the folder that holds ccc-assets, ccc-research-results and RESEARCH-1229-ASSETS.zip]
+    tools/art/import_art.py [--fights | --outlines] [path to the folder that holds ccc-assets, ccc-research-results and RESEARCH-1229-ASSETS.zip]
 
 Writes client/Assets/Astra/Bundled (the sheets and the sounds, which AstraBuild puts into bundles) and Resources/art.json (the list that says what is where).
 The pack itself is only read. With --fights the pictures stay as they are, and only the sounds and the lists of who fights with what are written: seconds instead of minutes.
+With --outlines only the list of where a finger hits a building is made anew, from the sheets that are there.
 Needs numpy, Pillow and ffmpeg. The same input gives the same output.
 """
-import csv, functools, glob, json, os, re, shutil, subprocess, sys, zipfile
+import base64, csv, functools, glob, json, os, re, shutil, subprocess, sys, zipfile
 import numpy as np
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from PIL import Image
@@ -439,6 +440,11 @@ def quarter(id, at, levels):
     return f'town{part}{style}', 'menu' if at == 0 and not nation else f'menu{part}-town'  # the first level is what is offered to be built
 
 
+def moved(part, x, z):
+    """The same picture so many tiles further to the upper right and to the upper left."""
+    return part[0], part[1] + (x - z) * TILE / 2, part[2] + (x + z) * TILE * 3 / 8, *part[3:]
+
+
 def built(id):
     """A building level by level: its pictures, and the one for windows."""
     look, levels = looks.BUILDINGS[id], []
@@ -446,6 +452,7 @@ def built(id):
         k = look['scale'] * l['k']
         body = together([named(n, k) for n in l['body']])
         entry, layers = {'body': body}, [body]
+        if 'aside' in look: entry['body'] = moved(body, *look['aside'])
         if l['ground']:
             src = int(m.group(1)) if (m := re.search(r'(\d)x\d', l['ground'])) else 0
             entry['ground'] = named(l['ground'], SIZES[id.split('@')[0]] / src if src else look.get('ground_scale', 1))
@@ -652,6 +659,7 @@ def signs(pack, icons):
         fine = doubled(name, im)
         if id in ('sapphires', 'xp'): fine = blue(fine)
         icons['sign/' + id] = [pack.add('signs', icon(trimmed((fine, 0, 0)), 2 * im.width / fine.width, tight=True))]
+    for id, house in looks.HOUSES.items(): icons['sign/' + id] = icons['building/' + house]
 
 
 def blue(im):
@@ -803,12 +811,34 @@ def pictures(folder):
             'frames': frames, 'looks': look, 'icons': icons, 'sites': {'building/' + id: 'scene/site-' + s for id, s in [*looks.SITES.items(), *((w, 'wonder') for w in sorted(WONDERS))]}, **extra}
 
 
+def outlines(folder, head, wide=24, high=16):
+    """Where a finger hits what is built: for each of its pictures the cells of a coarse grid in which something is seen, row by row from the bottom, a bit each."""
+    want = set()
+    for role, levels in head['looks'].items():
+        if role.startswith(('building/', 'scene/site')):
+            for l in levels: want |= {l.get(k, -1) for k in ('body', 'behind', 'sprung', 'left', 'right', 'corner', 'leftOpen', 'rightOpen')} | {*(l.get('top') or ())}
+    on = {}
+    for f in sorted(want - {-1}): on.setdefault(int(head['frames'][f][0]), []).append(f)
+    def parts(n, of): return [slice(n * i // of, max(n * (i + 1) // of, n * i // of + 1)) for i in range(of)]
+    def sheet(s):
+        seen = np.asarray(Image.open(f'{folder}World/{head["sheets"][s]}.png').convert('RGBA'))[::-1, :, 3] > 110
+        def one(x, y, w, h):
+            part = seen[y:y + h, x:x + w]
+            return base64.b64encode(np.packbits([part[a, b].mean() > 0.3 for a in parts(h, high) for b in parts(w, wide)]).tobytes()).decode()
+        return {f: one(*map(int, head['frames'][f][1:5])) for f in on[s]}
+    with ThreadPoolExecutor(WORKERS) as p: return {str(f): line for part in p.map(sheet, sorted(on)) for f, line in part.items()}
+
+
 def main():
     art, book = OUT + 'Bundled/Art/', OUT + 'Resources/art.json'
-    if '--fights' in sys.argv:
+    if '--fights' in sys.argv or '--outlines' in sys.argv:
         with open(book) as h: head = json.load(h)
-        for known in ('weapons', 'fighters', 'springs', 'taps'): head.pop(known, None)
     else: head = pictures(art)
+    if '--fights' not in sys.argv: head['edges'] = outlines(art, head)
+    if '--outlines' in sys.argv:
+        with open(book, 'w') as h: json.dump(head, h, separators=(',', ':'))
+        return print(f'{len(head["edges"])} outlines')
+    for known in ('weapons', 'fighters', 'springs', 'taps'): head.pop(known, None)
     head |= fights()
     with open(book, 'w') as h: json.dump(head, h, separators=(',', ':'))
     n = sounds(fresh(OUT + 'Bundled/Sound/', '.ogg'))

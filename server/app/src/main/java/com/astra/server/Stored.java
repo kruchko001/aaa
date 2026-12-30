@@ -62,12 +62,13 @@ class Stored {
               m.alliance_id, a.xp, s.step, a.laws, a.laws_at, m.joined_at, p.triumph, p.alliance_id, p.given, p.step, p.claimed, p.reached_at,
               e.token_hash, o.closed_until, t.done, v.post
             FROM """.formatted(REVISION) + " ";
+    /** The rank of an alliance in the season helps those who have begun the season with it, or not begun it at all. */
     private static final String TABLES = """
              AS q (id, had) JOIN village v ON v.account_id = q.id JOIN account o ON o.id = v.account_id LEFT JOIN step t ON t.account_id = v.account_id
             LEFT JOIN session e ON e.account_id = v.account_id
             LEFT JOIN alliance_member m ON m.account_id = v.account_id LEFT JOIN alliance a ON a.id = m.alliance_id
             LEFT JOIN season_player p ON p.season = ? AND p.account_id = v.account_id
-            LEFT JOIN season_alliance s ON s.season = ? AND s.alliance_id = m.alliance_id""";
+            LEFT JOIN season_alliance s ON s.season = ? AND s.alliance_id = m.alliance_id AND COALESCE(p.alliance_id, m.alliance_id) = m.alliance_id""";
 
     private final JdbcClient db;
     private final Json json;

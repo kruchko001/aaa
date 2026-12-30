@@ -86,11 +86,11 @@ class CouncilTest {
                         assertTrue(rank == 1 || Council.worth(b, rank) >= Council.worth(b, rank - 1), d.id + ": " + b.benefit);
                         for (String kind : CONTENT.aid(b.benefit).kinds) {
                             int due = gives.stream().filter(o -> CONTENT.aid(o.benefit).kinds.contains(kind)).mapToInt(o -> o.amounts.get(here - 1)).sum();
-                            assertEquals(due, COUNCIL.given(f, kind, wing), d.id + " of rank " + rank + ": " + kind);
+                            assertEquals(due, COUNCIL.given(f, kind, wing, 0), d.id + " of rank " + rank + ": " + kind);
                         }
                     }
                 }
-                assertEquals(0, COUNCIL.given(f, "nothing", wing));
+                assertEquals(0, COUNCIL.given(f, "nothing", wing, 0));
             }
         }
     }
@@ -104,13 +104,13 @@ class CouncilTest {
         int before = RULES.growth.sum(v, home, false);
         int beforeWar = RULES.growth.sum(v, war, true);
         ok(run("seat", "home", f.id, 0, 0, T0));
-        assertTrue(COUNCIL.given(f, home, "home") > 0);
-        assertEquals(before + COUNCIL.given(f, home, "home"), RULES.growth.sum(v, home, false));
+        assertTrue(COUNCIL.given(f, home, "home", 0) > 0);
+        assertEquals(before + COUNCIL.given(f, home, "home", 0), RULES.growth.sum(v, home, false));
         assertEquals(beforeWar, RULES.growth.sum(v, war, true));
         ok(run("seat", "war", f.id, 0, 0, T0));
-        assertTrue(COUNCIL.given(f, war, "war") > 0);
+        assertTrue(COUNCIL.given(f, war, "war", 0) > 0);
         assertEquals(before, RULES.growth.sum(v, home, false));
-        assertEquals(beforeWar + COUNCIL.given(f, war, "war"), RULES.growth.sum(v, war, true));
+        assertEquals(beforeWar + COUNCIL.given(f, war, "war", 0), RULES.growth.sum(v, war, true));
     }
 
     @Test
@@ -157,7 +157,7 @@ class CouncilTest {
             assertEquals(c.capstone.amounts.get(0), COUNCIL.adds(v, c, capstone));
             // what counts is in the sum, on top of what everybody gives alone
             boolean war = c.wing.equals("war");
-            int alone = v.finds.stream().mapToInt(f -> COUNCIL.given(f, capstone, c.wing)).sum();
+            int alone = v.finds.stream().mapToInt(f -> COUNCIL.given(f, capstone, c.wing, 0)).sum();
             assertEquals(alone + c.capstone.amounts.get(0), COUNCIL.sum(v, capstone, c.wing));
             assertEquals(0, COUNCIL.sum(v, capstone, war ? "home" : "war"));
 
@@ -170,6 +170,28 @@ class CouncilTest {
             head.wing = war ? "home" : "war";
             assertEquals(0, COUNCIL.filled(v, c), "its head sits in the other chamber");
         }
+    }
+
+    /** One point more for every benefit that somebody has opened; what a Committee adds stays as it is. */
+    @Test
+    void aLawMakesCouncilorsBetterAndNoCommittee() {
+        CommitteeDef c = committee("bruce");
+        somebody(c.head, 5, c.wing);
+        somebody(with("leader", c, 0), 2, c.wing);
+        somebody(with("leader", c, 1), 3, c.wing);
+        assertEquals(1, COUNCIL.working(v));
+        Set<String> kinds = new HashSet<>();
+        v.finds.forEach(f -> COUNCIL.benefits(CONTENT.find(f.kind), c.wing).forEach(b -> kinds.addAll(CONTENT.aid(b.benefit).kinds)));
+        c.gives.forEach(b -> kinds.addAll(CONTENT.aid(b.benefit).kinds));
+        java.util.Map<String, Integer> before = new java.util.TreeMap<>();
+        kinds.forEach(kind -> before.put(kind, COUNCIL.sum(v, kind, c.wing)));
+        v.laws.put("l-council", CONTENT.laws.most);
+        assertEquals(1, RULES.laws.sum(v, "councilors"));
+        for (String kind : kinds) {
+            long open = v.finds.stream().mapToLong(f -> COUNCIL.benefits(CONTENT.find(f.kind), c.wing).stream().filter(b -> Council.worth(b, f.rank) > 0 && CONTENT.aid(b.benefit).kinds.contains(kind)).count()).sum();
+            assertEquals(before.get(kind) + open, COUNCIL.sum(v, kind, c.wing), kind);
+        }
+        assertTrue(c.gives.stream().anyMatch(b -> COUNCIL.sum(v, first(b), c.wing) == before.get(first(b))), "something only the Committee gives");
     }
 
     @Test

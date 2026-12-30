@@ -6,6 +6,7 @@ import com.astra.content.Content.FindDef;
 import com.astra.content.Content.MunitionDef;
 import com.astra.content.Content.SubjectDef;
 import com.astra.content.Content.TypeDef;
+import com.astra.content.Content.UnitDef;
 import com.astra.rules.Command;
 import com.astra.rules.Growth;
 import com.astra.rules.Museum;
@@ -138,6 +139,7 @@ public class Json {
             if (schema > Village.SCHEMA) { // written by a newer server: touching it would lose data
                 throw new IllegalStateException("town has schema " + schema + ", this server knows " + Village.SCHEMA);
             }
+            boolean givenLevels = schema < 11;
             boolean smallHouses = schema < 10;
             boolean oldLevels = schema < 8;
             boolean fewLessons = schema < 7;
@@ -181,9 +183,44 @@ public class Json {
             if (smallHouses) {
                 new NewSizes(content, rules).bringUpToDate(v);
             }
+            if (givenLevels) {
+                firstLevels(v);
+                wondersOfOld(v);
+            }
             return v;
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("stored town cannot be read", e);
+        }
+    }
+
+    /**
+     * The first level of all troops came with the level of the Blacksmith once, and now it is studied: whoever could train them still can. Commanders were
+     * paid for, and now they come with the Castle: what a lesson for the first level has cost is paid back.
+     */
+    private void firstLevels(Village v) {
+        for (UnitDef u : content.units) {
+            if (u.trainable && rules.allows(v, u) && rules.troopLevel(v, u) == 0) {
+                v.unitLevels.put(u.id, 1);
+            }
+        }
+        v.lessons.values().removeIf(l -> {
+            boolean first = content.commander(l.subject) != null && rules.growth.levelOf(v, l.subject) == 0;
+            if (first) {
+                l.paid.forEach((r, n) -> v.resources.merge(r, n, Long::sum));
+            }
+            return first;
+        });
+        rules.growth.welcome(v);
+    }
+
+    /** Every stage of a wonder brought as much XP once as all of them do now. Nobody loses it. */
+    private void wondersOfOld(Village v) {
+        for (Village.Building b : v.buildings) {
+            BuildingDef def = content.building(b.type);
+            if (def.group > 0 && b.level > 0) {
+                int had = IntStream.rangeClosed(1, b.level).map(n -> def.at(n).xp * def.levels.size()).sum();
+                v.bestXp.merge(VillageRules.age(def.group), had, Math::max);
+            }
         }
     }
 
@@ -294,7 +331,7 @@ public class Json {
                     more = false;
                     for (SubjectDef s : all) {
                         int next = v.learned.getOrDefault(s.id, 0) + 1;
-                        if (left > 0 && next <= s.most && rules.growth.lessonEra(s.id, next) <= age && rules.growth.prepared(v, s)) {
+                        if (left > 0 && next <= s.most && rules.growth.lessonEra(s.id, next) <= age && rules.growth.prepared(v, s, next)) {
                             v.learned.put(s.id, next);
                             left--;
                             more = true;
@@ -446,6 +483,7 @@ public class Json {
                     clearings.add(one);
                 }
             }
+            case 10 -> { } // see firstLevels and wondersOfOld
             default -> throw new IllegalStateException("no migration from town schema " + schema);
         }
         town.put("schema", schema + 1);

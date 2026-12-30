@@ -9,7 +9,7 @@ namespace Astra.Sim
         public const string DEPLOY = "deploy";
         public const string INVOKE = "invoke";
         public const string RETREAT = "retreat";
-        /// <summary>Everybody on the ground goes to that building or place.</summary>
+        /// <summary>Everybody on the ground goes to that building or place; since version 11 only a detachment, if the slot has its number.</summary>
         public const string RALLY = "rally";
         /// <summary>A detachment, by its number, comes onto the field there.</summary>
         public const string DETACH = "detach";

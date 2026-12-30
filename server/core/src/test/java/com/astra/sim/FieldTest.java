@@ -81,7 +81,7 @@ class FieldTest {
         return d;
     }
 
-    private static BattleRecord.DirectiveStat directive(String on, int lasts) {
+    static BattleRecord.DirectiveStat directive(String on, int lasts) {
         BattleRecord.DirectiveStat o = new BattleRecord.DirectiveStat();
         o.type = on;
         o.on = on;
@@ -142,6 +142,7 @@ class FieldTest {
             BattleRecord r = field(2_000);
             r.rallyPause = 100;
             r.rallySpeed = way == 0 ? 0 : 25;
+            r.rallyFor = 1_000;
             r.unitStats.add(soldier("soldier", 100, 10));
             r.army.add(slot(0, 2));
             r.structures.add(house(1, "other", 10, 24, 2, MANY));
@@ -372,7 +373,7 @@ class FieldTest {
         }
         steps(b, 2);
         assertEquals(3, b.units.size(), "one wave, and only out of the building nearby");
-        assertTrue(way(b, 1, 5) > 5 * 450, "for a while they are faster");
+        assertTrue(way(b, 1, 6) > 5 * 450, "for a while they are faster; the first step is for finding the way");
         steps(b, 30);
         assertEquals(3, b.units.size());
     }
@@ -474,7 +475,7 @@ class FieldTest {
     // ------------------------------------------------------------------ drones
 
     /** A drone that is where it is wanted within one step, and has only this one directive. */
-    private static BattleRecord.DroneStat above(BattleRecord r, int side, int x, int y, BattleRecord.DirectiveStat o) {
+    static BattleRecord.DroneStat above(BattleRecord r, int side, int x, int y, BattleRecord.DirectiveStat o) {
         BattleRecord.DroneStat d = drone(side, 6_000, o);
         d.speed = 100_000;
         d.fromX = x;
@@ -536,13 +537,14 @@ class FieldTest {
             for (int side = 0; side < 2; side++) {
                 BattleRecord r = field(500);
                 r.structures.add(house(1, "other", 45, 25, 1, MANY));
-                for (String type : List.of("factory", "mounted", "general", "planes")) {
+                for (String type : List.of("factory", "mounted", "general", "planes", "helicopter")) {
                     BattleRecord.UnitStat s = soldier(type, 100, 1);
                     s.speed = 0;
                     s.factory = type.equals("factory");
                     s.mounted = type.equals("mounted");
                     s.general = type.equals("general");
-                    s.flies = type.equals("planes");
+                    s.flies = type.equals("planes") || type.equals("helicopter");
+                    s.hovers = type.equals("helicopter");
                     r.unitStats.add(s);
                     r.army.add(slot(r.army.size(), 1));
                 }
@@ -551,7 +553,7 @@ class FieldTest {
                 o.damage = 10;
                 above(r, side, 25_000, 25_000, o);
                 Battle b = new Battle(r);
-                for (int i = 0; i < 4; i++) {
+                for (int i = 0; i < 5; i++) {
                     assertTrue(give(b, Order.DEPLOY, i, 25_000, 24_000 + 500 * i));
                 }
                 if (side == 0) {
@@ -560,7 +562,8 @@ class FieldTest {
                 steps(b, 3);
                 int with = side;
                 List<String> helped = b.units.stream().filter(u -> u.auras[with] != null).map(u -> u.stat.type).toList();
-                assertEquals(only.isEmpty() ? List.of("factory", "mounted", "general", "planes") : only.equals("ground") ? List.of("factory", "mounted", "general") : List.of(only), helped);
+                assertEquals(only.isEmpty() ? List.of("factory", "mounted", "general", "planes", "helicopter")
+                        : only.equals("ground") ? List.of("factory", "mounted", "general", "helicopter") : List.of(only), helped, "for " + only);
                 assertTrue(b.units.stream().allMatch(u -> u.auras[1 - with] == null));
             }
         }
@@ -591,7 +594,7 @@ class FieldTest {
     void agilityMakesThemStrikeMoreOftenAndDuressLessOften() {
         assertEquals(100, work(0, null, 40));
         BattleRecord.DirectiveStat faster = directive("own", 200);
-        faster.rate = 100;
+        faster.rate = 50;
         assertEquals(200, work(0, faster, 40));
         BattleRecord.DirectiveStat least = directive("foe", 200);
         least.only = "ground";
@@ -818,14 +821,16 @@ class FieldTest {
     @Test
     void barbedWireReturnsPartOfABlowOnAWall() {
         for (String kind : List.of("wall", "other")) {
-            for (int splash : new int[] {0, 1_500}) {
+            for (int splash : new int[] {0, 1_500, 2_000, -1_500}) { // the third one is a shell, the last one is in a battle from before version 11
                 BattleRecord r = field(500);
+                r.simVersion = splash < 0 ? 10 : r.simVersion;
                 for (int i = 0; i < 3; i++) {
                     r.structures.add(house(1 + i, kind, 25, 24 + i, 1, MANY));
                 }
                 r.structures.add(house(4, "other", 45, 45, 1, MANY));
                 r.unitStats.add(soldier("soldier", MANY, 100));
-                r.unitStats.get(0).splash = splash;
+                r.unitStats.get(0).splash = Math.abs(splash);
+                r.unitStats.get(0).bombards = splash == 2_000;
                 r.unitStats.get(0).period = 100_000; // it strikes only once
                 r.army.add(slot(0, 1));
                 BattleRecord.DirectiveStat wire = directive("foe", 300);
@@ -837,7 +842,9 @@ class FieldTest {
                 b.units.get(0).target = 1;
                 steps(b, 12);
                 assertTrue(b.structures.get(1).hp < MANY, "it has struck");
-                assertEquals(kind.equals("wall") ? 30 : 0, MANY - b.units.get(0).hp, "one blow is paid back once, however many it hits");
+                long walls = kind.equals("wall") ? b.structures.stream().filter(s -> s.hp < MANY).count() : 0;
+                assertEquals(kind.equals("other") ? 0 : splash == 2_000 || splash < 0 ? 3 : 1, walls);
+                assertEquals(splash < 0 ? 30 * Math.min(1, walls) : 30 * walls, MANY - b.units.get(0).hp, "every wall that is hit pays back its part");
             }
         }
     }
@@ -1083,6 +1090,7 @@ class FieldTest {
             steps(b, 100);
             assertEquals(breaks ? 5 : 6, b.units.stream().filter(Battle.Unit::alive).count(), "they are not hit by the blow that breaks it");
             assertEquals(breaks ? 5 * 5 : 5 * 5 + 10, blow(b));
+            b.structures.get(0).hp = 0; // nothing defends the town, but nobody goes home before something has fallen
             assertArrayEquals(new int[] {breaks ? 0 : 1}, b.result().returning, "whoever rode along belongs to the carrier");
         }
     }
@@ -1116,6 +1124,7 @@ class FieldTest {
         steps(b, 110);
         assertEquals(9, b.units.size(), "never more than seven at the same time");
         assertTrue(b.structures.stream().filter(s -> s.stat.kind.equals("wall")).allMatch(s -> s.hp == MANY));
+        b.structures.stream().filter(Battle.Structure::counts).forEach(s -> s.hp = 0);
         assertArrayEquals(new int[] {1}, b.result().returning, "the plane is there again when nothing defends the town");
     }
 
@@ -1137,7 +1146,7 @@ class FieldTest {
         for (int i = 0; i < 120; i++) {
             steps(b, 1);
             Battle.Unit guard = b.units.get(b.units.size() - 1);
-            assertFalse(guard.x > 24_000 && guard.x < 28_000 && guard.y > 24_000 && guard.y < 28_000, "nobody walks through a house: " + guard.x + "," + guard.y);
+            assertFalse(guard.x > 25_000 && guard.x < 27_000 && guard.y > 25_000 && guard.y < 27_000, "nobody walks through a house, only over its edge: " + guard.x + "," + guard.y);
         }
         assertTrue(b.units.get(0).hp < 1_000);
     }
@@ -1185,6 +1194,27 @@ class FieldTest {
             lost[way] = before - b.units.get(0).hp;
         }
         assertArrayEquals(new int[] {1_000, 850, 1_000, 850}, lost);
+    }
+
+    /** What Bazookas learn about defenders on horses and in Heavy Tanks is no part of the sum of what covers them. */
+    @Test
+    void ridersHurtThoseLessWhoHaveLearnedAboutThem() {
+        for (boolean rides : new boolean[] {false, true}) {
+            BattleRecord r = field(500);
+            r.structures.add(guarded(1, 25, 25, 1, 1));
+            r.unitStats.add(soldier("bazooka", MANY, 1));
+            r.unitStats.add(soldier("guard", MANY, 100));
+            r.unitStats.get(0).coverUnits = 20;
+            r.unitStats.get(0).sparedRiders = 50;
+            r.unitStats.get(1).rides = rides;
+            r.army.add(slot(0, 1));
+            Battle b = new Battle(r);
+            assertTrue(give(b, Order.DEPLOY, 0, 23_400, 25_500));
+            steps(b, 40);
+            int before = b.units.get(0).hp;
+            steps(b, 10);
+            assertEquals(rides ? 400 : 800, before - b.units.get(0).hp);
+        }
     }
 
     @Test

@@ -23,9 +23,8 @@ namespace Astra.Game
             public float pause, turn;
             public int left;
             public bool working;
-            public string good = "";
-            /// <summary>So much of that good was there before.</summary>
-            public long had;
+            /// <summary>The number of the visit, see Land.</summary>
+            public long nth;
             public bool Alive => def.group == Land.GAME;
         }
 
@@ -84,8 +83,7 @@ namespace Astra.Game
                 }
                 if (n.home != home) n.home = n.to = home; // something was built where it stood
                 n.working = t.errand != null;
-                n.good = t.errand?.good ?? "";
-                n.had = Village.Amount(n.good);
+                n.nth = n.working ? Rules.land.Nth(Village, def, t.errand) : 0;
                 if (n.Alive) continue;
                 n.at = home;
                 n.body.transform.position = home;
@@ -141,6 +139,13 @@ namespace Astra.Game
             fallen.Add(new Fallen { body = n.body, since = Time.time });
         }
 
+        /// <summary>What somebody has in the hand who has come home from that visit. Whoever was brought home for Crowns has taken the turn of one who is still out.</summary>
+        internal Bag Found(Content.ThingDef def, long nth, bool last, Village.Building b = null)
+        {
+            nth = Math.Min(nth, Rules.land.Home(Village, def));
+            return Rules.land.Brings(Village, def, nth, last, b).With(Rules.land.Along(Village, def, nth));
+        }
+
         /// <summary>What a citizen brings home rises where it was found.</summary>
         private void Brought(Node n)
         {
@@ -152,8 +157,7 @@ namespace Astra.Game
             if (ArtBook.Kind(n.def.id) == "tree") app.Effects.Fountain("leaf", up + Vector3.up * 0.8f, 7);
             app.Effects.Fountain(ArtBook.Kind(n.def.id) switch { "tree" => "splinter", "rocks" or "ruins" or "statue" or "deposit" or "amphora" => "chip", _ => Effects.Bit(n.def.pays) }, up, 6);
             if (n.def.crowns > 0) app.Effects.Fountain("crown", up, 1);
-            Bag what = Rules.land.Brings(Village, n.def, n.left <= 1);
-            if (n.good.Length > 0) what[n.good] = Math.Clamp(Village.Amount(n.good) - n.had, 1, Math.Max(1, n.def.goods > 0 ? n.def.goods : n.def.more[Math.Min(Rules.Era(Village), n.def.more.Count) - 1]));
+            Bag what = Found(n.def, n.nth, n.left <= 1);
             if (what.Count > 0) app.Overlay.Rise(n.at + Vector3.up * 1.2f, "+" + Texts.Amounts(app.Client.Content, what), Kit.Gold, 24);
             else if (n.def.armies > 0) app.Overlay.Rise(n.at + Vector3.up * 1.2f, Texts.Get("thing.armies", n.def.armies), Kit.Gold, 24);
         }
@@ -186,8 +190,12 @@ namespace Astra.Game
             if (t == null || t.errand != null) return;
             if (t.brings.Length > 0)
             {
-                App.Sound.Play("chest");
-                app.Bring(new PlayerAction { type = "work", x = id }, app.Client.Content.Item(t.brings));
+                Content.ItemDef chest = app.Client.Content.Item(t.brings);
+                app.Mind(chest.chest, () =>
+                {
+                    App.Sound.Play("chest");
+                    app.Bring(new PlayerAction { type = "work", x = id }, chest);
+                });
                 return;
             }
             string sound = Land.Hunted(app.Client.Content.Thing(t.kind)) ? "animal" : ArtBook.Kind(t.kind) switch { "tree" or "rocks" => "chop", "deposit" or "ruins" or "statue" => "dig", _ => "gather" };
@@ -272,8 +280,8 @@ namespace Astra.Game
     /// <summary>The toll of the roads: a collector stands at the Town Center, and what the travelers have paid piles up beside them.</summary>
     internal sealed class Tolls : MonoBehaviour
     {
-        /// <summary>From this share on of what fits, in percent, it is worth a coin over the Town Center.</summary>
-        private const int Worth = 5, Heap = 50;
+        /// <summary>From this share on of what fits, in percent, it is worth a coin over the Town Center, and after a while whatever can be fetched.</summary>
+        private const int Worth = 10, Heap = 50;
         private App app;
         private Body man, heap;
         private SpriteRenderer coin;
@@ -326,23 +334,25 @@ namespace Astra.Game
             if (Time.unscaledTime >= nextLook)
             {
                 nextLook = Time.unscaledTime + 0.5f;
-                long full = Rules.land.TollMost(app.Client.Shown, paths, app.Client.Shown.paved), now = Rules.land.Tolls(app.Client.Shown, paths, app.Client.Now);
-                Ready = paths.roads.Count > 0 && now >= paths.roads.Count && now * 100 >= full * Worth;
+                Village v = app.Client.Shown;
+                long full = Rules.land.TollMost(v, paths, v.paved), now = Rules.land.Tolls(v, paths, app.Client.Now), least = paths.roads.Count;
+                Ready = least > 0 && now >= least && (now * 100 >= full * Worth || now > least && app.Client.Now - v.tollSince >= TownView.RipeMs);
                 heap.gameObject.SetActive(paths.roads.Count > 0 && now * 100 >= full * Heap);
                 coin.gameObject.SetActive(Ready);
             }
             if (Ready) coin.transform.position = Middle + Vector3.up * (4.2f + Mathf.Sin(Time.time * 3) * 0.1f);
         }
 
-        public void Collect()
+        /// <summary>Whether something came in. Whoever comes along, {turn} after what was tapped, is silent when there is nothing to fetch, or no room for it.</summary>
+        public bool Collect(int turn)
         {
             long before = app.Client.Shown.Amount("gold");
-            app.Try(new PlayerAction { type = "toll" }, () =>
-            {
-                App.Sound.Play("collect-gold");
-                app.Effects.Fountain("coin", Middle + Vector3.up * 1.5f, 9);
-                app.Overlay.Rise(Middle + Vector3.up * 3, "+" + Texts.Number(app.Client.Shown.Amount("gold") - before), Kit.Gold, 26);
-            });
+            PlayerAction a = new() { type = "toll" };
+            if (turn == 0 ? !app.Try(a) : paths == null || paths.roads.Count == 0 || app.Client.Do(a) != VillageRules.OK) return false;
+            if (turn == 0) App.Sound.Play("collect-gold");
+            app.Effects.Fountain("coin", Middle + Vector3.up * 1.5f, 9);
+            app.Overlay.Rise(Middle + Vector3.up * 3, "+" + Texts.Number(app.Client.Shown.Amount("gold") - before), Kit.Gold, 26, turn * 0.1f);
+            return true;
         }
     }
 }

@@ -17,6 +17,21 @@ public final class Grid {
     /** Whoever is made to break walls hardly minds one. */
     public static final int RAM = 1;
     private static final int RAMMED = 5;
+    /**
+     * Since version 11 houses can be walked over, and these are the prices, as the documentation of the research has them: one step ahead, and 1.14 times as much for one aslant. So many times
+     * that for the edge of a house if somebody is two tiles wide or more, for what lies further in, the same for defenders, and for wild ground: for most, and for defenders and whoever is made to
+     * break walls. A step aslant onto the edge of a house counts twice. A Bastion costs as much as this however many have chosen it and however far away they are.
+     */
+    private static final int AHEAD = 50;
+    private static final int ASLANT = 57;
+    private static final int WIDE = 5;
+    private static final int INSIDE = 10;
+    private static final int INSIDE_AT_HOME = 50;
+    private static final int WILD = 2;
+    private static final int WILDER = 3;
+    private static final int BASTION = 10;
+    /** Points at the edge of a house lie so much farther out than the middle of their tile. */
+    private static final int LEANS = 400;
     /** How somebody deals with walls: breaks them, gets over all of them, only uses the gates, or uses gates and breaks walls. */
     public static final int BREAKS = 0;
     public static final int CLIMBS = 1;
@@ -33,6 +48,9 @@ public final class Grid {
     private final boolean[] gates;
     /** Ground on which every step costs twice as much. */
     private final boolean[] rough;
+    /** The outermost tiles of the houses; one of a single tile has none. Whether houses can be walked over, see walkOver. */
+    private final boolean[] edge;
+    private boolean passable;
     private final int wallCost;
     private final int climbCost;
 
@@ -50,7 +68,7 @@ public final class Grid {
     private boolean[] firm = new boolean[0];
     /** What the distance to the target makes of the price, in thousandths, for the search that runs. */
     private int push;
-    /** Cells to look at next, in rows of equal cost. In every row they go in the order in which they came. */
+    /** Cells to look at next, in rows of equal cost. In every row they go in the order in which they came, since version 11 of the battles the last one first. */
     private int[] cells = new int[1024];
     /** Who comes after this one in the same row, -1 for nobody. */
     private int[] after = new int[1024];
@@ -68,6 +86,13 @@ public final class Grid {
     /** Ways that were found since the town last changed: a crowd that wants to go to the same place asks for the same way again and again. */
     private final long[] asked = new long[REMEMBERED];
     private final int[][] answers = new int[REMEMBERED][];
+    /** From how far away whoever asked can strike. */
+    private final int[] reaches = new int[REMEMBERED];
+    /**
+     * Ground that hangs together: from every free cell a chain leads to one that all of them have in common, for whoever only uses gates, and for whoever gets through walls as well.
+     * In a battle things only ever fall, so ground can only grow together. Nothing is counted before somebody asks.
+     */
+    private final int[][] chains = new int[2][];
 
     /** wallCost: what an attacker asks for a wall that has to be broken. climbCost: what a defender asks for one without a gate. */
     public Grid(int size, int wallCost, int climbCost) {
@@ -79,11 +104,17 @@ public final class Grid {
         walls = new int[cells];
         gates = new boolean[cells];
         rough = new boolean[cells];
+        edge = new boolean[cells];
         cost = new int[cells];
         from = new int[cells];
         reached = new int[cells];
         closed = new int[cells];
         Arrays.fill(first, -1);
+    }
+
+    /** Houses are not in the way any more: since version 11 of the battles. */
+    public void walkOver() {
+        passable = true;
     }
 
     /** From now on a wall costs between so many times what a tile costs, and what its level adds. */
@@ -107,8 +138,10 @@ public final class Grid {
 
     /** Somebody has chosen this wall, or has been called away from it. */
     public void choose(int wall, int by) {
-        crowd[wall] = Math.max(0, crowd[wall] + by);
-        forget();
+        if (crowd.length > 0) {
+            crowd[wall] = Math.max(0, crowd[wall] + by);
+            forget();
+        }
     }
 
     public int crowd(int wall) {
@@ -128,6 +161,7 @@ public final class Grid {
                     gates[j * size + i] = opens;
                 } else {
                     blocks[j * size + i] = index + 1;
+                    edge[j * size + i] = footprint > 1 && (i == x || j == y || i == x + footprint - 1 || j == y + footprint - 1);
                 }
             }
         }
@@ -141,8 +175,57 @@ public final class Grid {
                 int cell = j * size + i;
                 blocks[cell] = blocks[cell] == index + 1 ? 0 : blocks[cell];
                 walls[cell] = walls[cell] == index + 1 ? 0 : walls[cell];
+                join(cell);
             }
         }
+    }
+
+    /** Somebody can walk from one of these cells to the other: through gates, or with {@code broken} as if all walls had fallen. Up to version 10 never out of a building or into one. */
+    public boolean together(int cell, int other, boolean broken) {
+        int kind = broken ? 1 : 0;
+        if (chains[kind] == null) {
+            chains[kind] = new int[blocks.length];
+            for (int i = 0; i < blocks.length; i++) {
+                chains[kind][i] = i;
+            }
+            for (int i = 0; i < blocks.length; i++) {
+                link(i, kind);
+            }
+        }
+        return walkable(cell, kind) && walkable(other, kind) && end(chains[kind], cell) == end(chains[kind], other);
+    }
+
+    private boolean walkable(int cell, int kind) {
+        return (passable || blocks[cell] == 0) && (walls[cell] == 0 || gates[cell] || kind == 1);
+    }
+
+    /** Something has fallen on this cell. */
+    private void join(int cell) {
+        for (int kind = 0; kind < chains.length; kind++) {
+            if (chains[kind] != null) {
+                link(cell, kind);
+            }
+        }
+    }
+
+    /** Whoever can stand here can go straight to the cells beside it; across a corner he only gets where he gets that way too. */
+    private void link(int cell, int kind) {
+        for (int d = 0; d < 4 && walkable(cell, kind); d++) {
+            int nx = cell % size + DX[d];
+            int ny = cell / size + DY[d];
+            if (nx >= 0 && ny >= 0 && nx < size && ny < size && walkable(ny * size + nx, kind)) {
+                chains[kind][end(chains[kind], cell)] = end(chains[kind], ny * size + nx);
+            }
+        }
+    }
+
+    private static int end(int[] chain, int cell) {
+        int at = cell;
+        while (chain[at] != at) {
+            chain[at] = chain[chain[at]]; // the next one who asks has a shorter way
+            at = chain[at];
+        }
+        return at;
     }
 
     public int cellAt(int px, int py) {
@@ -157,6 +240,22 @@ public final class Grid {
 
     public int centreY(int cell) {
         return cell / size * TILE + TILE / 2;
+    }
+
+    /** Since version 11: where somebody goes who crosses this cell. At the edge of a house he keeps away from it, so it is not its middle. */
+    public int pointX(int cell) {
+        return centreX(cell) + (edge[cell] ? outwards(cell, cell % size, 1) : 0);
+    }
+
+    public int pointY(int cell) {
+        return centreY(cell) + (edge[cell] ? outwards(cell, cell / size, size) : 0);
+    }
+
+    /** Away from the side on which the same house goes on; {@code at} is the row or the column of the cell, {@code step} leads to the next one. */
+    private int outwards(int cell, int at, int step) {
+        boolean before = at > 0 && blocks[cell - step] == blocks[cell];
+        boolean behind = at < size - 1 && blocks[cell + step] == blocks[cell];
+        return blocks[cell] == 0 || before == behind ? 0 : before ? LEANS : -LEANS;
     }
 
     /** Structure index of the wall on this cell, or -1. */
@@ -207,7 +306,84 @@ public final class Grid {
         return answers[place] == NO_WAY ? null : answers[place];
     }
 
-    private int[] seek(int start, int target, int goal, int manner, boolean breaking) {
+    /**
+     * Since version 11: the way over everything, with the prices named above. It ends at the target cell, on any cell of the house {@code goal}, or where that is within {@code reach} already.
+     * {@code house} is what stands there; without one {@code goal} is -1. {@code wide}: whoever asks is two tiles wide or more. All walls on the way are still there.
+     */
+    public int[] over(int start, int target, int goal, BattleRecord.StructureStat house, int reach, int manner, int stride, boolean wide) {
+        int all = size * size;
+        push = stride > RAM ? push(start, target, stride) : -stride;
+        long question = (((stride * 8192L + goal + 1L) * 8 + manner * 2 + (wide ? 1 : 0)) * all + target) * all + start;
+        int place = (int) (question % REMEMBERED);
+        if (answers[place] == null || asked[place] != question || reaches[place] != reach) {
+            int[] way = cross(start, target, goal, house, reach, manner, wide);
+            asked[place] = question;
+            reaches[place] = reach;
+            answers[place] = way == null ? NO_WAY : way;
+        }
+        return answers[place] == NO_WAY ? null : answers[place];
+    }
+
+    private int[] cross(int start, int target, int goal, BattleRecord.StructureStat house, int reach, int manner, boolean wide) {
+        boolean home = manner == GATES;
+        int border = wide && !home && push != -RAM ? WIDE : 1;
+        int within = home ? INSIDE_AT_HOME : INSIDE;
+        int wild = home || push == -RAM ? WILDER : WILD;
+        int tx = target % size;
+        int ty = target / size;
+        begin(start, AHEAD * Math.max(Math.abs(start % size - tx), Math.abs(start / size - ty)));
+        while (left > 0) {
+            int cell = pop();
+            if (closed[cell] == search) {
+                continue;
+            }
+            if (cell == target || goal >= 0 && (blocks[cell] == goal + 1 || reach > 0 && near(pointX(cell), pointY(cell), house, reach))) {
+                return trace(cell);
+            }
+            closed[cell] = search;
+            int cx = cell % size;
+            int cy = cell / size;
+            for (int d = 0; d < 8; d++) {
+                int nx = cx + DX[d];
+                int ny = cy + DY[d];
+                if (nx < 0 || ny < 0 || nx >= size || ny >= size) {
+                    continue;
+                }
+                int next = ny * size + nx;
+                if (closed[next] == search) {
+                    continue;
+                }
+                boolean wall = walls[next] != 0 && !(manner != BREAKS && gates[next]);
+                if (wall && home || d >= 4 && (wall || walls[cy * size + nx] != 0 || walls[ny * size + cx] != 0)) { // walls are met head-on, and nobody slips through where two of them touch
+                    continue;
+                }
+                int step = d < 4 ? AHEAD : ASLANT;
+                if (wall) {
+                    step = most == 0 ? AHEAD + AHEAD * wallCost / STRAIGHT : AHEAD * toll(walls[next] - 1);
+                } else if (blocks[next] != 0) {
+                    step *= !edge[next] ? within : d < 4 ? border : 2 * border;
+                }
+                int total = cost[cell] + (rough[next] ? wild * step : step);
+                if (reached[next] != search || total < cost[next]) {
+                    reached[next] = search;
+                    cost[next] = total;
+                    from[next] = cell;
+                    int far = Math.abs(nx - tx);
+                    int deep = Math.abs(ny - ty);
+                    push(total + AHEAD * Math.max(far, deep) + (ASLANT - AHEAD) * Math.min(far, deep), next);
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean near(int x, int y, BattleRecord.StructureStat house, int reach) {
+        long dx = Math.max(0, Math.max(house.x * TILE - x, x - (house.x + house.size) * TILE));
+        long dy = Math.max(0, Math.max(house.y * TILE - y, y - (house.y + house.size) * TILE));
+        return dx * dx + dy * dy <= (long) reach * reach;
+    }
+
+    private void begin(int start, int row) {
         search++;
         for (int i = 0; i <= highest; i++) {
             first[i] = -1;
@@ -216,12 +392,16 @@ public final class Grid {
         left = 0;
         lowest = Integer.MAX_VALUE;
         highest = 0;
-        int tx = target % size;
-        int ty = target / size;
         cost[start] = 0;
         reached[start] = search;
         from[start] = -1;
-        push(estimate(start % size, start / size, tx, ty), start);
+        push(row, start);
+    }
+
+    private int[] seek(int start, int target, int goal, int manner, boolean breaking) {
+        int tx = target % size;
+        int ty = target / size;
+        begin(start, estimate(start % size, start / size, tx, ty));
         while (left > 0) {
             int cell = pop();
             if (closed[cell] == search) {
@@ -292,12 +472,16 @@ public final class Grid {
 
     /** How many times the usual price a tile with this wall costs. */
     private int toll(int wall) {
-        int others = firm[wall] ? 1 : crowd[wall] + 1;
-        if (push == -RAM) {
+        boolean ram = push == -RAM;
+        int others = firm[wall] && !(passable && ram) ? 1 : crowd[wall] + 1;
+        if (ram) {
             return Math.max(1, RAMMED / others);
         }
-        int price = Math.max(least * TILE, Math.min(most * TILE, push / others)) + levels[wall] * TILE / 3 - 3 * TILE;
-        return Math.max(1, price / TILE);
+        int more = levels[wall] * TILE / 3 - 3 * TILE;
+        if (passable) { // here the least comes last, so that nobody ever gets through one for less
+            return Math.max(least * TILE, (firm[wall] ? BASTION * TILE : Math.min(most * TILE, push / others)) + more) / TILE;
+        }
+        return Math.max(1, (Math.max(least * TILE, Math.min(most * TILE, push / others)) + more) / TILE);
     }
 
     private static int estimate(int ax, int ay, int bx, int by) {
@@ -333,7 +517,10 @@ public final class Grid {
         }
         cells[count] = cell;
         after[count] = -1;
-        if (first[row] < 0) {
+        if (passable) { // the last one goes first: among ways that cost the same one is followed to its end, and the others are never looked at
+            after[count] = first[row];
+            first[row] = count;
+        } else if (first[row] < 0) {
             first[row] = count;
         } else {
             after[last[row]] = count;

@@ -1,5 +1,123 @@
 {
+"arts": {
+"suntzu": {
+"again": 70,
+"alone": 6.5,
+"known": [
+1,
+5,
+10,
+20,
+30,
+40,
+50,
+60,
+70,
+80,
+90,
+100,
+110
+],
+"ways": [
+{
+"count": 1,
+"lasts": 15,
+"radius": [
+6,
+6,
+6,
+6,
+6,
+6,
+6,
+6,
+6,
+6,
+6,
+6,
+6
+],
+"rate": 85
+},
+{
+"count": 2,
+"lasts": 15,
+"radius": [
+6,
+6,
+6,
+6,
+7,
+6,
+6,
+6,
+6,
+6,
+6,
+6,
+6
+],
+"rate": 75
+}
+]
+}
+},
+"delegates": [
+{
+"count": 1,
+"level": 9,
+"nation": "greece",
+"unit": "defender_unique_cavalry"
+},
+{
+"count": 1,
+"level": 9,
+"nation": "france",
+"unit": "defender_unique_cavalry"
+},
+{
+"count": 1,
+"level": 10,
+"nation": "japan",
+"unit": "defender_unique_soldier"
+},
+{
+"count": 1,
+"level": 10,
+"nation": "germany",
+"unit": "defender_unique_soldier"
+},
+{
+"count": 1,
+"level": 10,
+"nation": "rome",
+"unit": "defender_unique_soldier"
+},
+{
+"count": 1,
+"level": 10,
+"nation": "china",
+"unit": "defender_unique_archer"
+},
+{
+"count": 1,
+"level": 10,
+"nation": "korea",
+"unit": "defender_unique_archer"
+},
+{
+"count": 1,
+"level": 10,
+"nation": "england",
+"unit": "defender_unique_archer"
+}
+],
 "directiveChestSeconds": 604800,
+"harder": {
+"redoubt": {
+"flying": 0.5
+}
+},
 "houseHealth": [
 350,
 370,
@@ -36,6 +154,1121 @@
 4,
 4
 ],
+"outposts": {
+"CTW_01_FoodBin": {
+"aims": "",
+"crew": {},
+"levels": [
+{
+"hp": 200
+},
+{
+"food": 2500,
+"hp": 200
+}
+],
+"shot": "",
+"tags": [
+"attack_goal_food",
+"attack_lootable",
+"attackable",
+"building",
+"food_storage",
+"food_store",
+"moveable",
+"path_blocker",
+"resource",
+"resource_container",
+"road_buffable",
+"selectable",
+"storage",
+"storage_building",
+"vulnerable_to_bazookas"
+]
+},
+"CTW_01_GoldBin": {
+"aims": "",
+"crew": {},
+"levels": [
+{
+"hp": 200
+},
+{
+"gold": 2500,
+"hp": 200
+}
+],
+"shot": "",
+"tags": [
+"attack_goal_gold",
+"attack_lootable",
+"attackable",
+"building",
+"gold_mine",
+"gold_store",
+"market",
+"moveable",
+"path_blocker",
+"resource",
+"resource_container",
+"road_buffable",
+"selectable",
+"storage",
+"storage_building",
+"vulnerable_to_bazookas"
+]
+},
+"CTW_01_House01": {
+"aims": "",
+"crew": {
+"aims": "ground_unit",
+"every": 0,
+"first": 0,
+"near": 20,
+"unit": "barbarian_melee"
+},
+"levels": [
+{
+"food": 100,
+"gold": 100,
+"hp": 140
+},
+{
+"food": 100,
+"gold": 100,
+"hp": 140
+},
+{
+"each": 1,
+"food": 100,
+"gold": 100,
+"hp": 140
+},
+{
+"each": 2,
+"food": 100,
+"gold": 100,
+"hp": 140
+}
+],
+"shot": "",
+"tags": [
+"attack_lootable",
+"attackable",
+"building",
+"economic_building",
+"food_store",
+"gold_store",
+"house",
+"moveable",
+"path_blocker",
+"resource",
+"resource_container",
+"road_buffable",
+"selectable",
+"storage",
+"vulnerable_to_bazookas"
+]
+},
+"CTW_01_House02": {
+"aims": "",
+"crew": {
+"aims": "ground_unit",
+"every": 0,
+"first": 0,
+"near": 20,
+"unit": "barbarian_melee"
+},
+"levels": [
+{
+"food": 100,
+"gold": 100,
+"hp": 140
+},
+{
+"food": 100,
+"gold": 100,
+"hp": 140
+},
+{
+"each": 1,
+"food": 100,
+"gold": 100,
+"hp": 140
+},
+{
+"each": 2,
+"food": 100,
+"gold": 100,
+"hp": 140
+}
+],
+"shot": "",
+"tags": [
+"attack_lootable",
+"attackable",
+"building",
+"economic_building",
+"food_store",
+"gold_store",
+"house",
+"moveable",
+"path_blocker",
+"resource",
+"resource_container",
+"road_buffable",
+"selectable",
+"storage",
+"vulnerable_to_bazookas"
+]
+},
+"CTW_01_TownCenter": {
+"aims": "",
+"crew": {
+"aims": "ground_unit",
+"every": 0,
+"first": 0,
+"near": 20,
+"unit": "barbarian_melee"
+},
+"levels": [
+{
+"hp": 240
+},
+{
+"each": 4,
+"food": 1000,
+"gold": 1000,
+"hp": 540
+},
+{
+"each": 5,
+"food": 1000,
+"gold": 1000,
+"hp": 540
+},
+{
+"each": 6,
+"food": 1000,
+"gold": 1000,
+"hp": 540
+},
+{
+"each": 7,
+"food": 1000,
+"gold": 1000,
+"hp": 540
+},
+{
+"each": 8,
+"food": 1000,
+"gold": 1000,
+"hp": 540
+}
+],
+"shot": "",
+"tags": [
+"attack_goal_civic",
+"attack_lootable",
+"attackable",
+"building",
+"disabled_by_blitzkrieg",
+"food_store",
+"gold_store",
+"moveable",
+"path_blocker",
+"resource_container",
+"selectable",
+"storage",
+"town_hall",
+"town_hall_barbarian",
+"trade_good_container",
+"vulnerable_to_bazookas"
+]
+},
+"CTW_China_Palace": {
+"aims": "",
+"crew": {},
+"levels": [
+{
+"hp": 800
+},
+{
+"food": 1000,
+"gold": 1000,
+"hp": 10800
+}
+],
+"shot": "",
+"tags": [
+"CTW_China_Palace",
+"attack_goal_civic",
+"attack_lootable",
+"attackable",
+"building",
+"food_store",
+"gold_store",
+"house",
+"moveable",
+"path_blocker",
+"resource_container",
+"road_buffable",
+"selectable",
+"storage",
+"town_hall",
+"trade_good_container",
+"vulnerable_to_bazookas"
+]
+},
+"CTW_FTUE_TownCenter": {
+"aims": "",
+"crew": {
+"aims": "ground_unit",
+"every": 0,
+"first": 0,
+"near": 20,
+"unit": "ftue_barbarian_melee"
+},
+"levels": [
+{
+"hp": 240
+},
+{
+"each": 2,
+"food": 1000,
+"gold": 1000,
+"hp": 540
+},
+{
+"each": 3,
+"food": 1000,
+"gold": 1000,
+"hp": 540
+},
+{
+"each": 4,
+"food": 1000,
+"gold": 1000,
+"hp": 540
+},
+{
+"each": 5,
+"food": 1000,
+"gold": 1000,
+"hp": 540
+},
+{
+"each": 6,
+"food": 1000,
+"gold": 1000,
+"hp": 540
+}
+],
+"shot": "",
+"tags": [
+"attack_goal_civic",
+"attack_lootable",
+"attackable",
+"building",
+"disabled_by_blitzkrieg",
+"food_store",
+"gold_store",
+"moveable",
+"path_blocker",
+"resource_container",
+"selectable",
+"storage",
+"town_hall",
+"town_hall_barbarian",
+"trade_good_container",
+"vulnerable_to_bazookas"
+]
+},
+"CTW_Medieval_Castle": {
+"aims": "",
+"crew": {},
+"levels": [
+{
+"hp": 800
+},
+{
+"food": 1000,
+"gold": 1000,
+"hp": 11800
+}
+],
+"shot": "",
+"tags": [
+"CTW_Medieval_Castle",
+"attack_goal_civic",
+"attack_lootable",
+"attackable",
+"building",
+"food_store",
+"gold_store",
+"house",
+"moveable",
+"path_blocker",
+"resource_container",
+"road_buffable",
+"selectable",
+"storage",
+"town_hall",
+"trade_good_container",
+"vulnerable_to_bazookas"
+]
+},
+"CTW_fort": {
+"aims": "ground_and_air_units",
+"crew": {
+"aims": "ground_unit",
+"every": 0,
+"first": 3,
+"near": 20,
+"unit": null
+},
+"levels": [
+{
+"beat": 10,
+"damage": 240,
+"hp": 5200,
+"led": 10,
+"reach": 7
+},
+{
+"beat": 10,
+"damage": 260,
+"hp": 5800,
+"led": 14,
+"reach": 7
+},
+{
+"beat": 10,
+"damage": 360,
+"hp": 7800,
+"led": 16,
+"reach": 7
+},
+{
+"beat": 10,
+"damage": 400,
+"hp": 8800,
+"led": 18,
+"reach": 7
+}
+],
+"shot": "Ammo_Archer01",
+"tags": [
+"attack_goal_defensive",
+"attackable",
+"building",
+"castle",
+"defensive",
+"defensive_building",
+"disabled_by_blitzkrieg",
+"fort",
+"moveable",
+"path_blocker",
+"road_buffable",
+"selectable",
+"troop_camp",
+"troop_factory",
+"vulnerable_to_bazookas"
+]
+},
+"acropolis_town_hall": {
+"aims": "",
+"crew": {},
+"levels": [
+{
+"hp": 800
+},
+{
+"food": 1000,
+"gold": 1000,
+"hp": 4800
+}
+],
+"shot": "",
+"tags": [
+"acropolis_town_hall",
+"attack_goal_civic",
+"attack_lootable",
+"attackable",
+"building",
+"food_store",
+"gold_store",
+"house",
+"moveable",
+"path_blocker",
+"resource_container",
+"road_buffable",
+"selectable",
+"storage",
+"town_hall",
+"trade_good_container",
+"vulnerable_to_bazookas"
+]
+},
+"defender_tower_archer_camp": {
+"aims": "",
+"crew": {
+"aims": "ground_unit",
+"every": 40,
+"first": 10,
+"near": 10,
+"unit": "barbarian_ranged"
+},
+"levels": [
+{
+"hp": 1400
+},
+{
+"each": 3,
+"hp": 1400,
+"most": 6
+}
+],
+"shot": "",
+"tags": [
+"attack_goal_defensive",
+"attackable",
+"building",
+"defensive",
+"defensive_building",
+"disabled_by_blitzkrieg",
+"moveable",
+"path_blocker",
+"selectable",
+"vulnerable_to_bazookas",
+"vulnerable_to_commandos"
+]
+},
+"defender_tower_barbarian": {
+"aims": "",
+"crew": {
+"aims": "ground_unit",
+"every": 40,
+"first": 10,
+"near": 10,
+"unit": "barbarian_melee"
+},
+"levels": [
+{
+"hp": 1400
+},
+{
+"each": 3,
+"hp": 1400,
+"most": 6
+}
+],
+"shot": "",
+"tags": [
+"attack_goal_defensive",
+"attackable",
+"building",
+"defensive",
+"defensive_building",
+"disabled_by_blitzkrieg",
+"moveable",
+"path_blocker",
+"selectable",
+"vulnerable_to_bazookas",
+"vulnerable_to_commandos"
+]
+},
+"defender_tower_barbarian_archer": {
+"aims": "ground_unit",
+"crew": {
+"aims": "ground_unit",
+"every": 0,
+"first": 0,
+"near": 11,
+"unit": "barbarian_ranged"
+},
+"levels": [
+{
+"beat": 10,
+"damage": 26,
+"hp": 800,
+"reach": 7
+},
+{
+"beat": 10,
+"damage": 26,
+"hp": 800,
+"reach": 7
+}
+],
+"shot": "Ammo_Slinger",
+"tags": [
+"attack_goal_defensive",
+"attackable",
+"building",
+"defender_tower_barbarian_archer",
+"defensive",
+"defensive_building",
+"ignore_stealth",
+"moveable",
+"path_blocker",
+"road_buffable",
+"selectable",
+"vulnerable_to_bazookas",
+"vulnerable_to_commandos"
+]
+},
+"defender_tower_barbarian_lookout": {
+"aims": "ground_unit",
+"crew": {
+"aims": "ground_unit",
+"every": 0,
+"first": 0,
+"near": 11,
+"unit": "barbarian_ranged"
+},
+"levels": [
+{
+"beat": 10,
+"damage": 20,
+"hp": 300,
+"reach": 7
+},
+{
+"beat": 10,
+"damage": 20,
+"hp": 300,
+"reach": 7
+},
+{
+"beat": 10,
+"damage": 30,
+"hp": 500,
+"reach": 7
+}
+],
+"shot": "Ammo_Slinger",
+"tags": [
+"attack_goal_defensive",
+"attackable",
+"building",
+"defender_tower_barbarian_lookout",
+"defensive",
+"defensive_building",
+"ignore_stealth",
+"moveable",
+"path_blocker",
+"road_buffable",
+"selectable",
+"vulnerable_to_bazookas",
+"vulnerable_to_commandos"
+]
+},
+"defender_tower_elephant": {
+"aims": "",
+"crew": {
+"aims": "ground_and_hover_units",
+"every": 20,
+"first": 20,
+"near": 24,
+"unit": "defender_elephant"
+},
+"levels": [
+{
+"hp": 8000
+},
+{
+"each": 2,
+"hp": 8000,
+"most": 6
+}
+],
+"shot": "",
+"tags": [
+"attack_goal_defensive",
+"attackable",
+"building",
+"defender_tower_elephant",
+"defensive",
+"defensive_building",
+"disabled_by_blitzkrieg",
+"moveable",
+"path_blocker",
+"road_buffable",
+"selectable",
+"vulnerable_to_bazookas",
+"vulnerable_to_commandos"
+]
+},
+"defender_tower_ftue": {
+"aims": "ground_unit",
+"crew": {
+"aims": "ground_unit",
+"every": 0,
+"first": 0,
+"near": 11,
+"unit": "barbarian_ranged"
+},
+"levels": [
+{
+"beat": 10,
+"damage": 2,
+"hp": 300,
+"reach": 7
+},
+{
+"beat": 10,
+"damage": 2,
+"hp": 300,
+"reach": 7
+}
+],
+"shot": "Ammo_Slinger",
+"tags": [
+"attack_goal_defensive",
+"attackable",
+"building",
+"defender_tower_ftue",
+"defensive",
+"defensive_building",
+"ignore_stealth",
+"moveable",
+"path_blocker",
+"road_buffable",
+"selectable",
+"vulnerable_to_bazookas",
+"vulnerable_to_commandos"
+]
+},
+"defender_tower_warrior_camp": {
+"aims": "",
+"crew": {
+"aims": "ground_and_hover_units",
+"every": 40,
+"first": 10,
+"near": 10,
+"unit": "barbarian_melee"
+},
+"levels": [
+{
+"hp": 1400
+},
+{
+"each": 3,
+"hp": 1400,
+"most": 6
+}
+],
+"shot": "",
+"tags": [
+"attack_goal_defensive",
+"attackable",
+"building",
+"defensive",
+"defensive_building",
+"disabled_by_blitzkrieg",
+"moveable",
+"path_blocker",
+"selectable",
+"vulnerable_to_bazookas",
+"vulnerable_to_commandos"
+]
+},
+"food_mine_fake": {
+"aims": "",
+"crew": {},
+"levels": [
+{
+"hp": 800
+},
+{
+"food": 400,
+"hp": 800
+},
+{
+"food": 800,
+"hp": 900
+},
+{
+"food": 1300,
+"hp": 1000
+},
+{
+"food": 1800,
+"hp": 1100
+},
+{
+"food": 3800,
+"hp": 1200
+},
+{
+"food": 8800,
+"hp": 1240
+},
+{
+"food": 13800,
+"hp": 1280
+},
+{
+"food": 25800,
+"hp": 1340
+},
+{
+"food": 43800,
+"hp": 1380
+},
+{
+"food": 65800,
+"hp": 1440
+}
+],
+"shot": "",
+"tags": [
+"attack_lootable",
+"attackable",
+"building",
+"economic_building",
+"food_mine_fake",
+"food_store",
+"moveable",
+"path_blocker",
+"resource",
+"resource_container",
+"road_buffable",
+"selectable",
+"storage"
+]
+},
+"giza": {
+"aims": "",
+"crew": {},
+"levels": [
+{
+"hp": 800
+},
+{
+"each": 2,
+"food": 1000,
+"gold": 1000,
+"hp": 1900
+}
+],
+"shot": "",
+"tags": [
+"attack_goal_civic",
+"attack_lootable",
+"attackable",
+"building",
+"food_store",
+"gold_store",
+"house",
+"moveable",
+"path_blocker",
+"pyramid_town_hall",
+"resource_container",
+"road_buffable",
+"selectable",
+"storage",
+"town_hall",
+"trade_good_container",
+"vulnerable_to_bazookas"
+]
+},
+"town_hall": {
+"aims": "ground_unit",
+"crew": {
+"aims": "ground_and_hover_units",
+"every": 0,
+"first": 0,
+"near": 8,
+"unit": "defender_soldier"
+},
+"levels": [
+{
+"hp": 800
+},
+{
+"food": 600,
+"gold": 600,
+"hp": 1000
+},
+{
+"food": 600,
+"gold": 600,
+"hp": 1200
+},
+{
+"food": 600,
+"gold": 600,
+"hp": 1900
+},
+{
+"beat": 10,
+"damage": 75,
+"food": 600,
+"gold": 600,
+"hp": 2600,
+"reach": 8
+},
+{
+"beat": 10,
+"damage": 132,
+"food": 600,
+"gold": 600,
+"hp": 5600,
+"reach": 8
+},
+{
+"beat": 10,
+"damage": 147,
+"food": 600,
+"gold": 600,
+"hp": 11700,
+"reach": 8
+},
+{
+"beat": 10,
+"damage": 189,
+"food": 600,
+"gold": 600,
+"hp": 16740,
+"reach": 8
+},
+{
+"beat": 10,
+"damage": 208,
+"food": 600,
+"gold": 600,
+"hp": 33250,
+"reach": 8
+},
+{
+"beat": 10,
+"damage": 237,
+"food": 600,
+"gold": 600,
+"hp": 40000,
+"reach": 8
+},
+{
+"beat": 10,
+"damage": 265,
+"food": 600,
+"gold": 600,
+"hp": 44000,
+"reach": 8
+},
+{
+"beat": 10,
+"damage": 336,
+"food": 600,
+"gold": 600,
+"hp": 52800,
+"reach": 8
+},
+{
+"beat": 10,
+"damage": 447,
+"food": 600,
+"gold": 600,
+"hp": 68640,
+"reach": 8
+},
+{
+"beat": 10,
+"damage": 600,
+"food": 600,
+"gold": 600,
+"hp": 85000,
+"reach": 8
+},
+{
+"beat": 10,
+"damage": 800,
+"food": 600,
+"gold": 600,
+"hp": 104550,
+"reach": 8
+},
+{
+"beat": 10,
+"damage": 1060,
+"food": 600,
+"gold": 600,
+"hp": 128010,
+"reach": 8
+},
+{
+"beat": 10,
+"damage": 1400,
+"food": 600,
+"gold": 600,
+"hp": 158000,
+"reach": 8
+},
+{
+"beat": 10,
+"damage": 1815,
+"food": 600,
+"gold": 600,
+"hp": 195000,
+"reach": 8
+},
+{
+"beat": 10,
+"damage": 2355,
+"food": 600,
+"gold": 600,
+"hp": 244000,
+"reach": 8
+}
+],
+"shot": "Ammo_Archer01",
+"tags": [
+"attack_goal_civic",
+"attack_lootable",
+"attackable",
+"building",
+"disabled_by_blitzkrieg",
+"event_econ_building",
+"food_store",
+"gold_store",
+"has_upgrade_win_item_bar",
+"ignore_stealth",
+"moveable",
+"path_blocker",
+"resistant_to_aircraft",
+"resistant_to_damage_spells",
+"resource_container",
+"road_buffable",
+"road_loot_container",
+"selectable",
+"storage",
+"town_hall",
+"trade_good_container",
+"vulnerable_to_bazookas"
+]
+},
+"ur": {
+"aims": "",
+"crew": {
+"aims": "ground_and_hover_units",
+"every": 0,
+"first": 0,
+"near": 20,
+"unit": "barbarian_melee"
+},
+"levels": [
+{
+"hp": 500
+},
+{
+"each": 2,
+"food": 1000,
+"gold": 1000,
+"hp": 900
+}
+],
+"shot": "",
+"tags": [
+"attack_goal_civic",
+"attack_lootable",
+"attackable",
+"building",
+"disabled_by_blitzkrieg",
+"food_store",
+"gold_store",
+"house",
+"moveable",
+"path_blocker",
+"resource_container",
+"road_buffable",
+"selectable",
+"storage",
+"town_hall",
+"town_hall_barbarian",
+"trade_good_container",
+"ur_town_hall",
+"vulnerable_to_bazookas"
+]
+},
+"wonder_terra_cotta_army": {
+"aims": "",
+"crew": {},
+"levels": [
+{},
+{
+"hp": 1200
+},
+{
+"hp": 1260
+},
+{
+"hp": 1600
+},
+{
+"hp": 2000
+},
+{
+"hp": 3360
+},
+{
+"hp": 5040
+},
+{
+"hp": 6390
+},
+{
+"hp": 9250
+},
+{
+"hp": 9750
+},
+{
+"hp": 10725
+},
+{
+"hp": 14000
+},
+{
+"hp": 18200
+},
+{
+"hp": 22560
+},
+{
+"hp": 28200
+},
+{
+"hp": 35500
+},
+{
+"hp": 44375
+},
+{
+"hp": 54750
+},
+{
+"hp": 66225
+}
+],
+"shot": "",
+"tags": [
+"attackable",
+"boost",
+"building",
+"moveable",
+"path_blocker",
+"selectable",
+"troop_camp",
+"troop_camp_ground",
+"vulnerable_to_bazookas",
+"wonder",
+"wonder_classical",
+"wonder_terra_cotta_army"
+]
+}
+},
 "powers": {
 "brandenburggate": [
 {
@@ -99,6 +1332,692 @@
 "type": "empower"
 }
 ],
+"retinue": {
+"general_alexander": [
+{
+"count": 3,
+"level": 5,
+"rises": [
+6,
+11,
+21,
+31,
+41,
+51,
+61,
+71,
+81,
+91,
+101,
+111,
+112,
+113,
+114,
+115,
+116,
+117,
+118,
+119,
+120
+],
+"unit": "defender_soldier"
+},
+{
+"count": 2,
+"level": 1,
+"rises": [
+11,
+21,
+31,
+41,
+51,
+61,
+71,
+81,
+91,
+101,
+111,
+112,
+113,
+114,
+115,
+116,
+117,
+118,
+119,
+120
+],
+"unit": "defender_machinegun"
+}
+],
+"general_churchill": [
+{
+"count": 3,
+"level": 5,
+"rises": [
+6,
+11,
+20,
+31,
+41,
+51,
+61,
+71,
+81,
+91,
+101,
+111,
+112,
+113,
+114,
+115,
+116,
+117,
+118,
+119,
+120
+],
+"unit": "defender_soldier"
+},
+{
+"count": 2,
+"level": 1,
+"rises": [
+11,
+21,
+31,
+41,
+51,
+61,
+71,
+81,
+91,
+101,
+111,
+112,
+113,
+114,
+115,
+116,
+117,
+118,
+119,
+120
+],
+"unit": "defender_machinegun"
+}
+],
+"general_cleopatra": [
+{
+"count": 3,
+"level": 5,
+"rises": [
+6,
+11,
+21,
+31,
+41,
+51,
+61,
+71,
+81,
+91,
+101,
+111,
+112,
+113,
+114,
+115,
+116,
+117,
+118,
+119,
+120
+],
+"unit": "defender_soldier"
+},
+{
+"count": 2,
+"level": 1,
+"rises": [
+11,
+21,
+31,
+41,
+51,
+61,
+71,
+81,
+91,
+101,
+111,
+112,
+113,
+114,
+115,
+116,
+117,
+118,
+119,
+120
+],
+"unit": "defender_machinegun"
+}
+],
+"general_hannibal": [
+{
+"count": 3,
+"level": 5,
+"rises": [
+6,
+11,
+21,
+31,
+41,
+51,
+61,
+71,
+81,
+91,
+101,
+111,
+112,
+113,
+114,
+115,
+116,
+117,
+118,
+119,
+120
+],
+"unit": "defender_soldier"
+},
+{
+"count": 2,
+"level": 1,
+"rises": [
+11,
+21,
+31,
+41,
+51,
+61,
+71,
+81,
+91,
+101,
+111,
+112,
+113,
+114,
+115,
+116,
+117,
+118,
+119,
+120
+],
+"unit": "defender_machinegun"
+}
+],
+"general_ironside": [
+{
+"count": 3,
+"level": 5,
+"rises": [
+6,
+11,
+21,
+31,
+41,
+51,
+61,
+71,
+81,
+91,
+101,
+111,
+112,
+113,
+114,
+115,
+116,
+117,
+118,
+119,
+120
+],
+"unit": "defender_soldier"
+},
+{
+"count": 2,
+"level": 1,
+"rises": [
+11,
+21,
+31,
+41,
+51,
+61,
+71,
+81,
+91,
+101,
+111,
+112,
+113,
+114,
+115,
+116,
+117,
+118,
+119,
+120
+],
+"unit": "defender_machinegun"
+}
+],
+"general_joanofarc": [
+{
+"count": 3,
+"level": 5,
+"rises": [
+6,
+11,
+21,
+31,
+41,
+51,
+61,
+71,
+81,
+91,
+101,
+111,
+112,
+113,
+114,
+115,
+116,
+117,
+118,
+119,
+120
+],
+"unit": "defender_soldier"
+},
+{
+"count": 2,
+"level": 1,
+"rises": [
+11,
+21,
+31,
+41,
+51,
+61,
+71,
+81,
+91,
+101,
+111,
+112,
+113,
+114,
+115,
+116,
+117,
+118,
+119,
+120
+],
+"unit": "defender_machinegun"
+}
+],
+"general_macarthur": [
+{
+"count": 3,
+"level": 5,
+"rises": [
+6,
+11,
+20,
+31,
+41,
+51,
+61,
+71,
+81,
+91,
+101,
+111,
+112,
+113,
+114,
+115,
+116,
+117,
+118,
+119,
+120
+],
+"unit": "defender_soldier"
+},
+{
+"count": 2,
+"level": 1,
+"rises": [
+11,
+21,
+31,
+41,
+51,
+61,
+71,
+81,
+91,
+101,
+111,
+112,
+113,
+114,
+115,
+116,
+117,
+118,
+119,
+120
+],
+"unit": "defender_machinegun"
+}
+],
+"general_napoleon": [
+{
+"count": 3,
+"level": 5,
+"rises": [
+6,
+11,
+21,
+31,
+41,
+51,
+61,
+71,
+81,
+91,
+101,
+111,
+112,
+113,
+114,
+115,
+116,
+117,
+118,
+119,
+120
+],
+"unit": "defender_soldier"
+},
+{
+"count": 2,
+"level": 1,
+"rises": [
+11,
+21,
+31,
+41,
+51,
+61,
+71,
+81,
+91,
+101,
+111,
+112,
+113,
+114,
+115,
+116,
+117,
+118,
+119,
+120
+],
+"unit": "defender_machinegun"
+}
+],
+"general_nobunaga": [
+{
+"count": 3,
+"level": 5,
+"rises": [
+6,
+11,
+21,
+31,
+41,
+51,
+61,
+71,
+81,
+91,
+101,
+111,
+112,
+113,
+114,
+115,
+116,
+117,
+118,
+119,
+120
+],
+"unit": "defender_soldier"
+},
+{
+"count": 2,
+"level": 1,
+"rises": [
+11,
+21,
+31,
+41,
+51,
+61,
+71,
+81,
+91,
+101,
+111,
+112,
+113,
+114,
+115,
+116,
+117,
+118,
+119,
+120
+],
+"unit": "defender_machinegun"
+}
+],
+"general_petra": [
+{
+"count": 3,
+"level": 5,
+"rises": [
+6,
+11,
+20,
+31,
+41,
+51,
+61,
+71,
+81,
+91,
+101,
+111,
+112,
+113,
+114,
+115,
+116,
+117,
+118,
+119,
+120
+],
+"unit": "defender_soldier"
+},
+{
+"count": 2,
+"level": 1,
+"rises": [
+11,
+21,
+31,
+41,
+51,
+61,
+71,
+81,
+91,
+101,
+111,
+112,
+113,
+114,
+115,
+116,
+117,
+118,
+119,
+120
+],
+"unit": "defender_machinegun"
+}
+],
+"general_suntzu": [
+{
+"count": 3,
+"level": 5,
+"rises": [
+6,
+11,
+20,
+31,
+41,
+51,
+61,
+71,
+81,
+91,
+101,
+111,
+112,
+113,
+114,
+115,
+116,
+117,
+118,
+119,
+120
+],
+"unit": "defender_soldier"
+},
+{
+"count": 2,
+"level": 1,
+"rises": [
+11,
+21,
+31,
+41,
+51,
+61,
+71,
+81,
+91,
+101,
+111,
+112,
+113,
+114,
+115,
+116,
+117,
+118,
+119,
+120
+],
+"unit": "defender_machinegun"
+}
+],
+"general_zhukov": [
+{
+"count": 3,
+"level": 5,
+"rises": [
+6,
+11,
+21,
+31,
+41,
+51,
+61,
+71,
+81,
+91,
+101,
+111,
+112,
+113,
+114,
+115,
+116,
+117,
+118,
+119,
+120
+],
+"unit": "defender_soldier"
+},
+{
+"count": 2,
+"level": 1,
+"rises": [
+11,
+21,
+31,
+41,
+51,
+61,
+71,
+81,
+91,
+101,
+111,
+112,
+113,
+114,
+115,
+116,
+117,
+118,
+119,
+120
+],
+"unit": "defender_machinegun"
+}
+]
+},
 "roadHealth": [
 40,
 50,
@@ -126,7 +2045,89 @@
 298,
 300
 ],
+"townShots": [
+[
+1,
+1.0111
+],
+[
+7,
+0.182
+]
+],
 "troops": {
+"campdefender": {
+"entity_speed": 1.25,
+"levels": [
+{
+"against": {
+"vulnerable_to_heavytanks": 25
+},
+"beat": 1,
+"cost": {},
+"damage": 228,
+"era": 0,
+"hover": true,
+"hp": 12000,
+"likes": "",
+"name": "Flammpanzer",
+"reach": 3,
+"seconds": 0,
+"space": 0,
+"study": {},
+"train": 0,
+"xp": 0
+}
+],
+"melee": true,
+"splashRadius": 1,
+"tags": [
+"attackable",
+"cavalry",
+"defender",
+"defender_merc_industrial_heavytank",
+"ground_unit",
+"heavytanks_generals",
+"knockback_immune",
+"mercenary",
+"selectable",
+"targeted_by_defender_bazookas",
+"uses_tank_hit_particle",
+"vulnerable_to_bazookas",
+"vulnerable_to_commanders",
+"vulnerable_to_fighters",
+"vulnerable_to_heavytanks"
+]
+},
+"clubman": {
+"entity_speed": 1,
+"levels": [
+{
+"against": {},
+"beat": 1,
+"cost": {},
+"damage": 12,
+"era": 0,
+"hp": 84,
+"likes": "",
+"name": "Clubman",
+"reach": 0.75,
+"seconds": 0,
+"space": 1,
+"study": {},
+"train": 0,
+"xp": 0
+}
+],
+"melee": true,
+"tags": [
+"attackable",
+"defender",
+"defender_infantry",
+"ground_unit",
+"selectable"
+]
+},
 "coalitioncannon": {
 "entity_speed": 1e-05,
 "levels": [
@@ -138,11 +2139,16 @@
 "cost": {},
 "damage": 316,
 "era": 1,
+"hover": true,
 "hp": 650,
 "likes": "troop",
 "name": "Cannon",
 "reach": 8,
 "seconds": 0,
+"shot": [
+0.07,
+0.245
+],
 "space": 12,
 "study": {},
 "train": 0,
@@ -156,11 +2162,16 @@
 "cost": {},
 "damage": 437,
 "era": 2,
+"hover": true,
 "hp": 749,
 "likes": "troop",
 "name": "Cannon",
 "reach": 8,
 "seconds": 0,
+"shot": [
+0.07,
+0.245
+],
 "space": 12,
 "study": {},
 "train": 0,
@@ -174,11 +2185,16 @@
 "cost": {},
 "damage": 559,
 "era": 3,
+"hover": true,
 "hp": 848,
 "likes": "troop",
 "name": "Cannon",
 "reach": 8,
 "seconds": 0,
+"shot": [
+0.07,
+0.245
+],
 "space": 12,
 "study": {},
 "train": 0,
@@ -192,11 +2208,16 @@
 "cost": {},
 "damage": 680,
 "era": 4,
+"hover": true,
 "hp": 946,
 "likes": "troop",
 "name": "Cannon",
 "reach": 8,
 "seconds": 0,
+"shot": [
+0.07,
+0.245
+],
 "space": 12,
 "study": {},
 "train": 0,
@@ -210,11 +2231,16 @@
 "cost": {},
 "damage": 753,
 "era": 5,
+"hover": true,
 "hp": 1115,
 "likes": "troop",
 "name": "Cannon",
 "reach": 8,
 "seconds": 0,
+"shot": [
+0.07,
+0.245
+],
 "space": 12,
 "study": {},
 "train": 0,
@@ -228,11 +2254,16 @@
 "cost": {},
 "damage": 825,
 "era": 6,
+"hover": true,
 "hp": 1284,
 "likes": "troop",
 "name": "Cannon",
 "reach": 8,
 "seconds": 0,
+"shot": [
+0.07,
+0.245
+],
 "space": 12,
 "study": {},
 "train": 0,
@@ -246,11 +2277,16 @@
 "cost": {},
 "damage": 898,
 "era": 7,
+"hover": true,
 "hp": 1453,
 "likes": "troop",
 "name": "Cannon",
 "reach": 8,
 "seconds": 0,
+"shot": [
+0.07,
+0.245
+],
 "space": 12,
 "study": {},
 "train": 0,
@@ -264,11 +2300,16 @@
 "cost": {},
 "damage": 1020,
 "era": 8,
+"hover": true,
 "hp": 1791,
 "likes": "troop",
 "name": "Cannon",
 "reach": 8,
 "seconds": 0,
+"shot": [
+0.07,
+0.245
+],
 "space": 12,
 "study": {},
 "train": 0,
@@ -282,11 +2323,16 @@
 "cost": {},
 "damage": 1148,
 "era": 9,
+"hover": true,
 "hp": 3195,
 "likes": "troop",
 "name": "Cannon",
 "reach": 8,
 "seconds": 0,
+"shot": [
+0.07,
+0.245
+],
 "space": 12,
 "study": {},
 "train": 0,
@@ -300,11 +2346,16 @@
 "cost": {},
 "damage": 1412,
 "era": 10,
+"hover": true,
 "hp": 3679,
 "likes": "troop",
 "name": "Cannon",
 "reach": 8,
 "seconds": 0,
+"shot": [
+0.07,
+0.245
+],
 "space": 12,
 "study": {},
 "train": 0,
@@ -318,11 +2369,16 @@
 "cost": {},
 "damage": 1640,
 "era": 11,
+"hover": true,
 "hp": 4235,
 "likes": "troop",
 "name": "Cannon",
 "reach": 8,
 "seconds": 0,
+"shot": [
+0.07,
+0.245
+],
 "space": 12,
 "study": {},
 "train": 0,
@@ -336,11 +2392,16 @@
 "cost": {},
 "damage": 1829,
 "era": 12,
+"hover": true,
 "hp": 4490,
 "likes": "troop",
 "name": "Cannon",
 "reach": 8,
 "seconds": 0,
+"shot": [
+0.07,
+0.245
+],
 "space": 12,
 "study": {},
 "train": 0,
@@ -354,11 +2415,16 @@
 "cost": {},
 "damage": 1921,
 "era": 13,
+"hover": true,
 "hp": 4716,
 "likes": "troop",
 "name": "Cannon",
 "reach": 8,
 "seconds": 0,
+"shot": [
+0.07,
+0.245
+],
 "space": 12,
 "study": {},
 "train": 0,
@@ -372,11 +2438,16 @@
 "cost": {},
 "damage": 2036,
 "era": 14,
+"hover": true,
 "hp": 5078,
 "likes": "troop",
 "name": "Cannon",
 "reach": 8,
 "seconds": 0,
+"shot": [
+0.07,
+0.245
+],
 "space": 12,
 "study": {},
 "train": 0,
@@ -390,11 +2461,16 @@
 "cost": {},
 "damage": 2240,
 "era": 15,
+"hover": true,
 "hp": 5585,
 "likes": "troop",
 "name": "Cannon",
 "reach": 8,
 "seconds": 0,
+"shot": [
+0.07,
+0.245
+],
 "space": 12,
 "study": {},
 "train": 0,
@@ -408,11 +2484,16 @@
 "cost": {},
 "damage": 2457,
 "era": 16,
+"hover": true,
 "hp": 6071,
 "likes": "troop",
 "name": "Cannon",
 "reach": 8,
 "seconds": 0,
+"shot": [
+0.07,
+0.245
+],
 "space": 12,
 "study": {},
 "train": 0,
@@ -426,11 +2507,16 @@
 "cost": {},
 "damage": 2622,
 "era": 17,
+"hover": true,
 "hp": 6513,
 "likes": "troop",
 "name": "Cannon",
 "reach": 8,
 "seconds": 0,
+"shot": [
+0.07,
+0.245
+],
 "space": 12,
 "study": {},
 "train": 0,
@@ -444,11 +2530,16 @@
 "cost": {},
 "damage": 3370,
 "era": 18,
+"hover": true,
 "hp": 7628,
 "likes": "troop",
 "name": "Cannon",
 "reach": 8,
 "seconds": 0,
+"shot": [
+0.07,
+0.245
+],
 "space": 12,
 "study": {},
 "train": 0,
@@ -465,6 +2556,38 @@
 "uses_stationary_troop_ai"
 ]
 },
+"elephant": {
+"entity_speed": 1.2,
+"levels": [
+{
+"against": {
+"wall": 400
+},
+"beat": 1,
+"cost": {},
+"damage": 72,
+"era": 1,
+"hp": 4800,
+"likes": "targeted_by_defender_cav",
+"name": "Elephant",
+"reach": 0.75,
+"seconds": 0,
+"space": 0,
+"study": {},
+"train": 0,
+"xp": 0
+}
+],
+"melee": true,
+"tags": [
+"attackable",
+"defender",
+"defender_elephant",
+"ground_unit",
+"selectable",
+"vulnerable_to_commanders"
+]
+},
 "eventmarine": {
 "entity_speed": 1,
 "levels": [
@@ -476,11 +2599,16 @@
 "cost": {},
 "damage": 100,
 "era": 1,
+"hover": true,
 "hp": 500,
 "likes": "",
 "name": "Marine",
 "reach": 1.5,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 2,
 "study": {},
 "train": 0,
@@ -494,11 +2622,16 @@
 "cost": {},
 "damage": 270,
 "era": 2,
+"hover": true,
 "hp": 702,
 "likes": "",
 "name": "Marine",
 "reach": 1.5,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 2,
 "study": {},
 "train": 0,
@@ -512,11 +2645,16 @@
 "cost": {},
 "damage": 384,
 "era": 7,
+"hover": true,
 "hp": 728,
 "likes": "",
 "name": "Marine",
 "reach": 1.5,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 2,
 "study": {},
 "train": 0,
@@ -530,11 +2668,16 @@
 "cost": {},
 "damage": 400,
 "era": 8,
+"hover": true,
 "hp": 780,
 "likes": "",
 "name": "Marine",
 "reach": 1.5,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 2,
 "study": {},
 "train": 0,
@@ -548,11 +2691,16 @@
 "cost": {},
 "damage": 478,
 "era": 9,
+"hover": true,
 "hp": 1040,
 "likes": "",
 "name": "Marine",
 "reach": 1.5,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 2,
 "study": {},
 "train": 0,
@@ -566,11 +2714,16 @@
 "cost": {},
 "damage": 526,
 "era": 10,
+"hover": true,
 "hp": 1200,
 "likes": "",
 "name": "Marine",
 "reach": 1.5,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 2,
 "study": {},
 "train": 0,
@@ -584,11 +2737,16 @@
 "cost": {},
 "damage": 580,
 "era": 11,
+"hover": true,
 "hp": 1500,
 "likes": "",
 "name": "Marine",
 "reach": 1.5,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 2,
 "study": {},
 "train": 0,
@@ -602,11 +2760,16 @@
 "cost": {},
 "damage": 667,
 "era": 12,
+"hover": true,
 "hp": 1725,
 "likes": "",
 "name": "Marine",
 "reach": 1.5,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 2,
 "study": {},
 "train": 0,
@@ -620,11 +2783,16 @@
 "cost": {},
 "damage": 754,
 "era": 13,
+"hover": true,
 "hp": 1950,
 "likes": "",
 "name": "Marine",
 "reach": 1.5,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 2,
 "study": {},
 "train": 0,
@@ -638,11 +2806,16 @@
 "cost": {},
 "damage": 846,
 "era": 14,
+"hover": true,
 "hp": 2165,
 "likes": "",
 "name": "Marine",
 "reach": 1.5,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 2,
 "study": {},
 "train": 0,
@@ -656,11 +2829,16 @@
 "cost": {},
 "damage": 938,
 "era": 15,
+"hover": true,
 "hp": 2380,
 "likes": "",
 "name": "Marine",
 "reach": 1.5,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 2,
 "study": {},
 "train": 0,
@@ -674,11 +2852,16 @@
 "cost": {},
 "damage": 1050,
 "era": 16,
+"hover": true,
 "hp": 2590,
 "likes": "",
 "name": "Marine",
 "reach": 1.5,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 2,
 "study": {},
 "train": 0,
@@ -692,11 +2875,16 @@
 "cost": {},
 "damage": 1180,
 "era": 17,
+"hover": true,
 "hp": 2835,
 "likes": "",
 "name": "Marine",
 "reach": 1.5,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 2,
 "study": {},
 "train": 0,
@@ -710,17 +2898,23 @@
 "cost": {},
 "damage": 1320,
 "era": 18,
+"hover": true,
 "hp": 3113,
 "likes": "",
 "name": "Marine",
 "reach": 1.5,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 2,
 "study": {},
 "train": 0,
 "xp": 0
 }
 ],
+"melee": true,
 "tags": [
 "away_selectable",
 "barracks_troop",
@@ -732,6 +2926,308 @@
 "retarget_to_attacking_defender",
 "troop",
 "vulnerable_to_armoredcars"
+]
+},
+"firstclubman": {
+"entity_speed": 1,
+"levels": [
+{
+"against": {},
+"beat": 1,
+"cost": {},
+"damage": 8,
+"era": 0,
+"hp": 75,
+"likes": "",
+"name": "Clubman",
+"reach": 0.75,
+"seconds": 0,
+"space": 1,
+"study": {},
+"train": 0,
+"xp": 0
+}
+],
+"melee": true,
+"tags": [
+"attackable",
+"defender",
+"defender_infantry",
+"ground_unit",
+"selectable"
+]
+},
+"genghiskhan": {
+"entity_speed": 2.8,
+"levels": [
+{
+"against": {},
+"beat": 2,
+"cost": {},
+"damage": 135,
+"era": 0,
+"hp": 8400,
+"likes": "",
+"name": "Genghis Khan",
+"reach": 0.75,
+"seconds": 0,
+"space": 0,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {},
+"beat": 2,
+"cost": {},
+"damage": 145,
+"era": 0,
+"hp": 8830,
+"likes": "",
+"name": "Genghis Khan",
+"reach": 0.75,
+"seconds": 0,
+"space": 0,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {},
+"beat": 2,
+"cost": {},
+"damage": 154,
+"era": 0,
+"hp": 9260,
+"likes": "",
+"name": "Genghis Khan",
+"reach": 0.75,
+"seconds": 0,
+"space": 0,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {},
+"beat": 2,
+"cost": {},
+"damage": 163,
+"era": 0,
+"hp": 9690,
+"likes": "",
+"name": "Genghis Khan",
+"reach": 0.75,
+"seconds": 0,
+"space": 0,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {},
+"beat": 2,
+"cost": {},
+"damage": 173,
+"era": 0,
+"hp": 10115,
+"likes": "",
+"name": "Genghis Khan",
+"reach": 0.75,
+"seconds": 0,
+"space": 0,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {},
+"beat": 2,
+"cost": {},
+"damage": 182,
+"era": 0,
+"hp": 10545,
+"likes": "",
+"name": "Genghis Khan",
+"reach": 0.75,
+"seconds": 0,
+"space": 0,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {},
+"beat": 2,
+"cost": {},
+"damage": 191,
+"era": 0,
+"hp": 10975,
+"likes": "",
+"name": "Genghis Khan",
+"reach": 0.75,
+"seconds": 0,
+"space": 0,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {},
+"beat": 2,
+"cost": {},
+"damage": 200,
+"era": 0,
+"hp": 11400,
+"likes": "",
+"name": "Genghis Khan",
+"reach": 0.75,
+"seconds": 0,
+"space": 0,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {},
+"beat": 2,
+"cost": {},
+"damage": 210,
+"era": 0,
+"hp": 11830,
+"likes": "",
+"name": "Genghis Khan",
+"reach": 0.75,
+"seconds": 0,
+"space": 0,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {},
+"beat": 2,
+"cost": {},
+"damage": 219,
+"era": 0,
+"hp": 12260,
+"likes": "",
+"name": "Genghis Khan",
+"reach": 0.75,
+"seconds": 0,
+"space": 0,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {},
+"beat": 2,
+"cost": {},
+"damage": 228,
+"era": 0,
+"hp": 12690,
+"likes": "",
+"name": "Genghis Khan",
+"reach": 0.75,
+"seconds": 0,
+"space": 0,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {},
+"beat": 2,
+"cost": {},
+"damage": 238,
+"era": 0,
+"hp": 13115,
+"likes": "",
+"name": "Genghis Khan",
+"reach": 0.75,
+"seconds": 0,
+"space": 0,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {},
+"beat": 2,
+"cost": {},
+"damage": 247,
+"era": 0,
+"hp": 13545,
+"likes": "",
+"name": "Genghis Khan",
+"reach": 0.75,
+"seconds": 0,
+"space": 0,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {},
+"beat": 2,
+"cost": {},
+"damage": 256,
+"era": 0,
+"hp": 13975,
+"likes": "",
+"name": "Genghis Khan",
+"reach": 0.75,
+"seconds": 0,
+"space": 0,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {},
+"beat": 2,
+"cost": {},
+"damage": 265,
+"era": 0,
+"hp": 14400,
+"likes": "",
+"name": "Genghis Khan",
+"reach": 0.75,
+"seconds": 0,
+"space": 0,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {},
+"beat": 2,
+"cost": {},
+"damage": 279,
+"era": 0,
+"hp": 15035,
+"likes": "",
+"name": "Genghis Khan",
+"reach": 0.75,
+"seconds": 0,
+"space": 0,
+"study": {},
+"train": 0,
+"xp": 0
+}
+],
+"melee": true,
+"tags": [
+"away_selectable",
+"can_rally",
+"general",
+"ground_unit",
+"heavytanks_generals",
+"rally_speed_low",
+"retarget_to_attacking_defender",
+"troop",
+"vulnerable_to_commanders"
 ]
 },
 "hannibalelephant": {
@@ -990,6 +3486,7 @@
 "xp": 0
 }
 ],
+"melee": true,
 "tags": [
 "barracks_troop",
 "can_rally",
@@ -1015,11 +3512,16 @@
 "cost": {},
 "damage": 86,
 "era": 1,
+"hover": true,
 "hp": 470,
 "likes": "",
 "name": "Minuteman",
 "reach": 4,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 8,
 "study": {},
 "train": 0,
@@ -1033,11 +3535,16 @@
 "cost": {},
 "damage": 96,
 "era": 2,
+"hover": true,
 "hp": 530,
 "likes": "",
 "name": "Minuteman",
 "reach": 4,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 8,
 "study": {},
 "train": 0,
@@ -1051,11 +3558,16 @@
 "cost": {},
 "damage": 130,
 "era": 7,
+"hover": true,
 "hp": 700,
 "likes": "",
 "name": "Minuteman",
 "reach": 4,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 8,
 "study": {},
 "train": 0,
@@ -1069,11 +3581,16 @@
 "cost": {},
 "damage": 156,
 "era": 8,
+"hover": true,
 "hp": 760,
 "likes": "",
 "name": "Minuteman",
 "reach": 4,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 8,
 "study": {},
 "train": 0,
@@ -1087,11 +3604,16 @@
 "cost": {},
 "damage": 180,
 "era": 9,
+"hover": true,
 "hp": 820,
 "likes": "",
 "name": "Minuteman",
 "reach": 4,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 8,
 "study": {},
 "train": 0,
@@ -1105,11 +3627,16 @@
 "cost": {},
 "damage": 200,
 "era": 10,
+"hover": true,
 "hp": 940,
 "likes": "",
 "name": "Minuteman",
 "reach": 4,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 8,
 "study": {},
 "train": 0,
@@ -1123,11 +3650,16 @@
 "cost": {},
 "damage": 226,
 "era": 11,
+"hover": true,
 "hp": 1080,
 "likes": "",
 "name": "Minuteman",
 "reach": 4,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 8,
 "study": {},
 "train": 0,
@@ -1141,11 +3673,16 @@
 "cost": {},
 "damage": 260,
 "era": 12,
+"hover": true,
 "hp": 1242,
 "likes": "",
 "name": "Minuteman",
 "reach": 4,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 8,
 "study": {},
 "train": 0,
@@ -1159,11 +3696,16 @@
 "cost": {},
 "damage": 294,
 "era": 13,
+"hover": true,
 "hp": 1404,
 "likes": "",
 "name": "Minuteman",
 "reach": 4,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 8,
 "study": {},
 "train": 0,
@@ -1177,11 +3719,16 @@
 "cost": {},
 "damage": 336,
 "era": 14,
+"hover": true,
 "hp": 1582,
 "likes": "",
 "name": "Minuteman",
 "reach": 4,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 8,
 "study": {},
 "train": 0,
@@ -1195,11 +3742,16 @@
 "cost": {},
 "damage": 378,
 "era": 15,
+"hover": true,
 "hp": 1726,
 "likes": "",
 "name": "Minuteman",
 "reach": 4,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 8,
 "study": {},
 "train": 0,
@@ -1213,11 +3765,16 @@
 "cost": {},
 "damage": 413,
 "era": 16,
+"hover": true,
 "hp": 1908,
 "likes": "",
 "name": "Minuteman",
 "reach": 4,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 8,
 "study": {},
 "train": 0,
@@ -1231,11 +3788,16 @@
 "cost": {},
 "damage": 455,
 "era": 17,
+"hover": true,
 "hp": 2123,
 "likes": "",
 "name": "Minuteman",
 "reach": 4,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 8,
 "study": {},
 "train": 0,
@@ -1249,11 +3811,16 @@
 "cost": {},
 "damage": 508,
 "era": 18,
+"hover": true,
 "hp": 2354,
 "likes": "",
 "name": "Minuteman",
 "reach": 4,
 "seconds": 0,
+"shot": [
+0.07,
+0.182
+],
 "space": 8,
 "study": {},
 "train": 0,
@@ -1275,7 +3842,41 @@
 "vulnerable_to_armoredcars"
 ]
 },
+"rockchucker": {
+"entity_speed": 1,
+"levels": [
+{
+"against": {},
+"beat": 1,
+"cost": {},
+"damage": 6,
+"era": 0,
+"hover": true,
+"hp": 68,
+"likes": "",
+"name": "Rockchucker",
+"reach": 5,
+"seconds": 0,
+"shot": [
+0.36,
+0.7742
+],
+"space": 1,
+"study": {},
+"train": 0,
+"xp": 0
+}
+],
+"tags": [
+"attackable",
+"defender",
+"defender_infantry",
+"ground_unit",
+"selectable"
+]
+},
 "spartan": {
+"cone": true,
 "entity_speed": 1.5,
 "levels": [
 {
@@ -1531,6 +4132,7 @@
 "xp": 0
 }
 ],
+"melee": true,
 "tags": [
 "barracks_troop",
 "can_rally",
@@ -1544,7 +4146,352 @@
 "vulnerable_to_armoredcars"
 ]
 },
+"suntzutank": {
+"entity_speed": 1,
+"levels": [
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 500,
+"era": 1,
+"hover": true,
+"hp": 5650,
+"likes": "",
+"name": "Type 99 Tank",
+"reach": 3,
+"seconds": 0,
+"shot": [
+0.0,
+0.112
+],
+"space": 25,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 1025,
+"era": 2,
+"hover": true,
+"hp": 10150,
+"likes": "",
+"name": "Type 99 Tank",
+"reach": 3,
+"seconds": 0,
+"shot": [
+0.0,
+0.112
+],
+"space": 25,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 1550,
+"era": 7,
+"hover": true,
+"hp": 14650,
+"likes": "",
+"name": "Type 99 Tank",
+"reach": 3,
+"seconds": 0,
+"shot": [
+0.0,
+0.112
+],
+"space": 25,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 2075,
+"era": 8,
+"hover": true,
+"hp": 19150,
+"likes": "",
+"name": "Type 99 Tank",
+"reach": 3,
+"seconds": 0,
+"shot": [
+0.0,
+0.112
+],
+"space": 25,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 2600,
+"era": 9,
+"hover": true,
+"hp": 23650,
+"likes": "",
+"name": "Type 99 Tank",
+"reach": 3,
+"seconds": 0,
+"shot": [
+0.0,
+0.112
+],
+"space": 25,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 2862,
+"era": 10,
+"hover": true,
+"hp": 27200,
+"likes": "",
+"name": "Type 99 Tank",
+"reach": 3,
+"seconds": 0,
+"shot": [
+0.0,
+0.112
+],
+"space": 25,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 3000,
+"era": 11,
+"hover": true,
+"hp": 29100,
+"likes": "",
+"name": "Type 99 Tank",
+"reach": 3,
+"seconds": 0,
+"shot": [
+0.0,
+0.112
+],
+"space": 25,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 3450,
+"era": 12,
+"hover": true,
+"hp": 33465,
+"likes": "",
+"name": "Type 99 Tank",
+"reach": 3,
+"seconds": 0,
+"shot": [
+0.0,
+0.112
+],
+"space": 25,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 3899,
+"era": 13,
+"hover": true,
+"hp": 37816,
+"likes": "",
+"name": "Type 99 Tank",
+"reach": 3,
+"seconds": 0,
+"shot": [
+0.0,
+0.112
+],
+"space": 25,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 4326,
+"era": 14,
+"hover": true,
+"hp": 40426,
+"likes": "",
+"name": "Type 99 Tank",
+"reach": 3,
+"seconds": 0,
+"shot": [
+0.0,
+0.112
+],
+"space": 25,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 4784,
+"era": 15,
+"hover": true,
+"hp": 43214,
+"likes": "",
+"name": "Type 99 Tank",
+"reach": 3,
+"seconds": 0,
+"shot": [
+0.0,
+0.112
+],
+"space": 25,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 5260,
+"era": 16,
+"hover": true,
+"hp": 47540,
+"likes": "",
+"name": "Type 99 Tank",
+"reach": 3,
+"seconds": 0,
+"shot": [
+0.0,
+0.112
+],
+"space": 25,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 5803,
+"era": 17,
+"hover": true,
+"hp": 53120,
+"likes": "",
+"name": "Type 99 Tank",
+"reach": 3,
+"seconds": 0,
+"shot": [
+0.0,
+0.112
+],
+"space": 25,
+"study": {},
+"train": 0,
+"xp": 0
+},
+{
+"against": {
+"vulnerable_to_heavytanks": 200
+},
+"beat": 1.5,
+"cost": {},
+"damage": 6410,
+"era": 18,
+"hover": true,
+"hp": 58841,
+"likes": "",
+"name": "Type 99 Tank",
+"reach": 3,
+"seconds": 0,
+"shot": [
+0.0,
+0.112
+],
+"space": 25,
+"study": {},
+"train": 0,
+"xp": 0
+}
+],
+"melee": true,
+"tags": [
+"can_rally",
+"event_suntzu_type99",
+"event_troop",
+"ground_unit",
+"heavytank",
+"knockback_immune",
+"oil_barracks_troop",
+"rally_speed_low",
+"retarget_to_attacking_defender",
+"targeted_by_defender_bazookas",
+"troop",
+"uses_tank_hit_particle",
+"vulnerable_to_bazookas",
+"vulnerable_to_fighters"
+]
+},
 "swordsaint": {
+"cone": true,
 "entity_speed": 1.3,
 "levels": [
 {
@@ -1800,6 +4747,7 @@
 "xp": 0
 }
 ],
+"melee": true,
 "tags": [
 "barracks_troop",
 "can_be_trampled",

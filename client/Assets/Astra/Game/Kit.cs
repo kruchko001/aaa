@@ -20,6 +20,8 @@ namespace Astra.Game
             Warn = new("warn", new Color(0.5f, 0.12f, 0.06f, 0.85f), Ink, new Color(0.35f, 0.05f, 0, 0.6f)), Plain = new("plain", new Color(0.2f, 0.24f, 0.5f, 0.8f), Ink, new Color(0.05f, 0.07f, 0.28f, 0.6f)),
             Sand = new("sand", new Color(0.45f, 0.36f, 0.24f, 0.8f), Brown, Color.clear);
         /// <summary>Plates: a row in a well, something darker in it, and a thing that is shut. As buttons they stay flat.</summary>
+        /// <summary>For words that lie on the town or the field, without a window around them.</summary>
+        public static readonly Color Cover = new(0, 0, 0, 0.62f);
         public static readonly Skin Shelf = new(new Color(0, 0, 0, 0.75f)), Night = new(new Color(0, 0, 0, 0.93f)), Shut = new(new Color(0.2f, 0.18f, 0.16f, 0.8f));
         /// <summary>A strip of paper for what is written down: a goal, a battle, a letter. And one that is done with.</summary>
         public static readonly Skin Paper = new("paper", Color.white, Brown), Spent = new("paper", new Color(0.62f, 0.59f, 0.54f), Brown);
@@ -60,6 +62,9 @@ namespace Astra.Game
             }
         }
 
+        /// <summary>So many units the screen is wide, without what a camera or a round corner takes.</summary>
+        public static float Wide => Screen.safeArea.width / Mathf.Min(Screen.width / 1280f, Screen.height / 720f);
+
         public static RectTransform Canvas(string name, int order, bool touchable)
         {
             GameObject o = new(name);
@@ -69,7 +74,8 @@ namespace Astra.Game
             CanvasScaler s = o.AddComponent<CanvasScaler>();
             s.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             s.referenceResolution = new Vector2(1280, 720);
-            s.matchWidthOrHeight = 1;
+            s.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand; // never less than that either way: an unfolded phone shows more, and does not cut the windows off
+            if (Screen.width > 0 && Screen.height > 0) c.scaleFactor = Mathf.Min(Screen.width / 1280f, Screen.height / 720f); // the scaler says so only with the next frame, and words are fitted into their places before that
             if (touchable) o.AddComponent<GraphicRaycaster>();
             return (RectTransform)o.transform;
         }
@@ -103,6 +109,10 @@ namespace Astra.Game
         }
 
         /// <summary>The part of the screen without notches and rounded corners.</summary>
+        /// <summary>What the screen loses at its upper and its lower edge to a camera or to the bar for gestures, in the units of Wide.</summary>
+        public static float Notch => (Screen.height - Screen.safeArea.yMax) / Mathf.Min(Screen.width / 1280f, Screen.height / 720f);
+        public static float Below => Screen.safeArea.yMin / Mathf.Min(Screen.width / 1280f, Screen.height / 720f);
+
         public static RectTransform SafeArea(RectTransform canvas)
         {
             RectTransform r = Box(canvas, "Safe area");
@@ -304,8 +314,12 @@ namespace Astra.Game
             Key b = Button(parent, "", click, skin);
             b.name = "Button " + name;
             b.image.preserveAspect = true;
+            b.reaches = true;
             return b;
         }
+
+        /// <summary>A fingertip covers so much, about 7 mm on a small phone. A sign that is smaller takes touches from beside it as well, up to so much.</summary>
+        private const float Fingertip = 75, Beside = 16;
 
         /// <summary>How high a round button is for its width: its rim is part of it.</summary>
         public const float Tall = 1.085f;
@@ -356,10 +370,10 @@ namespace Astra.Game
             if (on) Fill(Part(box.transform, "tick").rectTransform);
         }
 
-        /// <summary>The red dot in a corner of a button: so much waits there.</summary>
-        public static Text Badge(Transform on, string number, string part = "badge", float side = 1, float up = 1)
+        /// <summary>The red dot in a corner of a button: so much waits there. over: how far it stands out; what is scrolled cuts off everything that does.</summary>
+        public static Text Badge(Transform on, string number, string part = "badge", float side = 1, float up = 1, float over = 8)
         {
-            Image dot = Pin(Part(on, part), side, up, side > 0.5f ? 8 : -8, up > 0.5f ? 8 : -8, 30, 30);
+            Image dot = Pin(Part(on, part), side, up, side > 0.5f ? over : -over, up > 0.5f ? over : -over, 30, 30);
             Text t = OneLine(Label(dot.transform, number, 17, TextAnchor.MiddleCenter));
             t.fontStyle = FontStyle.Bold;
             Fill(t.rectTransform, 4, 5, 4, 3);
@@ -417,6 +431,11 @@ namespace Astra.Game
         /// <summary>Makes the words of a button of this width as small as it takes for every one of them to stay whole: a word in German may be twice as long as in English.</summary>
         public static void Suit(Button b, float w, float h)
         {
+            if (b is Key { reaches: true } && w > 0 && h > 0)
+            {
+                float x = Mathf.Clamp((Fingertip - w) / 2, 0, Beside), y = Mathf.Clamp((Fingertip - h) / 2, 0, Beside);
+                b.image.raycastPadding = new Vector4(-x, -y, -x, -y);
+            }
             Text t = b == null || w <= 0 ? null : b.GetComponentInChildren<Text>();
             if (t == null || string.IsNullOrWhiteSpace(t.text) || t.horizontalOverflow == HorizontalWrapMode.Overflow) return;
             TextGenerator g = t.cachedTextGeneratorForLayout;
@@ -523,7 +542,11 @@ namespace Astra.Game
     {
         private Rect shown;
 
-        private void Update()
+        private void OnEnable() => Fit(); // the first picture has to be right already
+
+        private void Update() => Fit();
+
+        private void Fit()
         {
             Rect safe = Screen.safeArea;
             if (safe == shown || Screen.width == 0 || Screen.height == 0) return;

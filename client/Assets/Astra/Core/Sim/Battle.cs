@@ -19,6 +19,8 @@ namespace Astra.Sim
         public const int UNIT = 2;
         /// <summary>Somewhere on the open ground: only a rally goes there.</summary>
         public const int PLACE = 3;
+        /// <summary>Since version 11: only an interceptor goes for it.</summary>
+        public const int DRONE = 4;
 
         private const int PATHS_PER_STEP = 10;
         private const int GUARD_NOTICE = 4000;
@@ -42,6 +44,8 @@ namespace Astra.Sim
         private const int AFAR = 3000;
         private const int MOST_FURY = 400;
         private const int PROTECTED = 75;
+        /// <summary>Generals who come out only because their building falls have lost so many percent of their hitpoints.</summary>
+        private const int TOO_LATE = 30;
         private const int FAR = 1000000;
         /// <summary>Since version 9, in milliseconds: how often an archer looks for defenders, how long somebody rests who has found nothing to do, how long the end waits when nothing is
         /// left, how long a plane is away once it has left the map, and the time from one rescuer to the next.</summary>
@@ -50,6 +54,10 @@ namespace Astra.Sim
         private const int LAST_MS = 250;
         private const int LANDS_MS = 1000;
         private const int RESCUE_MS = 375;
+        /// <summary>Since version 11, in milliseconds: so long somebody whom a shell has thrown back does nothing.</summary>
+        private const int THROWN_MS = 300;
+        /// <summary>An interceptor is gone so long after its missile.</summary>
+        private const int TURNS_MS = 500;
         /// <summary>A target that has moved so far is chosen anew, and so is one that is farther away than so many percent of the range once it has been struck.</summary>
         private const int MOVED = 2000;
         private const int LEASH = 130;
@@ -60,9 +68,17 @@ namespace Astra.Sim
         private const int SWAY = 400;
         /// <summary>A bomber begins so far before its target.</summary>
         private const int BOMBS_FROM = 2000;
+        /// <summary>Where the rockets of a salvo come down around its place, one after the other: east and south, in thousandths of how wide the pattern is.</summary>
+        private static readonly int[] PATTERN = {0, 0, 1588, 204, 501, 1560, -53, 595, -1296, 383, -1004, -2, -233, -389, -292, -587, 503, -1558, 287, -206};
+        /// <summary>Since version 11: the strip that a Fighter strikes begins so far before it. It is looked at in steps of this length, and defenders feel it who are so near to one of them.</summary>
+        private const int STRIP_FROM = 2000;
+        private const int STRIP_STEP = 500;
+        private const int STRIP_BESIDE = 2000;
         /// <summary>So many houses are looked at for one that has a wall in front of it.</summary>
         private const int RAM_LOOKS = 4;
         private const int WHOLE = 1000;
+        /// <summary>Since version 11: what multiplies a blow, whatever the one sum of it says, is counted in millionths.</summary>
+        private const long ALL = 1_000_000;
         /// <summary>Those who hear a rally better than others can be covered up to here while they run.</summary>
         private const int LEAST_ULTRA = 10;
 
@@ -86,6 +102,8 @@ namespace Astra.Sim
         public sealed class Structure {
             public int index;
             public BattleRecord.StructureStat stat;
+            /// <summary>What its shots do beside their damage.</summary>
+            public BattleRecord.ExtraStat shots = PLAIN;
             public int hp;
             /// <summary>Until the next blow, in hundredths of a step. Below zero: how much earlier it could have come.</summary>
             public int cooldown;
@@ -106,7 +124,7 @@ namespace Astra.Sim
             public int lockedUntil;
             /// <summary>A decoy stands until then.</summary>
             public int luresUntil;
-            /// <summary>Every blow counts so many percent more until then.</summary>
+            /// <summary>Every blow counts so many percent more until then; since version 11 in tenths.</summary>
             public int marked;
             public int markedUntil;
             public Aura[] auras = new Aura[2];
@@ -114,6 +132,8 @@ namespace Astra.Sim
             public int barredUntil;
             /// <summary>So many waves of guards have come out.</summary>
             public int waves;
+            /// <summary>Since version 11: so many of the wave that is under way still have to come.</summary>
+            public int owed;
             /// <summary>Whoever comes out now has been called by a trap that makes them faster: so many percent more strikes and speed.</summary>
             public int alarmRate;
             public int alarmSpeed;
@@ -128,17 +148,21 @@ namespace Astra.Sim
             public int[] sent;
             public int[] wait;
             public bool[] awake;
+            /// <summary>Since version 11: so many of those who come because it has fallen are out.</summary>
+            public int risen;
             /// <summary>A flare has called for one more wave, and whoever comes with it is faster for so many steps.</summary>
             public bool flared;
             public int alarmFor;
+            /// <summary>Since version 11: a plane has hit it, and until then it needs twice as long for every shot and for everybody who comes out.</summary>
+            public int stalledUntil;
 
             public bool Alive() {
                 return hp > 0;
             }
 
-            /// <summary>Walls and traps are not asked for when the share of what has fallen is counted.</summary>
+            /// <summary>Walls and traps are not asked for when the share of what has fallen is counted, nor is whatever is spared.</summary>
             public bool Counts() {
-                return stat.kind != "wall" && stat.kind != "trap";
+                return stat.kind != "wall" && stat.kind != "trap" && !stat.spared;
             }
         }
 
@@ -162,8 +186,11 @@ namespace Astra.Sim
             public bool rallying;
             /// <summary>With some nations a rally still works for a while after that.</summary>
             public int ralliedUntil;
+            /// <summary>Since version 11: the last rally that called it was the one of its own detachment.</summary>
+            public bool apart;
             public int goalX;
             public int goalY;
+            /// <summary>The cells it goes over. Since version 11 the points from which it goes straight on to the next one, x and y in turn.</summary>
             public int[] way;
             public int wayAt;
             public int wayGoal;
@@ -179,7 +206,7 @@ namespace Astra.Sim
             public bool gone;
             /// <summary>It fights for the other side until then; 0 if it does not.</summary>
             public int turnedUntil;
-            /// <summary>Fighting for the other side: what its blows are worth, and the time between two of them, in percent. 0 for as ever.</summary>
+            /// <summary>Fighting for the other side: what its blows are worth, and the time between two of them, in percent; since version 11 by how many percent that is longer. 0 for as ever.</summary>
             public int turnedDamage;
             public int turnedPace;
             /// <summary>A tactic shelters it until then, by so many percent.</summary>
@@ -189,6 +216,9 @@ namespace Astra.Sim
             public int rush;
             public int rushDamage;
             public int rushUntil;
+            /// <summary>Since version 11: a rally or a tactic makes it run until then, so many percent faster; whatever has called last counts. What makes it strike harder and more often is above.</summary>
+            public int march;
+            public int marchUntil;
             /// <summary>Until then it runs to where a rally has called it.</summary>
             public int runsUntil;
             /// <summary>Then it is gone; 0 for whoever stays.</summary>
@@ -200,6 +230,17 @@ namespace Astra.Sim
             /// <summary>A blow holds it back by so many percent until then.</summary>
             public int slowed;
             public int slowedUntil;
+            /// <summary>Since version 11: the same after a shot of a building, beside the other.</summary>
+            public int dazed;
+            public int dazedUntil;
+            /// <summary>Since version 11: a blow keeps its head down until then: so many percent less damage, and so many percent slower.</summary>
+            public int pinned;
+            public int pinnedSpeed;
+            public int pinnedUntil;
+            /// <summary>Since version 11: a shell has thrown it back, and until then it does nothing at all.</summary>
+            public int thrownUntil;
+            /// <summary>Since version 11: percent of damage that it gets on top for good, or lacks, because of what lay on the plane when it let this one out.</summary>
+            public int borne;
             public Aura[] auras = new Aura[2];
             /// <summary>Who has let it out, -1 for nobody; and hundredths of a step until it lets out others itself.</summary>
             public int from = -1;
@@ -224,8 +265,21 @@ namespace Astra.Sim
             /// <summary>An alarm makes it strike more often and run faster.</summary>
             public int alarmRate;
             public int alarmSpeed;
-            /// <summary>How many percent more often it strikes while a tactic drives it on.</summary>
+            /// <summary>How many percent more often it strikes while a tactic drives it on; since version 11 how many percent of the time between two blows are left then, 0 for all of it.</summary>
             public int rushRate;
+            /// <summary>Since version 11: until the next shot of what it fires beside its usual weapon, in hundredths of a step.</summary>
+            public int cannonIn;
+            /// <summary>Since version 11: how many rockets of a salvo have still to leave, whom it is meant for, and where that one stood when the first left.</summary>
+            public int volley;
+            public int volleyKind;
+            public int volleyAt;
+            public int volleyX;
+            public int volleyY;
+            /// <summary>Since version 11: what a general does next for everybody around him, and from which step on; null for nothing.</summary>
+            public BattleRecord.TacticSlot art;
+            public int artAt;
+            /// <summary>So much room others have taken who got down from it.</summary>
+            public int brought;
             /// <summary>Since version 9: until then an alarm makes it faster; and the building whose waves it came with, or -1.</summary>
             public int alarmUntil;
             public int house = -1;
@@ -238,6 +292,9 @@ namespace Astra.Sim
             public int markX;
             public int markY;
             public bool fought;
+            /// <summary>Since version 11: which way it had to go to its target then.</summary>
+            public int towardsX;
+            public int towardsY;
             /// <summary>It has answered a call and hears no other one until it looks for something new to do.</summary>
             public bool answered;
             /// <summary>It has struck a wall: from now on it does what everybody does.</summary>
@@ -261,6 +318,8 @@ namespace Astra.Sim
 
         public sealed class Drone {
             public BattleRecord.DroneStat stat;
+            /// <summary>Since version 11.</summary>
+            public int hp;
             /// <summary>Index of the building without which it falls, -1 for none.</summary>
             public int house = -1;
             public bool up;
@@ -291,6 +350,8 @@ namespace Astra.Sim
             /// <summary>The unit or the building it comes from, -1 for neither.</summary>
             public int source = -1;
             public int from = -1;
+            /// <summary>What that unit is, for a blow that it has struck itself; null for everything that comes of one, and for all others.</summary>
+            public BattleRecord.UnitStat by;
             public int targetKind;
             public int target;
             public int x;
@@ -298,23 +359,35 @@ namespace Astra.Sim
             public int damage;
             /// <summary>Percent on top, from whoever struck.</summary>
             public int power;
+            /// <summary>Since version 11: tenths of a percent in the same sum that he had before the battle, and what multiplies all of it.</summary>
+            public int grown;
+            public long times = ALL;
+            /// <summary>Only walls feel it; or it is no blow but fire: only troops feel that, and no cover helps them.</summary>
+            public bool walls;
+            public bool fire;
             public int splash;
             /// <summary>Everybody that near feels it as well.</summary>
             public int near;
             public int marks;
-            /// <summary>Part of it has come back from a wall already.</summary>
+            /// <summary>Part of it has come back from a wall already. Since version 11 every wall that is hit gives back its part.</summary>
             public bool pricked;
+            /// <summary>Since version 11: it comes from what somebody fires beside the usual weapon, and neither slows nor pins down whoever it hits; or it is a rocket.</summary>
+            public bool beside;
+            public bool rocket;
             public string bonusKind = "";
             public int bonusPercent = 100;
             public int[] against = NOTHING_MORE;
+            /// <summary>Since version 11: so many percent of the plain blow on top of that against whoever he strikes best.</summary>
+            public int favoured;
             public string aims = "all";
             /// <summary>What the munitions of whoever struck do to those it hits.</summary>
             public BattleRecord.ExtraStat extra = PLAIN;
-            /// <summary>Since version 9: whom a blow that bursts was meant for. Less of it gets to whoever stands farther away, and half as much to all others.</summary>
+            /// <summary>Since version 9: whom a blow that bursts was meant for. Less of it gets to whoever stands farther away, and half as much to all others; or no other building feels it.</summary>
             public int mainKind;
             public int main = -1;
             public bool fades;
             public bool halves;
+            public bool alone;
             /// <summary>It hits whoever the building aims at when it arrives.</summary>
             public bool follows;
             /// <summary>The way a blow goes that only goes one way.</summary>
@@ -324,10 +397,11 @@ namespace Astra.Sim
             public int share = WHOLE;
         }
 
-        /// <summary>A plane that is back, with what it has left of its hitpoints.</summary>
+        /// <summary>A plane that is back since then, with what it has left of its hitpoints.</summary>
         internal sealed class Berth {
             public int slot;
             public int hp;
+            public int since;
             public int ready;
             public bool back;
         }
@@ -384,12 +458,17 @@ namespace Astra.Sim
         private readonly Rng scatter;
         public readonly int[] armyLeft;
         public readonly int[] tacticsLeft;
-        /// <summary>The next rally can be called then.</summary>
-        public int rallyAt;
+        /// <summary>From which step on each of them can be used, or used again.</summary>
+        public readonly int[] tacticsReady;
+        /// <summary>The next rally can be called then: first the one for everybody, then those of the detachments.</summary>
+        public readonly int[] rallyAt;
         private int refused;
         private int tick;
         private int gridRevision;
         private int pathsThisStep;
+        /// <summary>The points of the way that is being drawn.</summary>
+        private int[] lineX = new int[0];
+        private int[] lineY = new int[0];
         private long totalWeight;
         private bool quickFall;
         private bool wallFell;
@@ -405,6 +484,7 @@ namespace Astra.Sim
         /// <summary>It goes by the rules as the documentation of the research has them. From here on: only then.</summary>
         private readonly bool exact;
         private readonly bool accompanied;
+        private readonly bool takingPart;
         /// <summary>Where defenders appear, and by how much the points of a way are moved.</summary>
         private readonly Rng doors;
         private readonly Rng sways;
@@ -412,6 +492,8 @@ namespace Astra.Sim
         private int danger;
         private int idle;
         private bool begun;
+        /// <summary>What the record says about each piece of land: 1 if it belongs to the town, 2 if nobody can ever clear it. Empty if everything is alike.</summary>
+        private int[] pieces = new int[0];
         /// <summary>One of the attackers stands on the ground; so many rescuers have come since, and the next one does then.</summary>
         private bool landed;
         private int rescued;
@@ -429,10 +511,14 @@ namespace Astra.Sim
             this.record = record;
             exact = record.simVersion >= BattleRecord.DOCUMENTED;
             accompanied = record.simVersion >= BattleRecord.ACCOMPANIED;
+            takingPart = record.simVersion >= BattleRecord.TAKING_PART;
             grid = new Grid(record.gridSize, record.wallCost, record.climbCost);
             scatter = new Rng(record.seed, 1);
             doors = new Rng(record.seed, 2);
             sways = new Rng(record.seed, 3);
+            if (takingPart) {
+                grid.WalkOver();
+            }
             if (record.wallMost > 0) {
                 grid.Price(record.wallLeast, record.wallMost, record.structures.Count);
             }
@@ -470,6 +556,11 @@ namespace Astra.Sim
                 s.sent = new int[stat.guards.Count];
                 s.wait = new int[stat.guards.Count];
                 s.awake = new bool[stat.guards.Count];
+                if (stat.slows > 0) {
+                    s.shots = new BattleRecord.ExtraStat();
+                    s.shots.slows = stat.slows;
+                    s.shots.slowsFor = stat.slowsFor;
+                }
                 structures.Add(s);
             }
             if (record.land.Length > 0) {
@@ -480,13 +571,19 @@ namespace Astra.Sim
                 armyLeft[i] = record.army[i].count;
             }
             fresh = Arrays.copyOf(armyLeft, armyLeft.Length);
+            rallyAt = new int[takingPart ? 1 + record.rallyPauses.Length : 1];
             tacticsLeft = new int[record.tactics.Count];
             for (int i = 0; i < tacticsLeft.Length; i++) {
                 tacticsLeft[i] = record.tactics[i].count;
             }
+            tacticsReady = new int[tacticsLeft.Length];
+            for (int i = 0; i < tacticsReady.Length; i++) {
+                tacticsReady[i] = record.tactics[i].waits;
+            }
             for (int i = 0; i < record.drones.Count; i++) {
                 Drone d = new Drone();
                 d.stat = record.drones[i];
+                d.hp = d.stat.hp;
                 d.left = d.stat.directives.Count == 0 ? 0 : d.stat.directives[0].lasts;
                 for (int k = 0; k < structures.Count; k++) {
                     d.house = structures[k].stat.id == d.stat.house ? k : d.house;
@@ -592,24 +689,62 @@ namespace Astra.Sim
         /// <summary>Ground that does not belong to the town.</summary>
         private void Outskirts() {
             int across = (record.gridSize - 2 * record.margin) / record.plot;
-            bool[] own = new bool[across * across];
+            pieces = new int[across * across];
             for (int i = 0; i < record.land.Length; i++) {
-                own[record.land[i]] = true;
+                pieces[record.land[i]] = 1;
+            }
+            for (int i = 0; i < record.woods.Length; i++) {
+                pieces[record.woods[i]] = 2;
             }
             for (int cell = 0; cell < record.gridSize * record.gridSize; cell++) {
                 int x = cell % record.gridSize - record.margin;
                 int y = cell / record.gridSize - record.margin;
                 bool known = x >= 0 && y >= 0 && x / record.plot < across && y / record.plot < across;
-                if (!known || !own[y / record.plot * across + x / record.plot]) {
+                if (!known || pieces[y / record.plot * across + x / record.plot] != 1) {
                     grid.Roughen(cell);
                 }
             }
         }
 
-        /// <summary>Nobody comes that near to a building; since version 9 not even where one has fallen.</summary>
-        private bool Clear(int x, int y) {
-            if (Outside(x, y)) {
+        /// <summary>Since version 11: nobody can land here, for the town has not cleared this land. There is only room beside what it has cleared: on that half of a piece of land, or on a quarter of it if
+        /// the two only meet at that corner.</summary>
+        public bool Wild(int x, int y) {
+            if (!takingPart || pieces.Length == 0 || Strip(x) || Strip(y)) {
                 return false;
+            }
+            int half = record.plot * Grid.TILE / 2;
+            int column = (x - record.margin * Grid.TILE) / half;
+            int row = (y - record.margin * Grid.TILE) / half;
+            int px = column / 2;
+            int py = row / 2;
+            int besideX = px + column % 2 * 2 - 1; // the pieces next to this quarter
+            int besideY = py + row % 2 * 2 - 1;
+            if (Piece(px, py) != 0) {
+                return Piece(px, py) == 2;
+            }
+            if (Piece(besideX, py) == 1 || Piece(px, besideY) == 1) {
+                return false;
+            }
+            return Piece(px - 1, py) == 1 || Piece(px + 1, py) == 1 || Piece(px, py - 1) == 1 || Piece(px, py + 1) == 1 || Piece(besideX, besideY) != 1;
+        }
+
+        private int Piece(int px, int py) {
+            int across = (record.gridSize - 2 * record.margin) / record.plot;
+            return px < 0 || py < 0 || px >= across || py >= across ? 2 : pieces[py * across + px];
+        }
+
+        /// <summary>The outermost strip of the field.</summary>
+        private bool Strip(int at) {
+            return at < record.margin * Grid.TILE || at >= (record.gridSize - record.margin) * Grid.TILE;
+        }
+
+        /// <summary>Nobody comes that near to a building; since version 9 not even where one has fallen. Since version 11 not on wild ground either, but always on the outermost strip around the land of a town.</summary>
+        private bool Clear(int x, int y) {
+            if (Outside(x, y) || Wild(x, y)) {
+                return false;
+            }
+            if (takingPart && pieces.Length > 0 && (Strip(x) || Strip(y))) {
+                return true;
             }
             long gap = (long)record.deployGap * record.deployGap;
             for (int i = 0; i < structures.Count; i++) {
@@ -647,13 +782,52 @@ namespace Astra.Sim
             return Spot(x, y) != null;
         }
 
-        /// <summary>The same for this slot: a plane can be sent anywhere, for it comes in from the edge.</summary>
+        /// <summary>The same for this slot: a plane can be sent between the houses, for it comes in from the edge, and so does a helicopter from which others get down.</summary>
         public bool CanDeploy(int slot, int x, int y) {
-            return Flown(record.unitStats[record.army[slot].stat]) ? !Outside(x, y) : CanDeployAt(x, y);
+            return ComesIn(record.unitStats[record.army[slot].stat]) ? !Outside(x, y) && !Wild(x, y) : Carrier(slot, x, y) >= 0 || CanDeployAt(x, y);
+        }
+
+        /// <summary>The first helicopter from which somebody of this slot can get down at this point, or -1. That is for places too near to a building to land by himself, but not for a wall.</summary>
+        public int Carrier(int slot, int x, int y) {
+            if (Clear(x, y) || Outside(x, y) || Wild(x, y) || grid.WallOn(grid.CellAt(x, y)) >= 0) {
+                return -1;
+            }
+            for (int i = 0; i < units.Count; i++) {
+                Unit u = units[i];
+                if (u.Alive() && u.side == ATTACKER && HasRoom(u, slot) && Squared(u.x, u.y, x, y) <= (long)u.stat.drops * u.stat.drops) {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        /// <summary>Generals, commanders, whoever flies himself and whoever was sent by others find no room in it.</summary>
+        private bool HasRoom(Unit u, int slot) {
+            BattleRecord.UnitStat who = record.unitStats[record.army[slot].stat];
+            return u.stat.brings > 0 && u.stat.brings >= u.brought + who.space && !who.flies && !who.leads && !record.army[slot].guest;
+        }
+
+        /// <summary>Whether there is still somebody who can get down from it.</summary>
+        public bool BringsMore(Unit u) {
+            for (int i = 0; i < armyLeft.Length; i++) {
+                if (armyLeft[i] > 0 && record.army[i].detachment == 0 && HasRoom(u, i)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private bool Flown(BattleRecord.UnitStat stat) {
             return exact && stat.plane;
+        }
+
+        private bool ComesIn(BattleRecord.UnitStat stat) {
+            return Flown(stat) || stat.brings > 0;
+        }
+
+        /// <summary>It has wings. Since version 11 a helicopter flies without being a plane.</summary>
+        private static bool Winged(BattleRecord.UnitStat stat) {
+            return stat.flies && !stat.hovers;
         }
 
         private bool Deploy(Order o) {
@@ -661,7 +835,12 @@ namespace Astra.Sim
                 return false;
             }
             armyLeft[o.slot]--;
-            Arrive(record.unitStats[record.army[o.slot].stat], o.slot, o.x, o.y);
+            int by = Carrier(o.slot, o.x, o.y);
+            if (by >= 0) {
+                GetDown(units[by], o.slot, o.x, o.y);
+            } else {
+                Arrive(record.unitStats[record.army[o.slot].stat], o.slot, o.x, o.y);
+            }
             Raid(o.x, o.y);
             return true;
         }
@@ -670,13 +849,25 @@ namespace Astra.Sim
         private void Arrive(BattleRecord.UnitStat stat, int slot, int x, int y) {
             begun = true;
             danger += stat.danger;
-            if (Flown(stat)) {
+            landed = landed || !Winged(stat);
+            if (ComesIn(stat)) {
                 Launch(stat, slot, x, y);
                 return;
             }
-            landed = landed || !stat.flies;
             int[] at = Spot(x, y);
             Spawn(stat, ATTACKER, slot, at == null ? x : at[0], at == null ? y : at[1]);
+        }
+
+        /// <summary>Somebody gets down from a helicopter: right there, or beside the house if that is a roof.</summary>
+        private void GetDown(Unit from, int slot, int x, int y) {
+            BattleRecord.UnitStat who = record.unitStats[record.army[slot].stat];
+            from.brought += who.space;
+            begun = true;
+            danger += who.danger;
+            landed = true;
+            int house = grid.BuildingOn(grid.CellAt(x, y));
+            int door = house < 0 ? -1 : Door(structures[house], x, y);
+            Spawn(who, ATTACKER, slot, door < 0 ? x : grid.CentreX(door), door < 0 ? y : grid.CentreY(door));
         }
 
         /// <summary>A plane comes in from the edge that is nearest to the point it is sent to. Those that have not flown yet go first.</summary>
@@ -688,6 +879,10 @@ namespace Astra.Sim
             u.goalX = x;
             u.goalY = y;
             u.bombs = stat.bombs;
+            if (stat.brings > 0) {
+                u.targetKind = PLACE;
+                return;
+            }
             if (slot < 0) {
                 return;
             }
@@ -755,6 +950,12 @@ namespace Astra.Sim
                 return false;
             }
             BattleRecord.TacticSlot stat = record.tactics[o.slot];
+            if (tick < tacticsReady[o.slot]) {
+                return false;
+            }
+            if (stat.by >= 0) {
+                return Perform(o.slot, stat);
+            }
             if (stat.kind == "troops") { // they come where troops may come, a little apart from each other
                 bool planes = Flown(record.unitStats[stat.stat]);
                 bool ground = !planes;
@@ -770,7 +971,7 @@ namespace Astra.Sim
                 tacticsLeft[o.slot]--;
                 begun = true;
                 danger += stat.danger;
-                landed = landed || !record.unitStats[stat.stat].flies;
+                landed = landed || !Winged(record.unitStats[stat.stat]);
                 for (int i = 0; i < stat.amount; i++) {
                     if (planes) {
                         Launch(record.unitStats[stat.stat], -1, x, y);
@@ -793,10 +994,44 @@ namespace Astra.Sim
             begun = true;
             danger += stat.danger;
             Cast(stat, o.x, o.y, tick + stat.later);
-            if (exact && stat.kind == "rush") {
+            if (exact && stat.kind == "rush" && (!takingPart || stat.amount > 0)) { // since version 11 not what only makes them strike harder
                 Drive(stat, o.x, o.y);
             }
             return true;
+        }
+
+        /// <summary>Since version 11: a general does in this step what only he can do, wherever he is.</summary>
+        private bool Perform(int slot, BattleRecord.TacticSlot stat) {
+            for (int i = 0; i < units.Count; i++) {
+                Unit u = units[i];
+                if (u.Alive() && u.side == ATTACKER && u.slot == stat.by) {
+                    u.art = stat;
+                    u.artAt = tick;
+                    tacticsLeft[slot] -= stat.again == 0 ? 1 : 0;
+                    tacticsReady[slot] = tick + stat.again;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>Others join him, and for a while everybody of his side near him needs less time between two blows. Whoever defends does it again by himself.</summary>
+        private void Inspire(Unit u) {
+            BattleRecord.TacticSlot stat = u.art;
+            u.art = u.side == GUARD && stat.again > 0 ? stat : null;
+            u.artAt = tick + stat.again;
+            for (int i = 0; i < stat.alsoCount; i++) {
+                Spawn(record.unitStats[stat.also], u.side, -1, Inside(u.x + (i % 2 == 0 ? -400 : 400)), u.y);
+            }
+            for (int i = 0; i < units.Count; i++) {
+                Unit t = units[i];
+                if (t.Alive() && t.side == u.side && Squared(u.x, u.y, t.x, t.y) <= (long)stat.radius * stat.radius) {
+                    Spur(t, stat.rate, stat.other, tick + stat.lasts);
+                }
+            }
+            if (watched) {
+                events.Add(new BattleEvent(BattleEventKind.PULSE, -1, u.x, u.y, u.x, u.y, 0, stat.radius, stat.kind));
+            }
         }
 
         /// <summary>The other groups of an army, one behind the other.</summary>
@@ -805,7 +1040,7 @@ namespace Astra.Sim
             for (int k = 0; k < stat.crew.Count; k++) {
                 BattleRecord.CrewStat c = stat.crew[k];
                 BattleRecord.UnitStat who = record.unitStats[c.stat];
-                landed = landed || !who.flies;
+                landed = landed || !Winged(who);
                 for (int i = 0; i < c.count; i++) {
                     int place = before + i;
                     if (Flown(who)) {
@@ -888,30 +1123,44 @@ namespace Astra.Sim
             }
         }
 
-        /// <summary>Everybody on foot and on wheels goes to that building, or to that place, and only then looks around again.</summary>
+        /// <summary>Everybody on foot and on wheels goes to that building, or to that place, and only then looks around again. Since version 11 a detachment can be called alone, by its number.</summary>
         private bool Rally(Order o) {
-            if (tick < rallyAt || Outside(o.x, o.y)) {
+            int own = takingPart ? o.slot : 0;
+            if (own < 0 || own >= rallyAt.Length || tick < rallyAt[own] || Outside(o.x, o.y)) {
                 return false;
             }
             int goal = TargetAt(o.x, o.y);
             bool anybody = false;
             for (int i = 0; i < units.Count; i++) {
                 Unit u = units[i];
-                if (!u.Alive() || u.side != ATTACKER || (exact ? u.stat.plane : u.stat.flies)) {
+                if (!u.Alive() || u.side != ATTACKER || (exact ? u.stat.plane : u.stat.flies) || own > 0 && DetachmentOf(u) != own) {
                     continue;
                 }
                 anybody = true;
+                u.apart = own > 0;
                 u.runsUntil = record.rallyFor == 0 ? 0 : tick + (u.stat.ultra && record.ultraFor > 0 ? record.ultraFor : record.rallyFor) + record.rallyStays;
-                if (u.extra.rallyMends > 0) {
+                if (takingPart) {
+                    u.march = Ultra(u) ? record.ultraSpeed : record.rallySpeed;
+                    u.marchUntil = u.runsUntil;
+                }
+                if (takingPart && Ultra(u)) {
+                    Spur(u, record.ultraRate, record.ultraDamage, u.runsUntil);
+                }
+                if (u.extra.rallyMends > 0 && (u.apart || !takingPart)) {
                     MendSlowly(u, 1, u.extra.rallyMends, u.extra.rallyMendsFor);
                 }
                 Send(u, goal, o.x, o.y);
             }
             if (anybody) {
-                rallyAt = tick + record.rallyPause;
+                rallyAt[own] = tick + (own == 0 ? record.rallyPause : record.rallyPauses[own - 1]);
                 heard = new BattleEvent(BattleEventKind.RALLY, goal, o.x, o.y, o.x, o.y, 0, 0, "");
             }
             return anybody;
+        }
+
+        /// <summary>The detachment it came with, or 0. Whoever gets out of somebody else has none.</summary>
+        public int DetachmentOf(Unit u) {
+            return u.slot < 0 ? 0 : record.army[u.slot].detachment;
         }
 
         /// <summary>The building at that point, or -1.</summary>
@@ -921,7 +1170,7 @@ namespace Astra.Sim
             for (int i = 0; i < structures.Count; i++) {
                 Structure s = structures[i];
                 long d = ToStructure(x, y, s);
-                if (s.Alive() && s.stat.kind != "trap" && (d < best || (d == best && goal < 0))) {
+                if (s.Alive() && s.stat.kind != "trap" && !s.stat.spared && (d < best || (d == best && goal < 0))) {
                     best = d;
                     goal = i;
                 }
@@ -985,7 +1234,9 @@ namespace Astra.Sim
             u.y = y;
             u.hp = stat.hp;
             u.waveIn = stat.waveFirst * 100;
-            u.looksIn = exact ? Steps(LOOKS_MS) : 0;
+            u.looksIn = exact && !takingPart ? Steps(LOOKS_MS) : 0;
+            u.art = stat.art; // whoever defends does not wait for an order
+            u.artAt = stat.art == null ? 0 : tick + stat.art.waits;
             u.wardFull = tick + u.extra.wardEvery * u.extra.wardMost;
             if (u.extra.standardReach > 0) {
                 standards.Add(u);
@@ -1022,7 +1273,7 @@ namespace Astra.Sim
             if (u.waveIn > 0 || !u.Alive()) {
                 return;
             }
-            if (stat.waveReach > 0 && (u.targetKind != STRUCTURE || !structures[u.target].Alive() || ToStructure(u.x, u.y, structures[u.target]) > (long)stat.waveReach * stat.waveReach)) {
+            if (stat.waveReach > 0 && !CloseTo(u, (long)stat.waveReach * stat.waveReach)) {
                 return;
             }
             int room = stat.waveMost;
@@ -1062,6 +1313,14 @@ namespace Astra.Sim
                 units[units.Count - 1].from = u.id;
                 units[units.Count - 1].escorts = true;
             }
+        }
+
+        /// <summary>The building it goes for is that near; since version 11 for a defender whoever he goes for.</summary>
+        private bool CloseTo(Unit u, long squared) {
+            if (takingPart && u.side == GUARD) {
+                return u.targetKind == UNIT && Squared(u.x, u.y, units[u.target].x, units[u.target].y) <= squared;
+            }
+            return u.targetKind == STRUCTURE && structures[u.target].Alive() && ToStructure(u.x, u.y, structures[u.target]) <= squared;
         }
 
         /// <summary>How much whoever carries a standard, that close, makes of damage (true) or of cover for his own side.</summary>
@@ -1153,8 +1412,11 @@ namespace Astra.Sim
                     } else {
                         ActUnit(u);
                     }
-                    if (u.stat.wave > 0 && !Flown(u.stat)) {
+                    if (u.stat.wave > 0 && (!Flown(u.stat) || takingPart && u.side == GUARD)) { // a plane that attacks drops everybody at once
                         LetGo(u);
+                    }
+                    if (u.art != null && tick >= u.artAt) {
+                        Inspire(u);
                     }
                     u.moves = u.x != x || u.y != y;
                     if (!u.moves && u.extra.mends > 0) {
@@ -1188,6 +1450,11 @@ namespace Astra.Sim
                     return true;
                 }
             }
+            for (int i = 0; takingPart && i < structures.Count; i++) {
+                if (!structures[i].Alive() && Leave(structures[i], true)) {
+                    return true;
+                }
+            }
             return false;
         }
 
@@ -1198,7 +1465,7 @@ namespace Astra.Sim
             }
             for (int i = 0; i < units.Count; i++) {
                 Unit u = units[i];
-                if (u.Alive() && u.targetKind == UNIT && !u.stat.heals) {
+                if (u.Alive() && u.targetKind == UNIT && !u.stat.heals && !Breaking(u)) {
                     units[u.target].hunted += BlowOf(u, units[u.target]);
                 }
             }
@@ -1249,10 +1516,14 @@ namespace Astra.Sim
             return (int)Math.Abs(rng.Next() % of);
         }
 
-        /// <summary>Planes that have been away long enough can be sent again.</summary>
+        /// <summary>Planes that have been away long enough can be sent again. Since version 11 some of them are repaired until they are.</summary>
         private void ComeHome() {
             for (int i = 0; i < berths.Count; i++) {
                 Berth b = berths[i];
+                BattleRecord.UnitStat stat = record.unitStats[record.army[b.slot].stat];
+                if (takingPart && stat.extra != null && stat.extra.homeMends > 0) {
+                    b.hp = Math.Min(stat.hp, b.hp + Mending(stat.hp, stat.extra.homeMends, tick - b.since));
+                }
                 if (!b.back && tick >= b.ready) {
                     b.back = true;
                     armyLeft[b.slot]++;
@@ -1270,14 +1541,14 @@ namespace Astra.Sim
                 }
                 armyLeft[slot]--;
                 BattleRecord.UnitStat who = record.unitStats[record.army[slot].stat];
-                if (Flown(who)) {
+                if (ComesIn(who)) {
                     Launch(who, slot, m.x, m.y);
                 } else {
                     Spawn(who, ATTACKER, slot, Inside(m.x + (m.sent % 5 - 2) * 400), Inside(m.y + (m.sent / 5 % 3 - 1) * 400));
                 }
                 begun = true;
                 danger += who.danger;
-                landed = landed || !who.flies;
+                landed = landed || !Winged(who);
                 m.sent++;
             }
         }
@@ -1302,7 +1573,7 @@ namespace Astra.Sim
                     for (int s = 0; s < structures.Count; s++) {
                         Structure t = structures[s];
                         long away = ToStructure(a.x, a.y, t);
-                        if (!t.Alive() || t.stat.kind == "trap" || away > wide) {
+                        if (!t.Alive() || t.stat.kind == "trap" || t.stat.spared || away > wide) {
                             continue;
                         }
                         if (a.stat.kind == "damage") {
@@ -1319,7 +1590,7 @@ namespace Astra.Sim
                     for (int s = 0; s < structures.Count; s++) {
                         Structure t = structures[s];
                         bool trap = t.stat.kind == "trap";
-                        if (!t.Alive() || trap != disarms || ToStructure(a.x, a.y, t) > reach) {
+                        if (!t.Alive() || trap != disarms || t.stat.spared || ToStructure(a.x, a.y, t) > reach) {
                             continue;
                         }
                         if (trap && !t.sprung) {
@@ -1342,7 +1613,7 @@ namespace Astra.Sim
                     if (a.stat.kind == "mend" || a.stat.kind == "shelter" || a.stat.kind == "rush") {
                         Help(u, a.stat);
                     } else if (a.stat.kind == "turn") {
-                        if (u.side == GUARD && !u.stat.loyal && u.turnedUntil == 0) {
+                        if (u.side == GUARD && !Loyal(u) && u.turnedUntil == 0) {
                             Turn(u, a.stat.amount);
                         }
                     } else if (u.side == ATTACKER && a.stat.kind == "heal") {
@@ -1366,6 +1637,7 @@ namespace Astra.Sim
             Hit h = new Hit();
             h.side = ATTACKER;
             h.damage = a.stat.stings;
+            h.fire = takingPart;
             for (int i = 0; i < units.Count; i++) {
                 Unit u = units[i];
                 if (u.Alive() && u.side == GUARD && !u.stat.flies && Squared(a.x, a.y, u.x, u.y) <= (long)a.stat.radius * a.stat.radius) {
@@ -1384,12 +1656,33 @@ namespace Astra.Sim
             } else if (t.kind == "shelter") {
                 u.shelter = t.amount;
                 u.shelterUntil = tick + t.lasts;
+            } else if (takingPart) {
+                Spur(u, t.rate, t.other, tick + t.lasts);
+                if (t.amount > 0) {
+                    u.march = (u.stat.ultra && t.ultra > 0 ? t.ultra : u.stat.heavy ? t.low : t.amount) + u.extra.assault;
+                    u.marchUntil = tick + t.lasts;
+                }
             } else {
                 u.rush = (u.stat.ultra && t.ultra > 0 ? t.ultra : u.stat.heavy ? t.low : t.amount) * (100 + u.extra.assault) / 100;
                 u.rushRate = t.rate;
                 u.rushDamage = t.other;
                 u.rushUntil = tick + t.lasts;
             }
+        }
+
+        /// <summary>Since version 11: from now on it strikes harder and more often, whatever has driven it on before. Neither planes nor decoys do.</summary>
+        private static void Spur(Unit u, int rate, int damage, int until) {
+            if (u.stat.plane || u.stat.type == DECOY) {
+                return;
+            }
+            u.rushRate = rate;
+            u.rushDamage = damage;
+            u.rushUntil = until;
+        }
+
+        /// <summary>Nobody can make him change sides, or not yet.</summary>
+        private bool Loyal(Unit u) {
+            return u.stat.loyal || tick - u.born < u.stat.loyalFor;
         }
 
         /// <summary>So many of that side, the nearest first, fight for the other one from now on. Neither leaders nor those who heal do, and no planes.</summary>
@@ -1400,7 +1693,7 @@ namespace Astra.Sim
                 long nearest = (long)radius * radius + 1;
                 for (int k = 0; k < units.Count; k++) {
                     Unit u = units[k];
-                    if (u.Alive() && u.side == side && !u.stat.loyal && !u.stat.heals && !u.stat.flies && u.turnedUntil == 0 && Among(u.stat, only) && Squared(x, y, u.x, u.y) < nearest) {
+                    if (u.Alive() && u.side == side && !Loyal(u) && !u.stat.heals && !Winged(u.stat) && u.turnedUntil == 0 && Among(u.stat, only) && Squared(x, y, u.x, u.y) < nearest) {
                         nearest = Squared(x, y, u.x, u.y);
                         best = u;
                     }
@@ -1427,6 +1720,7 @@ namespace Astra.Sim
             u.turnedUntil = steps == 0 ? 0 : tick + steps;
             u.rallying = false;
             u.targetKind = NOTHING;
+            u.volley = 0;
             u.way = null;
             u.lost = false;
             if (watched) {
@@ -1548,7 +1842,7 @@ namespace Astra.Sim
 
         private void Betray(Drone d, BattleRecord.DirectiveStat o) {
             if (o.converts > 0) {
-                Convert(1 - d.stat.side, d.x, d.y, d.stat.radius, o.converts, o.only, 100 + o.converted, 100);
+                Convert(1 - d.stat.side, d.x, d.y, d.stat.radius, o.converts, o.only, 100 + o.converted, 0);
             }
         }
 
@@ -1574,7 +1868,7 @@ namespace Astra.Sim
                     }
                     if (o.turns == 0) {
                         Lease(u.auras, d);
-                    } else if (!u.stat.loyal && !u.stat.heals && !u.stat.flies && u.turnedUntil == 0) {
+                    } else if (!Loyal(u) && !u.stat.heals && !Winged(u.stat) && u.turnedUntil == 0) {
                         Turn(u, o.turns);
                         return; // one with each pulse, in older records
                     }
@@ -1606,9 +1900,9 @@ namespace Astra.Sim
                 case "general":
                     return u.general;
                 case "planes":
-                    return u.flies;
+                    return Winged(u);
                 case "ground":
-                    return !u.flies;
+                    return !Winged(u);
                 default:
                     return true;
             }
@@ -1644,13 +1938,20 @@ namespace Astra.Sim
 
         /// <summary>Munitions make some blows from afar count for more.</summary>
         private static bool Far(int x, int y, int toX, int toY) {
-            return Squared(x, y, toX, toY) >= (long)AFAR * AFAR;
+            return Beyond(AFAR, x, y, toX, toY);
+        }
+
+        private static bool Beyond(int reach, int x, int y, int toX, int toY) {
+            return Squared(x, y, toX, toY) >= (long)reach * reach;
         }
 
         // ------------------------------------------------------------------ structures
 
         private void ActStructure(Structure s) {
             if (!s.Alive()) {
+                if (takingPart) {
+                    Leave(s, false);
+                }
                 return;
             }
             if (s.stat.kind == "trap") {
@@ -1665,7 +1966,7 @@ namespace Astra.Sim
             if (exact) {
                 int pace = Math.Max(LEAST_SPEED, 100 + own.rate + foe.rate);
                 if (s.stat.guardMost > 0) {
-                    Waves(s, pace);
+                    Waves(s, tick < s.stalledUntil ? pace / 2 : pace);
                 }
                 if (s.stat.guards.Count > s.stat.endless) {
                     Once(s, pace);
@@ -1681,18 +1982,19 @@ namespace Astra.Sim
                 return;
             }
             int range = stat.range * Math.Max(LEAST_SPEED, 100 + own.reach + foe.reach) / 100;
+            bool stalled = tick < s.stalledUntil;
+            bool anew = exact && (stat.pulses || stat.threat > 0); // the time of the others runs on and on, whether there is anybody or not
             if (exact) {
-                bool anew = stat.pulses || stat.threat > 0; // the time of the others runs on and on, whether there is anybody or not
-                s.cooldown = anew ? Counted(s.cooldown, 100) : Waited(s.cooldown, 100);
+                s.cooldown = takingPart && (anew || s.stalledUntil > 0) ? s.cooldown - 100 : anew ? Counted(s.cooldown, 100) : Waited(s.cooldown, 100);
                 s.target = stat.threat > 0 ? Crowd(s, range) : NearestAttacker(s, stat.minRange, range);
                 if (stat.threat > 0 && !Awake(s)) {
                     return;
                 }
-                if (s.cooldown > 0) {
+                if (s.cooldown > (stalled ? -stat.period : 0)) { // below zero it has waited longer than it usually does, and that counts
                     return;
                 }
                 if (s.target < 0) {
-                    s.cooldown += anew ? 0 : stat.period;
+                    s.cooldown += anew ? 0 : stalled ? 2 * stat.period : stat.period;
                     return;
                 }
             } else {
@@ -1709,8 +2011,9 @@ namespace Astra.Sim
             }
             Unit t = units[s.target];
             bool far = Far(CentreX(s), CentreY(s), t.x, t.y);
-            s.cooldown += far ? stat.period * 100 / (100 + stat.farRate) : stat.period;
-            int power = own.damage + foe.damage + (far ? stat.farDamage : 0) + (stat.kind == "defence" ? Standard(GUARD, CentreX(s), CentreY(s), true) : 0);
+            int pause = !far ? stat.period : stat.farPeriod > 0 ? stat.farPeriod : stat.period * 100 / (100 + stat.farRate);
+            s.cooldown = takingPart && anew ? pause : s.cooldown + (stalled ? 2 * pause : pause);
+            int power = own.damage + foe.damage + (far ? stat.farDamage : 0) + (stat.longDamage > 0 && Beyond(stat.longReach, CentreX(s), CentreY(s), t.x, t.y) ? stat.longDamage : 0) + (stat.kind == "defence" ? Standard(GUARD, CentreX(s), CentreY(s), true) : 0);
             if (stat.surge > 0 && tick >= s.surgeAt) {
                 power += stat.surge;
                 s.surgeAt = tick + stat.surgeEvery;
@@ -1755,7 +2058,7 @@ namespace Astra.Sim
         private int Crowd(Structure s, int range) {
             int best = -1;
             long most = 0;
-            if (s.cooldown > 0) {
+            if (s.cooldown > (tick < s.stalledUntil ? -s.stat.period : 0)) {
                 return best; // nobody asks yet
             }
             for (int i = 0; i < foes; i++) {
@@ -1830,8 +2133,12 @@ namespace Astra.Sim
             if (watched) {
                 events.Add(new BattleEvent(BattleEventKind.SPRUNG, s.index, CentreX(s), CentreY(s), 0, 0, stat.flight, stat.splash, stat.type));
             }
-            if (caught) {
+            if (caught && d.hp == 0) { // it has some since version 11
                 Fell(d);
+            }
+            if (s.inside > 0 && record.unitStats[stat.guards[s.group].stat].intercepts) {
+                bool nearer = caught && (foe < 0 || Squared(CentreX(s), CentreY(s), d.x, d.y) < Squared(CentreX(s), CentreY(s), units[foe].x, units[foe].y));
+                Intercept(s, nearer ? DRONE : UNIT, nearer ? drones.IndexOf(d) : foe);
             }
             if (stat.damage > 0) { // whatever flies is meant for the one who came near, everything else goes off where it lies
                 bool missile = stat.flight > 0 && foe >= 0;
@@ -1863,6 +2170,19 @@ namespace Astra.Sim
             }
         }
 
+        /// <summary>Since version 11: all of them come at once, from the edge that is nearest to the one they are meant for, and see nobody else.</summary>
+        private void Intercept(Structure s, int kind, int target) {
+            int x = kind == DRONE ? drones[target].x : units[target].x;
+            int y = kind == DRONE ? drones[target].y : units[target].y;
+            int edge = record.gridSize * Grid.TILE - 1;
+            bool across = Math.Min(x, edge - x) < Math.Min(y, edge - y);
+            while (s.inside > 0) {
+                LetOut(s, across ? (x * 2 < edge ? 0 : edge) : x, across ? y : (y * 2 < edge ? 0 : edge));
+                units[units.Count - 1].targetKind = kind;
+                units[units.Count - 1].target = target;
+            }
+        }
+
         private void Mire(int x, int y, int radius, int percent, int until) {
             Patch p = new Patch();
             p.x = x;
@@ -1884,7 +2204,11 @@ namespace Astra.Sim
                 s.flared = false;
                 Wave(s, true);
             }
-            if (s.gate > 0 || NearestAttacker(s, 0, stat.guardRange) < 0) {
+            if (takingPart) {
+                Stream(s);
+                return;
+            }
+            if (s.gate > 0 || NearestAttacker(s, stat.guards[s.group], 0, stat.guardRange) < 0) {
                 return;
             }
             if (!s.roused) { // they have to arm themselves first
@@ -1896,31 +2220,70 @@ namespace Astra.Sim
             s.gate = stat.guardPeriod;
         }
 
-        private void Wave(Structure s, bool alarmed) {
+        /// <summary>Since version 11: a wave begins when somebody is near, and from then on it comes, whether he is still there or not: when its time is over, one in every step. Whoever finds no room comes
+        /// as soon as there is some, and only when nobody is owed any more the building looks around for the next wave.</summary>
+        private void Stream(Structure s) {
+            if (s.owed == 0 && NearestAttacker(s, s.stat.guards[s.group], 0, s.stat.guardRange) >= 0) {
+                s.owed = WaveOf(s);
+                s.gate = s.waves == 0 ? s.stat.guardFirst : s.stat.guardPeriod;
+                return;
+            }
+            if (s.owed == 0 || s.gate > 0 || RoomOf(s) <= 0) {
+                return;
+            }
+            Next(s, false);
+            s.owed--;
+            if (s.owed == 0) {
+                Companions(s, false);
+            }
+        }
+
+        /// <summary>How many the next wave has. Whoever is added to the first one is added once, even if a flare calls while it is under way.</summary>
+        private static int WaveOf(Structure s) {
+            return Math.Max(1, s.stat.guardWave) + (s.waves == 0 && s.owed == 0 ? s.stat.guardFirstMore : 0);
+        }
+
+        private int RoomOf(Structure s) {
             int room = s.stat.guardMost;
             for (int i = 0; i < units.Count; i++) {
                 room -= units[i].house == s.index && units[i].Alive() ? 1 : 0;
             }
+            return room;
+        }
+
+        private void Wave(Structure s, bool alarmed) {
+            int room = RoomOf(s);
             if (accompanied && room <= 0) { // nobody comes, so nobody comes along
                 return;
             }
-            for (int i = Math.Min(room, Math.Max(1, s.stat.guardWave) + (s.waves == 0 ? s.stat.guardFirstMore : 0)); i > 0; i--) {
-                ComeOut(s, s.stat.guards[s.group].stat, alarmed);
-                units[units.Count - 1].house = s.index;
-                s.inside--;
-                if (s.inside <= 0) { // and round again
-                    s.group = (s.group + 1) % s.stat.endless;
-                    while (s.stat.guards[s.group].along) {
-                        for (int k = s.stat.guards[s.group].count; k > 0; k--) {
-                            ComeOut(s, s.stat.guards[s.group].stat, alarmed);
-                        }
-                        s.group = (s.group + 1) % s.stat.endless;
-                    }
-                    s.inside = s.stat.guards[s.group].count;
-                }
+            for (int i = Math.Min(room, WaveOf(s)); i > 0; i--) {
+                Next(s, alarmed);
             }
-            for (int i = s.stat.waveCount + (s.waves == 0 ? s.stat.firstCount : 0) - 1; i >= 0; i--) {
-                ComeOut(s, i < s.stat.waveCount ? s.stat.waveStat : s.stat.firstStat, alarmed);
+            Companions(s, alarmed);
+        }
+
+        /// <summary>The next one of those who come again and again.</summary>
+        private void Next(Structure s, bool alarmed) {
+            ComeOut(s, s.stat.guards[s.group].stat, alarmed);
+            units[units.Count - 1].house = s.index;
+            s.inside--;
+            if (s.inside <= 0) { // and round again
+                s.group = (s.group + 1) % s.stat.endless;
+                while (s.stat.guards[s.group].along) {
+                    for (int k = s.stat.guards[s.group].count; k > 0; k--) {
+                        ComeOut(s, s.stat.guards[s.group].stat, alarmed);
+                    }
+                    s.group = (s.group + 1) % s.stat.endless;
+                }
+                s.inside = s.stat.guards[s.group].count;
+            }
+        }
+
+        /// <summary>Whoever comes along with a wave, once all of it is there.</summary>
+        private void Companions(Structure s, bool alarmed) {
+            int along = s.stat.waveCount + (s.waves % 2 == 1 ? s.stat.evenCount : 0); // the second one, the fourth and so on
+            for (int i = along + (s.waves == 0 ? s.stat.firstCount : 0) - 1; i >= 0; i--) {
+                ComeOut(s, i < along ? s.stat.waveStat : s.stat.firstStat, alarmed);
             }
             s.waves++;
         }
@@ -1929,11 +2292,11 @@ namespace Astra.Sim
         private void Once(Structure s, int pace) {
             for (int i = s.stat.endless; i < s.stat.guards.Count; i++) {
                 BattleRecord.GuardGroup g = s.stat.guards[i];
-                if (s.sent[i] >= g.count) {
+                if (s.sent[i] >= g.count || takingPart && g.role == "general" && tick < s.barredUntil) { // behind a barred door a general sees nobody, and his time stands still
                     continue;
                 }
                 if (!s.awake[i]) {
-                    if (NearestAttacker(s, 0, g.reach) < 0) {
+                    if (g.follows > 0 ? s.sent[i - g.follows] < s.stat.guards[i - g.follows].count : !g.ready && NearestAttacker(s, g, 0, g.reach) < 0) {
                         continue;
                     }
                     s.awake[i] = true;
@@ -1942,7 +2305,7 @@ namespace Astra.Sim
                         continue;
                     }
                 }
-                s.wait[i] = Counted(s.wait[i], pace);
+                s.wait[i] = Counted(s.wait[i], tick < s.stalledUntil && g.role == "" ? pace / 2 : pace);
                 if (s.wait[i] > 0 || tick < s.barredUntil) {
                     continue;
                 }
@@ -1958,7 +2321,7 @@ namespace Astra.Sim
         /// <summary>A defender steps out of a building, wherever there is a free cell beside it.</summary>
         private void ComeOut(Structure s, int stat, bool alarmed) {
             int door = AnyDoor(s);
-            Spawn(record.unitStats[stat], GUARD, -1, door < 0 ? CentreX(s) : grid.CentreX(door), door < 0 ? CentreY(s) : grid.CentreY(door));
+            Spawn(record.unitStats[stat], GUARD, -1, door < 0 ? CentreX(s) : grid.PointX(door), door < 0 ? CentreY(s) : grid.PointY(door));
             Unit u = units[units.Count - 1];
             u.hp = Math.Max(1, u.hp - (int)((long)u.hp * Near(s.auras, ATTACKER).weaken / 100));
             if (alarmed) {
@@ -1988,10 +2351,28 @@ namespace Astra.Sim
                     }
                 }
                 if (free == 0) {
-                    return -1;
+                    return takingPart ? Rim(s) : -1;
                 }
             }
             return found;
+        }
+
+        /// <summary>Since version 11: one of the outermost cells of a building, for whoever comes out of one that is built in on all sides.</summary>
+        private int Rim(Structure s) {
+            int side = Math.Max(1, s.stat.size - 1);
+            int at = Pick(doors, 4 * side);
+            int along = at % side;
+            int far = s.stat.size - 1;
+            int x = at < side ? along : at < 2 * side ? far : at < 3 * side ? far - along : 0;
+            int y = at < side ? 0 : at < 2 * side ? along : at < 3 * side ? far : far - along;
+            return (s.stat.y + y) * grid.size + s.stat.x + x;
+        }
+
+        /// <summary>There is a way from this cell to where he is, or beside the wall that he is above.</summary>
+        private bool Gets(int cell, Unit t) {
+            int goal = grid.CellAt(t.x, t.y);
+            int under = grid.WallOn(goal);
+            return grid.Together(cell, goal, false) || under >= 0 && Beside(structures[under], t.x, t.y, 1, cell, false) >= 0;
         }
 
         private void SendGuard(Structure s, int pace) {
@@ -2033,18 +2414,27 @@ namespace Astra.Sim
             }
         }
 
-        /// <summary>The free cell beside a building that is closest to that point; -1 if there is none.</summary>
+        /// <summary>The free cell beside a building that is closest to that point; -1 if there is none. Since version 11 it is farther away then.</summary>
         private int Door(Structure s, int px, int py) {
+            int door = Beside(s, px, py, 1, -1, false);
+            for (int ring = 2; takingPart && door < 0 && ring < grid.size; ring++) {
+                door = Beside(s, px, py, ring, -1, false);
+            }
+            return door;
+        }
+
+        /// <summary>The same among all cells up to so far away, but only where one gets from the last cell; from anywhere if it is -1.</summary>
+        private int Beside(Structure s, int px, int py, int ring, int from, bool broken) {
             int door = -1;
             long best = long.MaxValue;
-            for (int y = s.stat.y - 1; y <= s.stat.y + s.stat.size; y++) {
-                for (int x = s.stat.x - 1; x <= s.stat.x + s.stat.size; x++) {
+            for (int y = s.stat.y - ring; y < s.stat.y + s.stat.size + ring; y++) {
+                for (int x = s.stat.x - ring; x < s.stat.x + s.stat.size + ring; x++) {
                     if (!grid.Open(x, y)) {
                         continue;
                     }
                     int cell = y * grid.size + x;
                     long d = Squared(px, py, grid.CentreX(cell), grid.CentreY(cell));
-                    if (d < best) {
+                    if (d < best && (from < 0 || grid.Together(from, cell, broken))) {
                         best = d;
                         door = cell;
                     }
@@ -2060,11 +2450,17 @@ namespace Astra.Sim
             h.from = s.index;
             h.targetKind = UNIT;
             h.target = t.id;
-            h.damage = s.stat.damage;
-            h.power = power;
+            Load(h, s, power);
             h.follows = exact && !s.stat.pulses;
             h.near = s.stat.near;
             hits.Add(h);
+        }
+
+        private static void Load(Hit h, Structure s, int power) {
+            h.damage = s.stat.grown == 0 ? s.stat.damage : s.stat.bare;
+            h.grown = s.stat.grown;
+            h.power = power;
+            h.extra = s.shots;
         }
 
         /// <summary>Hits everybody around that point; around whoever it follows, if it follows one.</summary>
@@ -2077,8 +2473,7 @@ namespace Astra.Sim
             h.target = follows;
             h.x = x;
             h.y = y;
-            h.damage = s.stat.damage;
-            h.power = power;
+            Load(h, s, power);
             h.splash = s.stat.splash;
             h.aims = s.stat.aims;
             h.fades = exact && s.stat.threat == 0 && s.stat.kind != "trap"; // a missile and a mine strike everybody alike
@@ -2120,9 +2515,15 @@ namespace Astra.Sim
         }
 
         private int NearestAttacker(Structure s, int min, int max) {
+            return NearestAttacker(s, null, min, max);
+        }
+
+        /// <summary>With a group of guards the nearest one for whom they come out.</summary>
+        private int NearestAttacker(Structure s, BattleRecord.GuardGroup g, int min, int max) {
             if (exact && s.stat.farthest) {
                 return FarthestAttacker(s, min, max);
             }
+            string aims = g == null || g.aims == "" ? s.stat.aims : g.aims;
             long best = (long)max * max;
             long least = (long)min * min;
             bool trap = s.stat.kind == "trap";
@@ -2136,12 +2537,17 @@ namespace Astra.Sim
                     continue;
                 }
                 Unit u = units[foe[i]];
-                if (CanHit(s.stat.aims, u) && !(trap && u.stat.sneaks) && (!gun || InSight(s, u, d)) && (!exact || u.Alive())) { // whoever sneaks sets off no trap
+                if (CanHit(aims, u) && !(trap && u.stat.sneaks) && (takingPart && g != null ? Rouses(g, u) : !gun || InSight(s, u, d)) && (!exact || u.Alive())) { // whoever sneaks sets off no trap
                     best = d;
                     found = foe[i];
                 }
             }
             return found;
+        }
+
+        /// <summary>Since version 11: whoever comes down from the sky brings out nobody but Generals, and nobody gets up for whomever nothing can take aim at yet. Guns do not see everybody; guards do.</summary>
+        private bool Rouses(BattleRecord.GuardGroup g, Unit u) {
+            return tick >= u.born + u.extra.unseen && (!u.stat.unheard || g.role == "general");
         }
 
         private int FarthestAttacker(Structure s, int min, int max) {
@@ -2159,7 +2565,7 @@ namespace Astra.Sim
         }
 
         private static bool CanHit(string aims, Unit u) {
-            return aims == "all" || aims == "air" == u.stat.flies;
+            return !u.stat.intercepts && (aims == "all" || aims.Contains(u.stat.hovers ? "hover" : u.stat.flies ? "air" : "ground"));
         }
 
         // ------------------------------------------------------------------ units
@@ -2215,9 +2621,23 @@ namespace Astra.Sim
                 u.gone = true;
                 return;
             }
+            if (tick < u.thrownUntil) {
+                return;
+            }
+            if (u.stat.intercepts) {
+                Chase(u);
+                return;
+            }
             u.cooldown = Counted(u.cooldown, PaceOf(u));
+            if (u.stat.cannon != null) {
+                Fire(u);
+            }
             if (u.stat.plane && u.side == ATTACKER) {
                 Pilot(u);
+                return;
+            }
+            if (u.volley > 0) { // no call and nobody's fall ends a salvo
+                Blow(u, u.volleyKind, u.volleyAt, null);
                 return;
             }
             if (u.cooldown > 0 && !u.rallying) {
@@ -2240,7 +2660,7 @@ namespace Astra.Sim
                     return;
                 }
             }
-            if (Reaches(u)) {
+            if ((u.targetKind == PLACE || !Breaking(u)) && Reaches(u)) {
                 u.way = null;
                 if (u.targetKind == PLACE) {
                     Arrived(u);
@@ -2261,7 +2681,50 @@ namespace Astra.Sim
                 }
                 return;
             }
+            if (takingPart && !u.stat.flies) {
+                March(u, SpeedOf(u));
+                return;
+            }
             Walk(u, SpeedOf(u));
+        }
+
+        /// <summary>Since version 11: an interceptor flies after the one it was sent for until it is near enough for its only missile, and then home; if he has fallen before, it turns round at once.</summary>
+        private void Chase(Unit u) {
+            bool drone = u.targetKind == DRONE;
+            if (u.leavesAt > 0) {
+                return;
+            }
+            if (drone ? !drones[u.target].up : !units[u.target].Alive()) {
+                u.gone = true;
+                return;
+            }
+            int x = drone ? drones[u.target].x : units[u.target].x;
+            int y = drone ? drones[u.target].y : units[u.target].y;
+            long reach = u.stat.range + UNIT_REACH;
+            if (Squared(u.x, u.y, x, y) > reach * reach) {
+                MoveTowards(u, x, y, SpeedOf(u));
+                return;
+            }
+            Blow(u, u.targetKind, u.target, null);
+            u.leavesAt = tick + Steps(TURNS_MS);
+        }
+
+        /// <summary>Since version 11: what it fires beside its usual weapon has a clock of its own and reaches farther: it goes off between two other blows as well as on the way, at the wall that has
+        /// been chosen or at the target.</summary>
+        private void Fire(Unit u) {
+            u.cannonIn = Counted(u.cannonIn, 100);
+            int kind = Breaking(u) ? STRUCTURE : u.targetKind;
+            int target = Breaking(u) ? u.breaks - 1 : u.target;
+            long reach = u.stat.cannon.range + (kind == UNIT ? UNIT_REACH : 0);
+            if (u.cannonIn > 0 || kind != STRUCTURE && kind != UNIT) {
+                return;
+            }
+            Unit t = kind == UNIT ? units[target] : null;
+            long away = t == null ? ToStructure(u.x, u.y, structures[target]) : Squared(u.x, u.y, t.x, t.y);
+            if (away <= reach * reach && (t == null ? structures[target].Alive() : t.Alive() && t.side != u.side)) {
+                u.cannonIn = (int)Math.Max(100, Quicker(u, u.stat.cannon.period, away >= (long)AFAR * AFAR));
+                Blow(u, kind, target, u.stat.cannon);
+            }
         }
 
         /// <summary>Some look for defenders every now and then while they work on a building, and some always.</summary>
@@ -2299,14 +2762,33 @@ namespace Astra.Sim
             Unit t = units[target];
             u.targetKind = UNIT;
             u.target = target;
-            u.markX = t.x;
-            u.markY = t.y;
+            Mark(u, t);
             u.fought = false;
             u.way = null;
             u.lost = false;
             if (!u.stat.heals) {
                 t.hunted += BlowOf(u, t);
             }
+        }
+
+        private static void Mark(Unit u, Unit t) {
+            u.markX = t.x;
+            u.markY = t.y;
+            u.towardsX = t.x - u.x;
+            u.towardsY = t.y - u.y;
+        }
+
+        /// <summary>Since version 11: he is no longer where he was; whoever goes for him has to turn by 18 degrees or more to do it.</summary>
+        private static bool MovedOn(Unit u, Unit t) {
+            if (Squared(t.x, t.y, u.markX, u.markY) < (long)MOVED * MOVED) {
+                return false;
+            }
+            long ax = u.towardsX / 8; // small enough for the products
+            long ay = u.towardsY / 8;
+            long bx = (t.x - u.x) / 8;
+            long by = (t.y - u.y) / 8;
+            long dot = ax * bx + ay * by;
+            return dot < 0 || dot * dot * 400 < (ax * ax + ay * ay) * 361 * (bx * bx + by * by); // the cosine is less than 0.95
         }
 
         private bool Stands(Unit u) {
@@ -2317,10 +2799,10 @@ namespace Astra.Sim
             if (!t.Alive() || (t.side == u.side) != u.stat.heals) {
                 return false;
             }
-            if (u.side == GUARD && !u.stat.heals) {
-                return true; // defenders stay behind whom they have seen
+            if (u.side == GUARD && !u.stat.heals || Breaking(u)) {
+                return true; // defenders stay behind whom they have seen, and whoever is at a wall does not look where he goes
             }
-            if (u.stat.heals && t.hp >= t.stat.hp && tick % REPLAN_AFTER == 0 || Squared(t.x, t.y, u.markX, u.markY) >= (long)MOVED * MOVED) {
+            if (u.stat.heals && t.hp >= t.stat.hp && tick % REPLAN_AFTER == 0 || (takingPart && !u.stat.heals ? MovedOn(u, t) : Squared(t.x, t.y, u.markX, u.markY) >= (long)MOVED * MOVED)) {
                 return false;
             }
             long leash = (long)(RangeOf(u) + UNIT_REACH) * LEASH / 100;
@@ -2332,7 +2814,7 @@ namespace Astra.Sim
             if (u.stat.heals) {
                 Patient(u);
             } else if (u.side == GUARD) {
-                if (NearestUnit(u, ATTACKER, long.MaxValue)) {
+                if (takingPart && NearestUnit(u, ATTACKER, long.MaxValue, true) || NearestUnit(u, ATTACKER, long.MaxValue, false)) {
                     Aim(u, u.target);
                 }
             } else if (u.stat.rams && !u.rammed && BehindWalls(u)) {
@@ -2354,7 +2836,7 @@ namespace Astra.Sim
                 return -1;
             }
             int foe = NearestGuard(u, FAR, 0);
-            if (foe < 0 || u.targetKind == NOTHING) {
+            if (foe < 0 || u.targetKind != STRUCTURE) { // whoever cannot move looks again and again, also while he has somebody and no building stands any more
                 return foe;
             }
             long away = Squared(u.x, u.y, units[foe].x, units[foe].y) / (u.stat.prefer == "guards" ? 4 : 1);
@@ -2384,7 +2866,8 @@ namespace Astra.Sim
                 }
                 last = best;
                 before = found;
-                int[] way = grid.Path(grid.CellAt(u.x, u.y), CellOf(u, structures[found]), found, Grid.BREAKS, false, Stride(u, false));
+                int[] way = takingPart ? Seek(u, CellOf(u, structures[found]), structures[found])
+                        : grid.Path(grid.CellAt(u.x, u.y), CellOf(u, structures[found]), found, Grid.BREAKS, false, Stride(u, false));
                 for (int i = 0; way != null && i < way.Length; i++) {
                     if (grid.WallOn(way[i]) >= 0) {
                         u.targetKind = STRUCTURE;
@@ -2448,18 +2931,19 @@ namespace Astra.Sim
         }
 
         private bool Answers(Unit u, Unit by) {
-            return !u.stat.stolid && !u.stat.heals && !u.stat.plane && u.stat.damage > 0 && !u.rallying && CanHit(u.stat.aims, by);
+            return !u.stat.stolid && !u.stat.heals && !u.stat.plane && u.stat.damage > 0 && !u.rallying && CanHit(u.stat.aims, by) && !(u.stat.hovers && by.stat.hovers);
         }
 
         /// <summary>Nothing stands between two points but the building that is meant. The own people see through gates.</summary>
         private bool Sees(int fromX, int fromY, int toX, int toY, int goal, bool own) {
             int here = grid.CellAt(fromX, fromY);
+            int there = takingPart && goal < 0 ? grid.CellAt(toX, toY) : here; // since version 11 somebody can stand at the edge of a house
             int parts = Root(Squared(fromX, fromY, toX, toY)) / 250 + 1;
             for (int i = 1; i <= parts; i++) {
                 int cell = grid.CellAt(fromX + (int)((long)(toX - fromX) * i / parts), fromY + (int)((long)(toY - fromY) * i / parts));
                 int building = grid.BuildingOn(cell);
                 int wall = grid.WallOn(cell);
-                if (cell != here && (building >= 0 && building != goal || wall >= 0 && wall != goal && !(own && grid.GateOn(cell)))) {
+                if (cell != here && (building >= 0 && building != goal && cell != there || wall >= 0 && wall != goal && !(own && grid.GateOn(cell)))) {
                     return false;
                 }
             }
@@ -2493,9 +2977,13 @@ namespace Astra.Sim
                 return;
             }
             Structure s = structures[u.target];
-            long reach = u.stat.bombs > 0 ? BOMBS_FROM : RangeOf(u);
+            long reach = u.stat.bombs == 0 ? RangeOf(u) : takingPart && u.stat.bombsFrom > 0 ? u.stat.bombsFrom : BOMBS_FROM;
             bool there = u.stat.bombs > 0 ? Squared(u.x, u.y, CentreX(s), CentreY(s)) <= reach * reach : ToStructure(u.x, u.y, s) <= reach * reach;
             if (!there || (u.cooldown > 0 && u.stat.lets < 0)) {
+                if (u.stat.strip > 0 && Squared(u.x, u.y, CentreX(s), CentreY(s)) <= (long)speed * speed) { // back too early: once more past it
+                    Head(u, CentreX(s), CentreY(s), u.stat.strafe);
+                    u.past = true;
+                }
                 MoveTowards(u, CentreX(s), CentreY(s), speed);
                 return;
             }
@@ -2571,8 +3059,9 @@ namespace Astra.Sim
             CastNext(record.landingCast, x, y);
             for (int i = Math.Min(room, u.stat.wave) - 1; i >= 0; i--) {
                 Spawn(who, u.side, -1, Inside(x + (i % 3 - 1) * 250), Inside(y + (i / 3 % 3 - 1) * 250));
+                units[units.Count - 1].borne = takingPart ? Near(u.auras, GUARD).damage : 0;
             }
-            landed = true;
+            landed = landed || !who.unheard;
             u.readyAt = tick + (u.stat.waveEvery + 99) / 100;
         }
 
@@ -2585,6 +3074,7 @@ namespace Astra.Sim
             Berth b = new Berth();
             b.slot = u.slot;
             b.hp = u.hp;
+            b.since = tick;
             b.ready = Math.Max(tick + Steps(LANDS_MS), u.readyAt);
             berths.Add(b);
         }
@@ -2612,49 +3102,87 @@ namespace Astra.Sim
             return tick < u.boostUntil ? u.boost : 0;
         }
 
-        /// <summary>How often it strikes, in percent.</summary>
+        /// <summary>How often it strikes, in percent. Since version 11 the time between two blows is what changes: see pause.</summary>
         private int PaceOf(Unit u) {
+            if (takingPart) {
+                return 100;
+            }
             int driven = Rallied(u) || tick < u.boostUntil || tick < u.rushUntil ? u.extra.ralliedRate : 0;
             driven += (Ultra(u) ? record.ultraRate : 0) + (tick < u.rushUntil ? u.rushRate : 0) + (tick < u.lastUntil ? u.extra.lastRate : 0) + (!exact || tick < u.alarmUntil ? u.alarmRate : 0);
             int pace = Math.Max(LEAST_SPEED, 100 + HasteOf(u) + Near(u.auras, ATTACKER).rate + Near(u.auras, GUARD).rate + driven);
             return u.turnedPace == 0 ? pace : pace * 100 / u.turnedPace;
         }
 
+        /// <summary>Since version 11: what is left of so much time between two blows. What has been learned and what begins in the battle is one sum.</summary>
+        private long Quicker(Unit u, int period, bool far) {
+            int off = Near(u.auras, ATTACKER).rate + Near(u.auras, GUARD).rate + (far ? u.extra.farRate : 0) + (tick < u.marchUntil ? u.extra.ralliedRate : 0) + (tick < u.lastUntil ? u.extra.lastRate : 0);
+            return By(period, -u.stat.quicker - 10 * off);
+        }
+
+        /// <summary>Since version 11: the time from this blow to the next one. A tactic, an alarm and a change of sides each take or add their part of what the sum has left.</summary>
+        private int Pause(Unit u, int period, bool far) {
+            long time = By(Quicker(u, period, far), tick < u.rushUntil && u.rushRate > 0 ? 10 * u.rushRate - 1000 : 0);
+            return (int)Math.Max(100, By(By(time, tick < u.alarmUntil ? -10 * u.alarmRate : 0), 10 * u.turnedPace));
+        }
+
         private int SpeedOf(Unit u) {
             BattleRecord.DirectiveStat a = Near(u.auras, ATTACKER);
             BattleRecord.DirectiveStat b = Near(u.auras, GUARD);
+            if (takingPart) {
+                return StrideOf(u, a, b);
+            }
             int percent = 100 + HasteOf(u) + (Runs(u) ? Ultra(u) ? record.ultraSpeed : record.rallySpeed : 0) + (tick < u.rushUntil ? u.rush : 0) + (tick < u.born + u.extra.dashFor ? u.extra.dash : 0)
                     + (tick < u.dashUntil ? u.extra.starDash : 0) + (!exact || tick < u.alarmUntil ? u.alarmSpeed : 0);
             if (u.stat.steady || a.steady || b.steady) {
                 percent += Math.Max(0, a.speed) + Math.Max(0, b.speed);
             } else {
-                percent += a.speed + b.speed - Mired(u) - (tick < u.slowedUntil ? u.slowed : 0);
+                percent += a.speed + b.speed - (int)(100 - Mired(u) / (ALL / 100)) - Held(u);
             }
             return u.stat.speed * Math.Max(LEAST_SPEED, percent) / 100;
         }
 
-        /// <summary>By how many percent the ground holds it back.</summary>
-        private int Mired(Unit u) {
-            int worst = 0;
+        /// <summary>Since version 11: whatever changes its pace multiplies it; only what holds it back by hits is added up first. Nobody is slower than a tenth of a tile a second.</summary>
+        private int StrideOf(Unit u, BattleRecord.DirectiveStat a, BattleRecord.DirectiveStat b) {
+            bool steady = u.stat.steady || a.steady || b.steady;
+            long pace = By(steady ? ALL : Mired(u), tick < u.marchUntil ? 10 * u.march : 0);
+            pace = By(By(pace, tick < u.born + u.extra.dashFor ? 10 * u.extra.dash : 0), tick < u.dashUntil ? 10 * u.extra.starDash : 0);
+            pace = By(By(pace, tick < u.alarmUntil ? 10 * u.alarmSpeed : 0), 10 * (steady ? Math.Max(0, a.speed) + Math.Max(0, b.speed) : a.speed + b.speed));
+            pace = By(pace, steady ? 0 : -10 * Held(u));
+            return (int)Math.Max(record.tickMs / 10, u.stat.speed * pace / ALL);
+        }
+
+        /// <summary>By how many percent the blows it has taken hold it back.</summary>
+        private int Held(Unit u) {
+            return (tick < u.slowedUntil ? u.slowed : 0) + (tick < u.dazedUntil ? u.dazed : 0) + (tick < u.pinnedUntil ? u.pinnedSpeed : 0);
+        }
+
+        /// <summary>What the ground leaves of its pace, in millionths: up to version 10 only the worst that holds it back there counts, and since then everything does.</summary>
+        private long Mired(Unit u) {
+            long left = ALL;
             for (int i = 0; i < patches.Count; i++) {
                 Patch p = patches[i];
-                if (u.side == ATTACKER && !u.stat.flies && p.percent > worst && Squared(p.x, p.y, u.x, u.y) <= (long)p.radius * p.radius) {
-                    worst = p.percent;
+                if (u.side == ATTACKER && !u.stat.flies && Squared(p.x, p.y, u.x, u.y) <= (long)p.radius * p.radius) {
+                    left = takingPart ? By(left, -10 * p.percent) : Math.Min(left, By(ALL, -10 * p.percent));
                 }
             }
             for (int i = 0; i < holders.Count; i++) {
                 Structure s = holders[i];
-                if (u.side == ATTACKER && !u.stat.flies && s.stat.holds > worst && s.Alive() && tick >= s.lockedUntil && Squared(CentreX(s), CentreY(s), u.x, u.y) <= (long)s.stat.holdReach * s.stat.holdReach) {
-                    worst = s.stat.holds;
+                if (u.side == ATTACKER && !u.stat.flies && s.Alive() && tick >= s.lockedUntil && Squared(CentreX(s), CentreY(s), u.x, u.y) <= (long)s.stat.holdReach * s.stat.holdReach) {
+                    left = takingPart ? By(left, -10 * s.stat.holds) : Math.Min(left, By(ALL, -10 * s.stat.holds));
                 }
             }
-            return worst;
+            return left;
         }
 
         private int RangeOf(Unit u) {
-            int own = u.stat.gunRange > 0 && u.targetKind == UNIT ? u.stat.gunRange : u.stat.range;
+            return RangeOf(u, u.targetKind);
+        }
+
+        /// <summary>From how far away it strikes somebody or something of that kind.</summary>
+        private int RangeOf(Unit u, int kind) {
+            int own = u.stat.gunRange > 0 && kind == UNIT ? u.stat.gunRange : u.stat.rockets != null && kind == STRUCTURE ? u.stat.rockets.range : u.stat.range;
             int range = own * Math.Max(LEAST_SPEED, 100 + Near(u.auras, ATTACKER).reach + Near(u.auras, GUARD).reach + (Rallied(u) ? u.extra.ralliedReach : 0)) / 100;
-            range = Math.Max(UNIT_REACH, range + Near(u.auras, ATTACKER).tiles + Near(u.auras, GUARD).tiles + (Rallied(u) || Runs(u) ? u.extra.ralliedTiles : 0));
+            range = Math.Max(UNIT_REACH, range + Near(u.auras, ATTACKER).tiles + Near(u.auras, GUARD).tiles + ((Rallied(u) || Runs(u)) && (u.apart || !takingPart) ? u.extra.ralliedTiles : 0));
             int cap = Near(u.auras, GUARD).cap;
             return cap > 0 ? Math.Min(range, cap) : range;
         }
@@ -2702,13 +3230,13 @@ namespace Astra.Sim
                 return;
             }
             if (u.side == GUARD) {
-                NearestUnit(u, ATTACKER, long.MaxValue);
+                NearestUnit(u, ATTACKER, long.MaxValue, false);
                 return;
             }
             if (u.stat.seeks != 0 && NearestStructure(u, "", u.stat.seeks)) {
                 return;
             }
-            if (u.stat.prefer == "any" && tick >= u.shuns && NearestUnit(u, GUARD, (long)GUARD_NOTICE * GUARD_NOTICE)) {
+            if (u.stat.prefer == "any" && tick >= u.shuns && NearestUnit(u, GUARD, (long)GUARD_NOTICE * GUARD_NOTICE, false)) {
                 return;
             }
             if (u.stat.prefer != "any" && NearestStructure(u, u.stat.prefer, 0)) {
@@ -2736,7 +3264,8 @@ namespace Astra.Sim
             }
         }
 
-        private bool NearestUnit(Unit u, int side, long within) {
+        /// <summary>With sure only somebody it can strike from where it is, or to whom there is a way.</summary>
+        private bool NearestUnit(Unit u, int side, long within, bool sure) {
             long best = within;
             bool found = false;
             for (int i = 0; i < units.Count; i++) {
@@ -2745,7 +3274,7 @@ namespace Astra.Sim
                     continue;
                 }
                 long d = Squared(u.x, u.y, t.x, t.y);
-                if (d < best) {
+                if (d < best && (!sure || Meets(u, t, d))) {
                     best = d;
                     found = true;
                     u.targetKind = UNIT;
@@ -2753,6 +3282,11 @@ namespace Astra.Sim
                 }
             }
             return found;
+        }
+
+        private bool Meets(Unit u, Unit t, long squared) {
+            long reach = RangeOf(u) + UNIT_REACH;
+            return u.stat.flies || Gets(grid.CellAt(u.x, u.y), t) || squared <= reach * reach && SeesHim(u, t);
         }
 
         /// <summary>Of that kind and with one of these traits, if anything is said about them.</summary>
@@ -2776,19 +3310,29 @@ namespace Astra.Sim
         }
 
         private bool Reaches(Unit u) {
-            long reach = RangeOf(u);
             if (u.targetKind == STRUCTURE) {
-                Structure s = structures[u.target];
-                return ToStructure(u.x, u.y, s) <= reach * reach && (!exact || !u.stat.sighted || Sees(u.x, u.y, NearestX(u.x, u.y, s), NearestY(u.x, u.y, s), u.target, u.side == GUARD));
+                return Touches(u, u.x, u.y, structures[u.target]);
             }
+            long reach = RangeOf(u);
             if (u.targetKind == PLACE) {
-                reach = u.stat.heals ? Math.Max(NEAR, reach) : NEAR;
+                reach = u.stat.heals && (u.stat.brings == 0 || u.rallying) ? Math.Max(NEAR, reach) : NEAR; // whoever brings others flies all the way
                 return Squared(u.x, u.y, u.goalX, u.goalY) <= reach * reach;
             }
             Unit t = units[u.target];
             int hide = u.side == GUARD ? Near(t.auras, ATTACKER).hide : 0;
             reach = (hide > 0 ? Math.Min(reach, hide) : reach) + UNIT_REACH;
-            return Squared(u.x, u.y, t.x, t.y) <= reach * reach && (!exact || !u.stat.sighted || Sees(u.x, u.y, t.x, t.y, -1, u.side == GUARD));
+            return Squared(u.x, u.y, t.x, t.y) <= reach * reach && SeesHim(u, t);
+        }
+
+        /// <summary>From this point it could strike that building.</summary>
+        private bool Touches(Unit u, int x, int y, Structure s) {
+            long reach = RangeOf(u, STRUCTURE);
+            return ToStructure(x, y, s) <= reach * reach && (!exact || !u.stat.sighted || Sees(x, y, NearestX(x, y, s), NearestY(x, y, s), s.index, u.side == GUARD));
+        }
+
+        /// <summary>Since version 11 nothing hides whoever flies above it all.</summary>
+        private bool SeesHim(Unit u, Unit t) {
+            return !exact || !u.stat.sighted || takingPart && t.stat.flies || Sees(u.x, u.y, t.x, t.y, -1, u.side == GUARD);
         }
 
         private void Strike(Unit u, int kind, int target) {
@@ -2798,43 +3342,82 @@ namespace Astra.Sim
             if (u.stat.heals && units[target].hp >= units[target].stat.hp) {
                 return;
             }
+            Blow(u, kind, target, kind == STRUCTURE ? u.stat.rockets : null);
+        }
+
+        /// <summary>One blow with its usual weapon, or with this one.</summary>
+        private void Blow(Unit u, int kind, int target, BattleRecord.WeaponStat arm) {
             bool falls = exact && u.stat.bombs > 0; // straight down
-            int toX = falls ? u.x : kind == STRUCTURE ? NearestX(u.x, u.y, structures[target]) : units[target].x;
-            int toY = falls ? u.y : kind == STRUCTURE ? NearestY(u.x, u.y, structures[target]) : units[target].y;
+            int toX = falls ? u.x : kind == DRONE ? drones[target].x : kind == STRUCTURE ? NearestX(u.x, u.y, structures[target]) : units[target].x;
+            int toY = falls ? u.y : kind == DRONE ? drones[target].y : kind == STRUCTURE ? NearestY(u.x, u.y, structures[target]) : units[target].y;
             bool far = Far(u.x, u.y, toX, toY);
-            int more = Math.Min(MOST_FURY, (tick - u.born) / record.furyTicks * u.extra.fury) / 10 + (far ? u.extra.farDamage : 0) + (Rallied(u) ? u.extra.ralliedDamage : 0)
+            int more = Math.Min(MOST_FURY, (tick - u.born) / record.furyTicks * u.extra.fury) / 10 + (far ? u.extra.farDamage : 0) + (Rallied(u) ? u.extra.ralliedDamage + (u.apart ? u.extra.apartDamage : 0) : 0)
                     + (kind == UNIT && !units[target].stat.flies ? u.extra.hunts : 0)
-                    + (Ultra(u) ? record.ultraDamage : 0) + (tick < u.lastUntil ? u.extra.lastDamage : 0) + u.starred + (u.grudge + u.prize + Pack(u)) / 10 + Standard(u.side, u.x, u.y, true);
+                    + (u.extra.longDamage > 0 && Beyond(u.extra.longReach, u.x, u.y, toX, toY) ? u.extra.longDamage : 0) + u.starred + Standard(u.side, u.x, u.y, true)
+                    + (takingPart ? 0 : (Ultra(u) ? record.ultraDamage : 0) + (tick < u.lastUntil ? u.extra.lastDamage : 0) + (u.grudge + u.prize + Pack(u)) / 10);
             bool gun = exact && u.stat.gunRange > 0 && kind == UNIT;
-            int period = gun ? u.stat.gunPeriod : u.stat.period;
-            u.cooldown += Math.Max(far ? period * 100 / (100 + u.extra.farRate) : period, Near(u.auras, GUARD).least * PaceOf(u) / 100);
+            bool beside = arm != null && arm == u.stat.cannon; // it has a clock of its own
+            int period = arm != null ? arm.period : gun ? u.stat.gunPeriod : u.stat.quicker == 0 ? u.stat.period : u.stat.beat;
+            int least = Near(u.auras, GUARD).least * PaceOf(u) / 100;
+            u.cooldown += beside || u.volley > 0 ? 0 : Math.Max(takingPart ? Pause(u, period, far) : far ? period * 100 / (100 + u.extra.farRate) : period, least);
             Hit h = new Hit();
-            h.due = tick + (gun ? 1 : u.stat.flight);
+            h.due = tick + (arm != null ? arm.flight : gun ? Math.Max(1, u.stat.gunFlight) : u.stat.flight);
             h.side = u.side;
             h.source = u.id;
+            h.by = u.stat;
             h.targetKind = kind;
             h.target = target;
-            h.damage = u.stat.heals ? -(int)((long)u.stat.damage * (100 + more) / 100) : u.stat.damage;
-            h.power = Near(u.auras, ATTACKER).damage + Near(u.auras, GUARD).damage + more + (tick < u.rushUntil ? u.rushDamage : 0) + (u.turnedDamage == 0 ? 0 : u.turnedDamage - 100);
+            bool ram = takingPart && u.stat.rams;
+            bool charges = ram && kind == STRUCTURE && structures[target].stat.kind == "wall";
+            int blow = arm != null ? arm.damage : charges && u.stat.charge > 0 ? u.stat.charge : u.stat.grown == 0 ? u.stat.damage : u.stat.bare;
+            h.damage = u.stat.heals ? -(int)((long)blow * Math.Max(10 * LEAST_BLOW, 1000 + u.stat.grown + 10 * more) / 1000) : blow;
+            h.grown = u.stat.grown;
+            h.power = Near(u.auras, ATTACKER).damage + Near(u.auras, GUARD).damage + u.borne + more + (takingPart || tick >= u.rushUntil ? 0 : u.rushDamage) + (u.turnedDamage == 0 ? 0 : u.turnedDamage - 100);
             h.extra = u.extra;
             h.x = toX;
             h.y = toY;
-            h.marks = u.stat.marks;
+            h.marks = takingPart ? 10 * u.stat.marks + u.stat.markTenths : u.stat.marks;
             h.bonusKind = u.stat.bonusKind;
             h.bonusPercent = u.stat.bonusPercent;
-            h.against = u.stat.against;
-            if (u.stat.splash > 0) {
-                h.splash = u.stat.splash;
+            h.against = ram && u.rammed ? NOTHING_MORE : arm != null && !beside ? arm.against : u.stat.against; // whoever has opened one wall has to work on the next one like everybody else
+            h.favoured = takingPart && tick < u.lastUntil ? u.extra.lastDamage : 0;
+            h.beside = beside;
+            h.rocket = arm != null && !beside;
+            int splash = arm != null ? arm.splash : u.stat.cone || u.stat.strip > 0 ? 0 : u.stat.splash;
+            if (splash > 0) {
+                h.splash = splash;
                 h.targetKind = NOTHING;
+            }
+            if (takingPart && splash > 0 && !falls && h.marks == 0 && kind != DRONE) {
+                Place(u, h, kind, target);
+                if (u.stat.volley > 0 && !beside) {
+                    Volley(u, h, kind, target);
+                    toX = h.x;
+                    toY = h.y;
+                }
+            }
+            if (u.stat.strip > 0) { // it goes the way the plane flies
+                Place(u, h, kind, target);
+                h.coneX = h.x - u.x;
+                h.coneY = h.y - u.y;
+                h.x = u.x;
+                h.y = u.y;
             }
             if (exact) {
                 h.mainKind = kind;
                 h.main = target;
                 h.aims = u.stat.heals ? "all" : u.stat.aims;
-                h.halves = true;
-                h.fades = u.stat.lobs;
-                h.power -= Dulled(u);
-                u.fought = true;
+                bool shells = u.stat.bombards || falls;
+                h.halves = !takingPart || shells;
+                h.fades = takingPart ? h.marks == 0 : u.stat.lobs;
+                h.alone = takingPart && !shells && h.marks == 0;
+                h.power -= takingPart ? 0 : Dulled(u);
+                h.times = takingPart ? Times(u) : ALL;
+                u.fought |= !beside;
+                if (charges && !u.rammed && u.stat.chargeReach > 0) {
+                    hits.Add(h);
+                    h = Spread(h, u.stat);
+                }
                 u.rammed = u.rammed || kind == STRUCTURE && structures[target].stat.kind == "wall";
                 if (u.stat.heals) { // and then it looks who else needs it
                     u.targetKind = NOTHING;
@@ -2842,8 +3425,71 @@ namespace Astra.Sim
             }
             hits.Add(h);
             if (watched) {
-                events.Add(new BattleEvent(BattleEventKind.STRIKE, u.id, u.x, u.y, toX, toY, u.stat.flight, 0, u.stat.type));
+                events.Add(new BattleEvent(BattleEventKind.STRIKE, u.id, u.x, u.y, toX, toY, h.due - tick, arm != null ? arm.splash : 0, arm != null ? arm.type : u.stat.type));
             }
+        }
+
+        /// <summary>Since version 11: a blow that bursts comes down in the middle of a house, and a shell for somebody who stands too near comes down behind him.</summary>
+        private void Place(Unit u, Hit h, int kind, int target) {
+            h.x = kind == STRUCTURE ? CentreX(structures[target]) : units[target].x;
+            h.y = kind == STRUCTURE ? CentreY(structures[target]) : units[target].y;
+            int far = Root(Squared(u.x, u.y, h.x, h.y));
+            if (far > 0 && far < u.stat.minRange) {
+                h.x += (int)((long)(h.x - u.x) * u.stat.minRange / far);
+                h.y += (int)((long)(h.y - u.y) * u.stat.minRange / far);
+            }
+        }
+
+        /// <summary>Since version 11: one of the rockets of a salvo. In every step one leaves, for less than a step lies between two of them, and the time to the next salvo begins with the first.
+        /// All of them go where that one goes, whoever has moved since, and come down around there.</summary>
+        private static void Volley(Unit u, Hit h, int kind, int target) {
+            if (u.volley == 0) {
+                u.volley = u.stat.volley;
+                u.volleyKind = kind;
+                u.volleyAt = target;
+                u.volleyX = h.x;
+                u.volleyY = h.y;
+            }
+            int i = (u.stat.volley - u.volley) % (PATTERN.Length / 2) * 2;
+            h.x = u.volleyX + PATTERN[i] * u.stat.volleyWide / WHOLE;
+            h.y = u.volleyY + PATTERN[i + 1] * u.stat.volleyWide / WHOLE;
+            u.volley--;
+        }
+
+        /// <summary>The first charge on a wall goes on: after the wall itself it gets to everything around it, or to all walls there.</summary>
+        private static Hit Spread(Hit h, BattleRecord.UnitStat stat) {
+            Hit wide = new Hit();
+            wide.due = h.due;
+            wide.side = h.side;
+            wide.source = h.source;
+            wide.by = h.by;
+            wide.targetKind = NOTHING;
+            wide.x = h.x;
+            wide.y = h.y;
+            wide.damage = h.damage;
+            wide.grown = h.grown;
+            wide.power = h.power;
+            wide.times = h.times;
+            wide.against = h.against;
+            wide.favoured = h.favoured;
+            wide.extra = h.extra;
+            wide.pricked = true;
+            wide.aims = h.aims;
+            wide.splash = stat.chargeReach;
+            wide.walls = !stat.chargeAll;
+            return wide;
+        }
+
+        /// <summary>Since version 11: what multiplies its blows, whatever the sum of all percentages says.</summary>
+        private long Times(Unit u) {
+            long times = By(By(ALL, tick < u.rushUntil ? 10 * u.rushDamage : 0), 10 * u.extra.harder);
+            times = By(times, -10 * Dulled(u));
+            return By(By(By(times, Pack(u)), u.prize), u.grudge);
+        }
+
+        /// <summary>So many tenths of a percent more, or less.</summary>
+        private static long By(long times, int tenths) {
+            return tenths == 0 ? times : times * Math.Max(0, 1000 + tenths) / 1000;
         }
 
         /// <summary>By how many percent the irons it stands on make its blows weaker.</summary>
@@ -2877,7 +3523,7 @@ namespace Astra.Sim
             if (record.wallMost == 0 || slips) {
                 return 0;
             }
-            int weighs = u.stat.range > AT_HAND ? record.wallRanged : record.wallMelee;
+            int weighs = (takingPart ? !u.stat.sighted : u.stat.range > AT_HAND) ? record.wallRanged : record.wallMelee;
             return u.stat.rams ? Grid.RAM : Math.Max(Grid.RAM + 1, u.stat.speed * 1000 / record.tickMs * weighs * weighs);
         }
 
@@ -2964,8 +3610,7 @@ namespace Astra.Sim
             while (speed > 0) {
                 if (u.wayAt >= u.way.Length) {
                     if (u.targetKind == UNIT) { // same cell or the target moved on: close in directly
-                        Unit t = units[u.target];
-                        MoveTowards(u, t.x, t.y, speed);
+                        MoveTowards(u, units[u.target].x, units[u.target].y, speed);
                     } else if (u.targetKind == PLACE) {
                         MoveTowards(u, u.goalX, u.goalY, speed);
                     }
@@ -2993,6 +3638,197 @@ namespace Astra.Sim
                     }
                 }
             }
+        }
+
+        /// <summary>Since version 11: it goes for the wall on its way, and for nothing else until that or its target has fallen.</summary>
+        private bool Breaking(Unit u) {
+            return takingPart && u.way != null && u.breaks > 0;
+        }
+
+        /// <summary>Since version 11: straight from one point of its way to the next; what is left of a step at a point is lost. The first wall on the way is what it goes for: it stops as soon as that is
+        /// within reach.</summary>
+        private void March(Unit u, int speed) {
+            if (u.lost) {
+                if (u.wayRevision == gridRevision && tick - u.wayTick < Steps(RESTS_MS)) {
+                    return;
+                }
+                u.lost = false;
+                if (u.side == GUARD) { // perhaps there is somebody else by now
+                    u.targetKind = NOTHING;
+                    return;
+                }
+            }
+            if (Breaking(u) && Touches(u, u.x, u.y, structures[u.breaks - 1])) {
+                Strike(u, STRUCTURE, u.breaks - 1);
+                return;
+            }
+            Unit t = u.targetKind == UNIT ? units[u.target] : null;
+            if (u.way != null && t != null && u.side == GUARD && MovedOn(u, t)) {
+                u.way = null;
+            }
+            while (u.way != null && u.wayAt < u.way.Length && u.x == u.way[u.wayAt] && u.y == u.way[u.wayAt + 1]) {
+                u.wayAt += 2;
+            }
+            if (u.way != null && u.wayAt < u.way.Length) {
+                MoveTowards(u, u.way[u.wayAt], u.way[u.wayAt + 1], speed);
+            } else if (u.way != null && t != null && u.breaks == 0 && Free(u.x, u.y, t.x, t.y, true)) { // he is a little farther by now
+                MoveTowards(u, t.x, t.y, speed);
+            } else {
+                Plan(u);
+            }
+        }
+
+        /// <summary>The cells of a way for it from where it stands to that cell, or to that building: any cell of it, or whoever strikes from afar the first one from which the building is within reach.</summary>
+        private int[] Seek(Unit u, int goal, Structure s) {
+            bool house = s != null && s.Counts();
+            int manner = u.side == GUARD ? Grid.GATES : u.stat.sneaks ? Grid.SLIPS : Grid.BREAKS;
+            return grid.Over(grid.CellAt(u.x, u.y), goal, house ? s.index : -1, house ? s.stat : null, house && !u.stat.sighted ? RangeOf(u, STRUCTURE) : 0, manner, Stride(u, u.side == GUARD), u.stat.wide);
+        }
+
+        /// <summary>It finds a way, and goes with the next step. Whoever heals breaks no wall for somebody: then it looks for somebody else.</summary>
+        private void Plan(Unit u) {
+            Structure s = u.targetKind == STRUCTURE ? structures[u.target] : null;
+            int here = grid.CellAt(u.x, u.y);
+            int endX = u.goalX;
+            int endY = u.goalY;
+            if (u.targetKind == UNIT) {
+                Unit t = units[u.target];
+                int below = Below(u, here, grid.CellAt(t.x, t.y));
+                endX = below < 0 ? t.x : grid.CentreX(below);
+                endY = below < 0 ? t.y : grid.CentreY(below);
+                Mark(u, t);
+            }
+            int[] cells = Seek(u, s == null ? grid.CellAt(endX, endY) : CellOf(u, s), s);
+            u.way = null;
+            u.wayTick = tick;
+            u.wayRevision = gridRevision;
+            u.lost = cells == null;
+            if (u.lost) {
+                return;
+            }
+            int wall = -1;
+            for (int i = 0; i < cells.Length && wall < 0; i++) {
+                wall = grid.GateOn(cells[i]) && (u.side == GUARD || u.stat.sneaks) ? -1 : grid.WallOn(cells[i]);
+            }
+            if (wall >= 0 && u.stat.heals && !u.rallying) {
+                u.targetKind = NOTHING;
+                u.shuns = tick + Steps(RESTS_MS);
+                return;
+            }
+            if (wall >= 0 && u.breaks != wall + 1) {
+                grid.Choose(wall, 1);
+            }
+            u.breaks = wall + 1;
+            u.way = Points(u, here, cells, wall < 0 ? s : structures[wall], endX, endY);
+            u.wayAt = 0;
+        }
+
+        /// <summary>The way as points: up to the first one from which it can strike this building, or up to that end. It is pulled straight, all points in between that lie in the open are moved a little, so
+        /// that nobody walks in single file, and it is pulled straight once more.</summary>
+        private int[] Points(Unit u, int here, int[] cells, Structure to, int endX, int endY) {
+            if (lineX.Length < cells.Length + 3) {
+                lineX = new int[cells.Length + 100];
+                lineY = new int[cells.Length + 100];
+            }
+            lineX[0] = u.x;
+            lineY[0] = u.y;
+            int count = 1;
+            bool there = false;
+            for (int i = -1; i < cells.Length && !there; i++) { // it may have to go to the middle of the tile it stands on
+                int cell = i < 0 ? here : cells[i];
+                if (i >= 0 && to != null && grid.WallOn(cell) == to.index) {
+                    break;
+                }
+                lineX[count] = grid.PointX(cell);
+                lineY[count] = grid.PointY(cell);
+                there = to != null && Touches(u, lineX[count], lineY[count], to);
+                count += i >= 0 || there ? 1 : 0;
+            }
+            if (to == null) { // the end takes the place of the last cell
+                count = Math.Max(1, cells.Length);
+                lineX[count] = endX;
+                lineY[count] = endY;
+                count++;
+            } else if (!there) { // right up to it
+                lineX[count] = NearestX(lineX[count - 1], lineY[count - 1], to);
+                lineY[count] = NearestY(lineX[count - 1], lineY[count - 1], to);
+                count++;
+            }
+            count = Pull(count);
+            for (int i = 1; i < count - 1; i++) {
+                if (!grid.Open(lineX[i] / Grid.TILE, lineY[i] / Grid.TILE)) {
+                    continue;
+                }
+                int x = lineX[i] + sways.Around(SWAY);
+                int y = lineY[i] + sways.Around(SWAY);
+                if (Free(lineX[i - 1], lineY[i - 1], x, y, false) && Free(x, y, lineX[i + 1], lineY[i + 1], false)) {
+                    lineX[i] = x;
+                    lineY[i] = y;
+                }
+            }
+            count = Pull(count);
+            int[] way = new int[2 * count - 2];
+            for (int i = 1; i < count; i++) {
+                way[2 * i - 2] = lineX[i];
+                way[2 * i - 1] = lineY[i];
+            }
+            return way;
+        }
+
+        /// <summary>Leaves out every point of the line that nobody needs, for he can go straight on to the one after it. Tells how many are left.</summary>
+        private int Pull(int count) {
+            int kept = 1;
+            int from = 0;
+            for (int i = count > 2 && Open(0, count - 1) ? count : 2; i < count; i++) {
+                if (Open(from, i)) {
+                    continue;
+                }
+                from++;
+                while (from < i - 1 && !Open(from, i)) {
+                    from++;
+                }
+                lineX[kept] = lineX[from];
+                lineY[kept] = lineY[from];
+                kept++;
+            }
+            lineX[kept] = lineX[count - 1];
+            lineY[kept] = lineY[count - 1];
+            return kept + 1;
+        }
+
+        private bool Open(int from, int to) {
+            return Free(lineX[from], lineY[from], lineX[to], lineY[to], true);
+        }
+
+        /// <summary>Somebody can go straight from here to there: over open ground only, or with houses false over the edges of houses as well. Nobody slips through where two walls touch.</summary>
+        private bool Free(int fromX, int fromY, int toX, int toY, bool houses) {
+            int cell = grid.CellAt(fromX, fromY);
+            int parts = Root(Squared(fromX, fromY, toX, toY)) / 250 + 1;
+            for (int i = 1; i <= parts; i++) {
+                int next = grid.CellAt(fromX + (int)((long)(toX - fromX) * i / parts), fromY + (int)((long)(toY - fromY) * i / parts));
+                if (next == cell) {
+                    continue;
+                }
+                int across = next / grid.size * grid.size + cell % grid.size;
+                int along = cell / grid.size * grid.size + next % grid.size;
+                bool aslant = across != cell && along != cell;
+                if (grid.WallOn(next) >= 0 || aslant && (grid.WallOn(across) >= 0 || grid.WallOn(along) >= 0) || houses && grid.BuildingOn(next) >= 0) {
+                    return false;
+                }
+                cell = next;
+            }
+            return true;
+        }
+
+        /// <summary>Since version 11: from where it can best strike somebody who is above a wall that it cannot get to; or -1.</summary>
+        private int Below(Unit u, int here, int goal) {
+            int under = grid.WallOn(goal);
+            if (under < 0 || grid.Together(here, goal, false)) {
+                return -1;
+            }
+            Unit t = units[u.target];
+            int cell = Beside(structures[under], t.x, t.y, 1, here, false);
+            return cell < 0 && u.side == ATTACKER ? Beside(structures[under], t.x, t.y, 1, here, true) : cell;
         }
 
         /// <summary>By how much the next point of its way is moved. The last one stays where it is, and so does one beside a wall.</summary>
@@ -3077,6 +3913,19 @@ namespace Astra.Sim
         }
 
         private void LandOne(Hit h) {
+            if (takingPart && h.by != null) {
+                if (!Arrives(h)) {
+                    return;
+                }
+                if (h.by.cone && !h.rocket) {
+                    Sweep(h);
+                    return;
+                }
+                if (h.by.strip > 0) {
+                    Rake(h);
+                    return;
+                }
+            }
             if (exact && h.splash > 0) {
                 Burst(h);
                 return;
@@ -3133,6 +3982,101 @@ namespace Astra.Sim
             }
         }
 
+        /// <summary>Since version 11: a blow is worth less if whoever struck is pinned down by the time it lands, and it comes down where the one it was meant for is by then. False if he has fallen:
+        /// then nobody around him feels anything of it either. Only bombs, shells and what a ram has set off come down where they were sent, whatever has happened there; and all of a shell
+        /// gets to whoever is aimed at by then.</summary>
+        private bool Arrives(Hit h) {
+            Unit u = units[h.source];
+            int pinned = tick < u.pinnedUntil ? u.pinned : 0;
+            h.times = By(h.times, -10 * pinned);
+            h.damage = h.damage < 0 ? (int)((long)h.damage * (100 - pinned) / 100) : h.damage;
+            if (h.by.bombards) {
+                h.mainKind = Breaking(u) ? STRUCTURE : u.targetKind; // for as long as somebody breaks a wall, that is the target
+                h.main = Breaking(u) ? u.breaks - 1 : u.target;
+                return true;
+            }
+            if (h.main < 0 || h.by.bombs > 0) {
+                return true;
+            }
+            if (h.mainKind == DRONE) {
+                Drone d = drones[h.main];
+                h.x = d.x;
+                h.y = d.y;
+                return d.up;
+            }
+            if (h.mainKind == STRUCTURE) {
+                return structures[h.main].Alive();
+            }
+            Unit t = units[h.main];
+            h.x = t.x;
+            h.y = t.y;
+            return t.Alive();
+        }
+
+        /// <summary>Since version 11: a building gets such a blow alone, and then everybody who is near enough to whoever struck, up to an eighth of a circle to each side of whom it was meant for.</summary>
+        private void Sweep(Hit h) {
+            Unit u = units[h.source];
+            int x = h.x;
+            int y = h.y;
+            if (h.mainKind == STRUCTURE) {
+                Structure s = structures[h.main];
+                x = CentreX(s);
+                y = CentreY(s);
+                HitStructure(s, h);
+            }
+            Scatter(h, h.x, h.y);
+            h.x = u.x;
+            h.y = u.y;
+            h.coneX = x - u.x;
+            h.coneY = y - u.y;
+            long reach = ConeOf(u, h.mainKind);
+            int present = units.Count; // whoever gets out of a broken carrier is not hit by the same blow
+            for (int i = 0; i < present; i++) {
+                Unit t = units[i];
+                if (t.Alive() && t.side != h.side && CanHit(h.aims, t) && Squared(h.x, h.y, t.x, t.y) < reach * reach && Ahead(h, t)) {
+                    HurtUnit(t, h);
+                }
+            }
+        }
+
+        /// <summary>Since version 11: a Fighter strikes a strip of ground before it. Every house that this goes over gets all of the blow once, and so does every defender beside it; walls get nothing.</summary>
+        private void Rake(Hit h) {
+            int far = Root((long)h.coneX * h.coneX + (long)h.coneY * h.coneY);
+            int[] x = new int[h.by.strip / STRIP_STEP - 1];
+            int[] y = new int[x.Length];
+            for (int k = 0; k < x.Length; k++) {
+                long along = STRIP_FROM + (k + 1) * STRIP_STEP;
+                x[k] = h.x + (far == 0 ? 0 : (int)(h.coneX * along / far));
+                y[k] = h.y + (far == 0 ? 0 : (int)(h.coneY * along / far));
+            }
+            for (int i = 0; h.side == ATTACKER && i < structures.Count; i++) {
+                Structure s = structures[i];
+                bool below = false;
+                for (int k = 0; k < x.Length && !below && s.Alive() && s.stat.kind != "trap" && s.stat.kind != "wall"; k++) {
+                    below = ToStructure(x[k], y[k], s) == 0;
+                }
+                if (below) {
+                    HitStructure(s, h);
+                }
+            }
+            int present = units.Count; // whoever gets out of a broken carrier is not hit by the same blow
+            for (int i = 0; i < present; i++) {
+                Unit u = units[i];
+                bool beside = false;
+                for (int k = 0; k < x.Length && !beside && u.Alive() && u.side != h.side && CanHit(h.aims, u); k++) {
+                    beside = Squared(x[k], y[k], u.x, u.y) <= (long)STRIP_BESIDE * STRIP_BESIDE;
+                }
+                if (beside) {
+                    HurtUnit(u, h);
+                }
+            }
+        }
+
+        /// <summary>So far such a blow gets: 1.3 times the range, rounded up to whole tiles, and from there on whoever has not gone another whole tile.</summary>
+        private int ConeOf(Unit u, int kind) {
+            return ((RangeOf(u, kind) * 13 + 10 * WHOLE - 1) / (10 * WHOLE) + 1) * WHOLE;
+        }
+
         /// <summary>Since version 9: a blow that bursts, or help that reaches more than one.</summary>
         private void Burst(Hit h) {
             if (h.targetKind == UNIT) {
@@ -3144,22 +4088,60 @@ namespace Astra.Sim
                 events.Add(new BattleEvent(BattleEventKind.BURST, h.source, h.x, h.y, h.x, h.y, 0, h.splash, ""));
             }
             long reach = (long)h.splash * h.splash;
-            for (int i = 0; h.side == ATTACKER && !helps && i < structures.Count; i++) {
+            for (int i = 0; h.side == ATTACKER && !helps && !h.fire && i < structures.Count; i++) {
                 Structure s = structures[i];
-                long d = ToStructure(h.x, h.y, s);
-                if (s.Alive() && s.stat.kind != "trap" && d <= reach && Shared(h, d, STRUCTURE, i)) {
+                long d = takingPart && h.fades ? Squared(h.x, h.y, CentreX(s), CentreY(s)) : ToStructure(h.x, h.y, s);
+                if (s.Alive() && s.stat.kind != "trap" && d <= reach && (!h.walls || s.stat.kind == "wall") && (!h.alone || h.mainKind == STRUCTURE && i == h.main) && Shared(h, d, STRUCTURE, i)) {
                     HitStructure(s, h);
+                    if (takingPart && h.by != null && h.by.twice && s.Alive() && s.stat.kind != "wall") {
+                        HitStructure(s, h);
+                    }
                 }
             }
+            if (h.walls) {
+                return;
+            }
+            bool throwing = takingPart && h.from >= 0 && structures[h.from].stat.kind != "trap";
             int present = units.Count; // whoever gets out of a broken carrier is not hit by the same blow
             for (int i = 0; i < present; i++) {
                 Unit u = units[i];
                 long d = Squared(h.x, h.y, u.x, u.y);
                 bool meant = helps ? u.side == h.side && u.hp < u.stat.hp && i != h.source : u.side != h.side && CanHit(h.aims, u);
-                if (u.Alive() && meant && d <= reach && Ahead(h, u) && Shared(h, d, UNIT, i)) {
-                    HurtUnit(u, h);
+                if (u.Alive() && meant && d <= reach && Ahead(h, u)) {
+                    if (throwing) {
+                        ThrowBack(u, h, Root(d));
+                    }
+                    if (Shared(h, d, UNIT, i)) {
+                        HurtUnit(u, h);
+                    }
                 }
             }
+            for (int i = 0; h.by != null && h.by.intercepts && i < drones.Count; i++) {
+                Drone d = drones[i];
+                long far = Squared(h.x, h.y, d.x, d.y);
+                if (d.up && d.hp > 0 && d.stat.side != h.side && far <= reach && Shared(h, far, DRONE, i)) {
+                    d.hp = Math.Max(0, d.hp - Worth(h, 0, h.power, LEAST_BLOW, ALL, true));
+                    if (d.hp == 0) {
+                        Fell(d);
+                    }
+                }
+            }
+        }
+
+        /// <summary>Since version 11: a shell of a building throws whoever stands around it away from where it has come down, by a tile at most and the less the farther away he is, whatever is
+        /// there; for a moment he does nothing, and then he looks for a new way.</summary>
+        private void ThrowBack(Unit u, Hit h, int far) {
+            if (u.stat.rooted || tick < u.thrownUntil) {
+                return;
+            }
+            if (far > 0) {
+                int by = Grid.TILE * Grid.TILE / (Grid.TILE + far);
+                u.x = Inside(u.x + (int)((long)(u.x - h.x) * by / far));
+                u.y = Inside(u.y + (int)((long)(u.y - h.y) * by / far));
+            }
+            u.thrownUntil = tick + 1 + Steps(THROWN_MS);
+            u.way = null;
+            u.lost = false;
         }
 
         /// <summary>What gets to somebody so far away; false if it is nothing.</summary>
@@ -3184,18 +4166,26 @@ namespace Astra.Sim
         }
 
         /// <summary>What is left of a blow, rounded only once and at the very end: up for somebody, down for a building.</summary>
-        private static int Worth(Hit h, int traits, int percent, int least, bool up) {
-            long top = (long)h.damage * Math.Max(least, 100 + percent);
-            long parts = 100;
+        private static int Worth(Hit h, int traits, int percent, int least, long times, bool up) {
+            long best = 1;
+            long one = 1;
             for (int i = 0; i + 1 < h.against.Length; i += 2) {
                 if ((traits >> h.against[i] & 1) != 0) {
-                    top *= h.against[i + 1];
-                    parts *= 100;
+                    best *= h.against[i + 1];
+                    one *= 100;
                 }
             }
+            best += one / 100 * h.favoured; // only if any of them fits, and once
+            long top = (long)h.damage * Math.Max(10 * least, 1000 + h.grown + 10 * percent) * best;
+            long parts = 1000 * one;
             if (h.share != WHOLE) {
                 top *= h.share;
                 parts *= WHOLE;
+            }
+            if (times != ALL) { // in two steps, for all of it at once would be too much for a number; rounded in the same direction both times that is as if it were once
+                long rest = top % parts * times;
+                top = top / parts * times + (up ? rest + parts - 1 : rest) / parts;
+                parts = ALL;
             }
             return (int)Math.Min(MOST_BLOW, (up ? top + parts - 1 : top) / parts);
         }
@@ -3206,7 +4196,9 @@ namespace Astra.Sim
             part.side = h.side;
             part.from = h.from;
             part.damage = h.damage;
+            part.grown = h.grown;
             part.power = h.power;
+            part.extra = h.extra;
             part.splash = h.near;
             part.fades = true;
             string aims = structures[h.from].stat.aims;
@@ -3229,11 +4221,14 @@ namespace Astra.Sim
             part.side = h.side;
             part.source = h.source;
             part.damage = (int)((long)h.damage * h.extra.burst / 100);
+            part.grown = h.grown;
             part.power = h.power;
+            part.times = h.times;
             part.pricked = true;
             part.bonusKind = h.bonusKind;
             part.bonusPercent = h.bonusPercent;
             part.against = h.against;
+            part.favoured = h.favoured;
             part.extra = h.extra;
             part.share = h.share;
             long reach = (long)h.extra.burstReach * h.extra.burstReach;
@@ -3261,20 +4256,29 @@ namespace Astra.Sim
         /// <summary>What a blow counts against somebody with these traits: every pair that fits multiplies it.</summary>
         private static int Against(Hit h, int traits) {
             long damage = h.damage;
+            bool fits = false;
             for (int i = 0; i + 1 < h.against.Length; i += 2) {
                 if ((traits >> h.against[i] & 1) != 0) {
                     damage = damage * h.against[i + 1] / 100;
+                    fits = true;
                 }
             }
+            damage += fits ? (long)h.damage * h.favoured / 100 : 0;
             return (int)Math.Max(-MOST_BLOW, Math.Min(MOST_BLOW, damage));
         }
 
         private void HitStructure(Structure s, Hit h) {
+            if (s.stat.spared) {
+                return;
+            }
             int damage = s.stat.kind == h.bonusKind ? (int)((long)h.damage * h.bonusPercent / 100) : Against(h, s.stat.traits);
-            int cover = h.source < 0 ? 0 : units[h.source].stat.flies ? s.stat.coverPlanes : s.stat.coverGround;
-            int power = h.power + (s.stat.kind == "defence" ? h.extra.breach : 0) - cover - (s.stat.kind == "defence" ? Standard(GUARD, CentreX(s), CentreY(s), false) : 0);
-            if (exact) {
-                Lose(s, Worth(h, s.stat.traits, power + (tick < s.markedUntil ? s.marked : 0) - s.stat.cover, LEAST_BLOW, false));
+            int cover = h.source < 0 ? 0 : CoverFrom(units[h.source].stat, s.stat.coverPlanes, s.stat.coverGround);
+            int power = h.power + (s.stat.kind == "defence" ? h.extra.breach : 0) - cover - (takingPart || s.stat.kind == "defence" ? Standard(GUARD, CentreX(s), CentreY(s), false) : 0);
+            int marked = tick < s.markedUntil ? s.marked : 0;
+            if (takingPart) {
+                Lose(s, Worth(h, s.stat.traits, power - s.stat.cover, LEAST_BLOW, By(h.times, marked), false));
+            } else if (exact) {
+                Lose(s, Worth(h, s.stat.traits, power + marked - s.stat.cover, LEAST_BLOW, ALL, false));
             } else {
                 HurtStructure(s, damage, power);
             }
@@ -3285,7 +4289,10 @@ namespace Astra.Sim
                 s.marked = h.marks;
                 s.markedUntil = tick + record.markTicks;
             }
-            if (s.stat.kind == "wall" && h.source >= 0 && !h.pricked) {
+            if (h.by != null && h.by.stallFor > 0 && !s.stat.firm && h.mainKind == STRUCTURE && s.index == h.main) {
+                s.stalledUntil = tick + h.by.stallFor;
+            }
+            if (s.stat.kind == "wall" && h.source >= 0 && (takingPart || !h.pricked)) {
                 h.pricked = true;
                 Unit u = units[h.source];
                 int thorns = Near(u.auras, GUARD).thorns;
@@ -3293,7 +4300,7 @@ namespace Astra.Sim
                     Hit back = new Hit();
                     back.side = GUARD;
                     back.source = -1;
-                    back.damage = (int)((long)Dealt(damage, h.power, LEAST_BLOW) * thorns / 100);
+                    back.damage = (int)(Dealt(damage, h.power + h.grown / 10, LEAST_BLOW) * h.times / ALL * thorns / 100);
                     HurtUnit(u, back);
                 }
             }
@@ -3304,8 +4311,10 @@ namespace Astra.Sim
             u.prize = Math.Min(u.extra.prizeMost, u.prize + prize);
         }
 
+        /// <summary>Tactics, and up to version 8 every blow. Since version 11 no cover helps against tactics.</summary>
         private void HurtStructure(Structure s, int damage, int power) {
-            Lose(s, Dealt(damage, power + (tick < s.markedUntil ? s.marked : 0) - s.stat.cover, LEAST_BLOW));
+            int marked = tick < s.markedUntil ? s.marked : 0;
+            Lose(s, takingPart ? (int)(damage * By(ALL, marked) / ALL) : Dealt(damage, power + marked - s.stat.cover, LEAST_BLOW));
         }
 
         private void Lose(Structure s, int damage) {
@@ -3332,10 +4341,9 @@ namespace Astra.Sim
                 wallFell = true;
                 CallOut(CentreX(s), CentreY(s), record.wallAlert, 0, 0, 0);
             }
-            for (int i = 0; i < s.stat.avengers.Count; i++) {
-                BattleRecord.GuardGroup g = s.stat.avengers[i];
-                for (int k = 0; k < g.count; k++) {
-                    Spawn(record.unitStats[g.stat], GUARD, -1, Inside(CentreX(s) + (k % 5 - 2) * 400), Inside(CentreY(s) + (k / 5 % 3 - 1) * 400));
+            for (int i = 0; !takingPart && i < s.stat.avengers.Count; i++) {
+                for (int k = 0; k < s.stat.avengers[i].count; k++) {
+                    Rise(s, s.stat.avengers[i], k);
                 }
             }
             if (s.Counts() && tick < record.quickTicks) {
@@ -3346,17 +4354,62 @@ namespace Astra.Sim
             }
         }
 
-        /// <summary>Whoever worked on a wall looks for something new, and generals who are still in a Castle come out.</summary>
+        /// <summary>Whoever comes because it has fallen: not at a door, but where it stood.</summary>
+        private void Rise(Structure s, BattleRecord.GuardGroup g, int k) {
+            Spawn(record.unitStats[g.stat], GUARD, -1, Inside(CentreX(s) + (k % 5 - 2) * 400), Inside(CentreY(s) + (k / 5 % 3 - 1) * 400));
+        }
+
+        /// <summary>Since version 11: whoever comes out of a fallen building does so one in every step. First those who had not come out of it yet, out of some buildings only generals; then those who come because
+        /// it has fallen, and last whoever comes along with a general who is out. Tells whether there is still somebody, and if it is only asked, nobody moves.</summary>
+        private bool Leave(Structure s, bool asked) {
+            for (int round = 0; round < 2; round++) {
+                for (int i = s.stat.endless; i < s.stat.guards.Count; i++) {
+                    BattleRecord.GuardGroup g = s.stat.guards[i];
+                    bool general = g.role == "general";
+                    bool along = g.role == "retinue";
+                    if (along != (round == 1) || s.sent[i] >= g.count || !(general || along || s.stat.empties)) {
+                        continue;
+                    }
+                    if (!asked) {
+                        ComeOut(s, g.stat, false);
+                        s.sent[i]++;
+                        if (general) { // that was too late for him to come out unhurt
+                            Unit u = units[units.Count - 1];
+                            u.hp = Math.Max(1, u.hp - (u.stat.hp * TOO_LATE + 99) / 100);
+                        }
+                    }
+                    return true;
+                }
+                int before = 0;
+                for (int i = 0; round == 0 && i < s.stat.avengers.Count; i++) {
+                    BattleRecord.GuardGroup g = s.stat.avengers[i];
+                    if (s.risen < before + g.count) {
+                        if (!asked) {
+                            Rise(s, g, s.risen - before);
+                            s.risen++;
+                        }
+                        return true;
+                    }
+                    before += g.count;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>Whoever worked on a wall looks for something new, and up to version 10 generals who are still in a Castle or in the Pentagon come out: see leave for how that is now.</summary>
         private void AfterFall(Structure s) {
             for (int i = 0; s.stat.kind == "wall" && i < units.Count; i++) {
                 Unit u = units[i];
                 if (u.breaks == s.index + 1) {
                     u.breaks = 0;
+                    if (takingPart && u.way == null) { // it had turned to somebody else
+                        continue;
+                    }
                     u.way = null;
                     u.targetKind = u.rallying ? u.targetKind : NOTHING;
                 }
             }
-            for (int i = s.stat.endless; i < s.stat.guards.Count; i++) {
+            for (int i = s.stat.endless; !takingPart && i < s.stat.guards.Count; i++) {
                 BattleRecord.GuardGroup g = s.stat.guards[i];
                 while (g.role == "general" && s.sent[i] < g.count) {
                     ComeOut(s, g.stat, false);
@@ -3365,21 +4418,51 @@ namespace Astra.Sim
             }
         }
 
+        /// <summary>What covers against planes, or what covers against whoever is on the ground, and since version 11 both against Paratroopers. Neither helps against a helicopter.</summary>
+        private int CoverFrom(BattleRecord.UnitStat by, int planes, int ground) {
+            return by.hovers ? 0 : by.flies ? planes : ground + (takingPart && by.type == "paratrooper" ? planes : 0);
+        }
+
+        /// <summary>Whether a building has fired this that is there for nothing but defending the town, and no trap.</summary>
+        private bool Defense(Hit h) {
+            string by = h.from < 0 ? "core" : structures[h.from].stat.kind;
+            return by != "core" && by != "trap";
+        }
+
         /// <summary>By how many percent this blow hurts it less.</summary>
         private int Covered(Unit u, Hit h) {
             BattleRecord.ExtraStat e = u.extra;
-            int cover = (h.source >= 0 ? u.stat.coverUnits : u.stat.coverGuns) + e.cover + (u.moves ? e.coverMoving : e.coverStill) + (tick < u.born + e.safe ? PROTECTED : 0) + (tick < u.shelterUntil ? u.shelter : 0)
-                    + (Ultra(u) ? record.ultraCover : 0) + Standard(u.side, u.x, u.y, false);
+            int cover = (h.source >= 0 ? u.stat.coverUnits : takingPart && !Defense(h) ? 0 : u.stat.coverGuns) + e.cover + (u.moves ? e.coverMoving : e.coverStill) + Standard(u.side, u.x, u.y, false)
+                    + (takingPart ? 0 : (tick < u.born + e.safe ? PROTECTED : 0) + (tick < u.shelterUntil ? u.shelter : 0) + (Ultra(u) ? record.ultraCover : 0));
             if (h.source >= 0) {
-                return cover + (units[h.source].stat.flies ? e.coverPlanes : e.coverGround);
+                return cover + CoverFrom(units[h.source].stat, e.coverPlanes, e.coverGround);
             }
             if (h.from < 0) {
                 return cover;
             }
             BattleRecord.StructureStat by = structures[h.from].stat;
-            bool tower = by.type == "tower" || by.type == "ballistatower" || by.type == "snipertower";
+            bool tower = by.type == "tower" || !takingPart && (by.type == "ballistatower" || by.type == "snipertower");
             return cover + (by.kind == "trap" ? e.coverTraps : 0) + (by.type == "sambattery" ? e.coverSam : 0) + (by.type == "airdefense" ? e.coverAir : 0)
                     + (tower ? e.coverTowers : 0);
+        }
+
+        /// <summary>Since version 11: what gets through to him of any blow, whatever else covers against it: he is under protection, or made to stand such shots. Some of them are made for him.</summary>
+        private long Spared(Unit u, Hit h) {
+            int least = Math.Max(Ultra(u) ? record.ultraCover : 0, tick < u.shelterUntil ? u.shelter : tick < u.born + u.extra.safe ? PROTECTED : 0);
+            long times = By(h.times, -10 * least);
+            if (h.source >= 0 && units[h.source].stat.rides) {
+                times = By(times, -10 * u.stat.sparedRiders);
+            }
+            for (int i = 0; h.from >= 0 && i + 1 < u.stat.spared.Length; i += 2) {
+                if ((structures[h.from].stat.traits >> u.stat.spared[i] & 1) != 0) {
+                    times = By(times, -10 * u.stat.spared[i + 1]);
+                }
+            }
+            int[] harder = h.from >= 0 ? structures[h.from].stat.harder : NOTHING_MORE;
+            for (int i = 0; i + 1 < harder.Length; i += 2) {
+                times = (u.stat.traits >> harder[i] & 1) != 0 ? By(times, harder[i + 1]) : times;
+            }
+            return h.source < 0 || units[h.source].stat.flies ? times : By(times, -10 * u.stat.sparedGround);
         }
 
         private void HurtUnit(Unit u, Hit h) {
@@ -3389,8 +4472,10 @@ namespace Astra.Sim
                 return;
             }
             int damage;
-            if (exact && h.damage > 0) {
-                damage = Worth(h, u.stat.traits, h.power - Covered(u, h), Ultra(u) ? LEAST_ULTRA : LEAST_BLOW, true);
+            if (takingPart && h.damage > 0) {
+                damage = Worth(h, u.stat.traits, h.fire ? 0 : h.power - Covered(u, h), LEAST_BLOW, Spared(u, h), true);
+            } else if (exact && h.damage > 0) {
+                damage = Worth(h, u.stat.traits, h.power - Covered(u, h), Ultra(u) ? LEAST_ULTRA : LEAST_BLOW, ALL, true);
             } else {
                 damage = blow > 0 ? Dealt(blow, h.power - Covered(u, h), Ultra(u) ? LEAST_ULTRA : LEAST_BLOW) : -Mended(u, -(exact ? (int)((long)blow * h.share / WHOLE) : blow));
             }
@@ -3409,9 +4494,17 @@ namespace Astra.Sim
             if (u.extra.grudge > 0 && damage > 0) {
                 u.grudge = Math.Min(u.extra.grudgeMost, u.grudge + u.extra.grudge);
             }
-            if (h.extra.slows > 0 && damage > 0) {
+            if (h.extra.slows > 0 && damage > 0 && h.from >= 0) {
+                u.dazed = h.extra.slows;
+                u.dazedUntil = tick + h.extra.slowsFor;
+            } else if (h.extra.slows > 0 && damage > 0 && !h.beside) {
                 u.slowed = h.extra.slows;
                 u.slowedUntil = tick + h.extra.slowsFor;
+            }
+            if (h.by != null && h.by.pinFor > 0 && !h.beside && tick - u.born >= u.stat.firm) {
+                u.pinned = h.by.pinDamage;
+                u.pinnedSpeed = h.by.pinSpeed;
+                u.pinnedUntil = tick + h.by.pinFor;
             }
             if (watched) {
                 events.Add(new BattleEvent(!u.Alive() ? BattleEventKind.UNIT_DOWN : damage < 0 ? BattleEventKind.UNIT_MENDED : BattleEventKind.UNIT_HIT, u.id, u.x, u.y, 0, 0, 0, damage, u.stat.type));
@@ -3425,6 +4518,9 @@ namespace Astra.Sim
                 }
                 for (int i = 0; i < u.extra.heirs; i++) {
                     Spawn(record.unitStats[u.extra.heir], u.side, -1, Inside(u.x + (i % 3 - 1) * 250), Inside(u.y + (i / 3 % 3 - 1) * 250));
+                }
+                if (u.extra.blast > 0) {
+                    Explode(u);
                 }
                 if (!u.stat.leaves) { // whoever sits in a plane falls with it
                     Unload(u);
@@ -3444,6 +4540,20 @@ namespace Astra.Sim
                 u.target = h.source;
                 u.way = null;
             }
+        }
+
+        /// <summary>What is left of him goes off with the next step, and only troops feel it.</summary>
+        private void Explode(Unit u) {
+            Hit h = new Hit();
+            h.due = tick + 1;
+            h.side = u.side;
+            h.targetKind = NOTHING;
+            h.x = u.x;
+            h.y = u.y;
+            h.damage = u.extra.blast;
+            h.splash = u.extra.blastReach;
+            h.fire = true;
+            hits.Add(h);
         }
 
         // ------------------------------------------------------------------ end and result
@@ -3501,7 +4611,7 @@ namespace Astra.Sim
                 }
             }
             for (int i = 0; i < tacticsLeft.Length; i++) {
-                if (tacticsLeft[i] > 0) {
+                if (tacticsLeft[i] > 0 && record.tactics[i].by < 0) { // what only a general can do ends with him
                     return true;
                 }
             }
@@ -3551,16 +4661,26 @@ namespace Astra.Sim
             return exact ? s.taken[k] : s.stat.loot[k] * (s.stat.hp - s.hp) / s.stat.hp;
         }
 
+        /// <summary>Nothing that defends the town is left. Since version 11 somebody looks whenever a building falls, so where nothing defends it one of them has to.</summary>
+        private bool DefencesDown() {
+            bool fallen = !takingPart;
+            for (int i = 0; i < structures.Count; i++) {
+                Structure s = structures[i];
+                if (s.Alive() && (takingPart ? s.stat.defends : s.stat.kind == "defence")) {
+                    return false;
+                }
+                fallen |= !s.Alive() && s.Counts();
+            }
+            return fallen;
+        }
+
         public BattleResult Result() {
             BattleResult r = new BattleResult();
             r.ticks = tick;
             r.percent = Percent();
-            r.defencesDown = true;
+            r.defencesDown = DefencesDown();
             for (int i = 0; i < structures.Count; i++) {
                 Structure s = structures[i];
-                if (s.stat.kind == "defence" && s.Alive()) {
-                    r.defencesDown = false;
-                }
                 for (int k = 0; k < 3; k++) { // partial success pays: loot follows the damage done
                     r.loot[k] += Taken(s, k);
                 }
@@ -3581,11 +4701,14 @@ namespace Astra.Sim
                     r.returning[u.slot]++;
                 }
                 if (u.stat.general) {
-                    r.leaders[u.slot] = (int)(100L * u.hp / u.stat.hp);
+                    r.leaders[u.slot] = Left(u);
                 }
             }
             for (int i = 0; i < berths.Count; i++) { // on their way home
                 r.returning[berths[i].slot] += berths[i].back ? 0 : 1;
+            }
+            for (int i = 0; takingPart && i < r.returning.Length; i++) { // a plane that an ally has sent is used up once it has flown
+                r.returning[i] = record.army[i].guest ? Math.Min(r.returning[i], fresh[i]) : r.returning[i];
             }
             for (int i = 0; i < drones.Count; i++) {
                 r.flown = r.flown || record.simVersion >= BattleRecord.TRAINED_GENERALS && drones[i].house < 0 && drones[i].readyAt > 0;
@@ -3629,10 +4752,15 @@ namespace Astra.Sim
             for (int i = 0; i < units.Count; i++) {
                 Unit u = units[i];
                 if (u.slot < 0 && u.stat == who) {
-                    return (int)(100L * u.hp / u.stat.hp);
+                    return Left(u);
                 }
             }
             return 100;
+        }
+
+        /// <summary>What he has left of his hitpoints, in percent. Since version 11 somebody who lacks less than one of them is not hurt.</summary>
+        private int Left(Unit u) {
+            return takingPart && 100L * u.hp > 99L * u.stat.hp ? 100 : (int)(100L * u.hp / u.stat.hp);
         }
 
         /// <summary>How many of the attackers have fallen.</summary>
@@ -3739,7 +4867,7 @@ namespace Astra.Sim
             Mix(ended ? 1 : 0);
             Mix(gridRevision);
             Mix(scatter.State());
-            Mix(rallyAt * 2L + (quickFall ? 1 : 0));
+            Mix(rallyAt[0] * 2L + (quickFall ? 1 : 0));
             for (int i = 0; i < structures.Count; i++) {
                 Structure s = structures[i];
                 Mix(s.hp);
@@ -3753,6 +4881,9 @@ namespace Astra.Sim
                 MixAura(s.auras[1]);
                 if (grid.Crowd(i) > 0) {
                     Mix(grid.Crowd(i));
+                }
+                if (s.stalledUntil > 0) {
+                    Mix(s.stalledUntil);
                 }
                 if (s.barredUntil + s.alarmRate + s.alarmSpeed + s.surgeAt + s.armedAt > 0 || s.harmless) { // none of them in older records
                     Mix(s.barredUntil * 100000L + s.surgeAt);
@@ -3775,6 +4906,18 @@ namespace Astra.Sim
                     Mix(u.ralliedUntil);
                 }
                 Mix(u.slowedUntil * 1000L + u.slowed * 2 + (u.breathed ? 1 : 0));
+                if (u.dazedUntil > 0) {
+                    Mix(u.dazedUntil * 1000L + u.dazed);
+                }
+                if (u.pinnedUntil > 0) {
+                    Mix(u.pinnedUntil * 1000000L + u.pinned * 1000L + u.pinnedSpeed);
+                }
+                if (u.thrownUntil > 0) {
+                    Mix(u.thrownUntil);
+                }
+                if (u.borne != 0) {
+                    Mix(u.borne);
+                }
                 if (u.shelterUntil + u.rushUntil + u.leavesAt + u.runsUntil + u.turnedDamage > 0) { // none of them in older records
                     Mix(u.shelterUntil * 1000L + u.shelter);
                     Mix(u.rushUntil * 1000L + u.rush);
@@ -3810,6 +4953,9 @@ namespace Astra.Sim
                 Mix(d.rests * 100000L + d.beat);
                 Mix(d.turn * 100000L + d.left);
                 Mix(d.readyAt * 100000L + d.waits);
+                if (d.hp > 0) {
+                    Mix(d.hp);
+                }
             }
             for (int i = 0; i < hits.Count; i++) {
                 Hit h = hits[i];
@@ -3820,6 +4966,13 @@ namespace Astra.Sim
                 Mix(h.source * 100000L + h.from);
                 Mix(h.x);
                 Mix(h.y);
+                if (takingPart) {
+                    Mix(h.times);
+                    Mix(h.grown * 4L + (h.walls ? 2 : 0) + (h.fire ? 1 : 0));
+                    if (h.favoured > 0) {
+                        Mix(h.favoured);
+                    }
+                }
             }
             for (int i = 0; i < markers.Count; i++) {
                 Mix(markers[i].detachment * 1000L + markers[i].sent);
@@ -3844,10 +4997,21 @@ namespace Astra.Sim
             Mix(sways.State());
             Mix(danger * 100000L + rescued * 100L + rescueIn);
             Mix(idle * 4L + (landed ? 2 : 0) + (begun ? 1 : 0));
+            for (int i = 1; i < rallyAt.Length; i++) {
+                Mix(rallyAt[i]);
+            }
+            for (int i = 0; i < tacticsReady.Length; i++) {
+                if (record.tactics[i].by >= 0) {
+                    Mix(tacticsReady[i]);
+                }
+            }
             for (int i = 0; i < berths.Count; i++) {
                 Berth b = berths[i];
                 Mix(b.hp * 1000L + b.slot);
                 Mix(b.ready * 2L + (b.back ? 1 : 0));
+                if (takingPart) {
+                    Mix(b.since);
+                }
             }
             for (int i = 0; i < structures.Count; i++) {
                 Structure s = structures[i];
@@ -3855,8 +5019,14 @@ namespace Astra.Sim
                 for (int k = s.stat.endless; k < s.sent.Length; k++) {
                     Mix(s.sent[k] * 100000L + s.wait[k]);
                 }
+                if (s.risen > 0) {
+                    Mix(s.risen);
+                }
                 if (s.stat.guardMost > 0 || s.stat.threat > 0) {
                     Mix(s.waves * 4L + (s.flared ? 2 : 0) + (s.roused ? 1 : 0));
+                    if (s.owed > 0) {
+                        Mix(s.owed);
+                    }
                 }
             }
             for (int i = 0; i < units.Count; i++) {
@@ -3866,9 +5036,30 @@ namespace Astra.Sim
                 }
                 Mix(u.swayX * 100000L + u.swayY);
                 Mix(u.restsUntil * 1000L + u.looksIn * 8L + (u.fought ? 4 : 0) + (u.answered ? 2 : 0) + (u.rammed ? 1 : 0));
+                if (takingPart) {
+                    Mix(u.towardsX * 100000L + u.towardsY);
+                    Mix(u.way == null || u.wayAt >= u.way.Length ? -1 : u.way[u.wayAt] * 100000L + u.way[u.wayAt + 1]);
+                }
                 Mix(u.markX * 100000L + u.markY);
+                if (u.apart) {
+                    Mix(u.id);
+                }
                 if (u.alarmUntil > 0) {
                     Mix(u.alarmUntil);
+                }
+                if (takingPart && u.marchUntil + u.rushRate + u.cannonIn > 0) {
+                    Mix(u.marchUntil * 1000L + u.march);
+                    Mix(u.cannonIn * 1000L + u.rushRate);
+                }
+                if (u.volley > 0) {
+                    Mix(u.volleyX * 100000L + u.volleyY);
+                    Mix((u.volleyAt * 1000L + u.volley) * 4L + u.volleyKind);
+                }
+                if (u.art != null) {
+                    Mix(u.artAt);
+                }
+                if (u.brought > 0) {
+                    Mix(u.brought);
                 }
                 if (u.stat.plane) {
                     Mix(u.headX * 100000L + u.headY);

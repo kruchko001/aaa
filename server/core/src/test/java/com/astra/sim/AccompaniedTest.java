@@ -11,6 +11,7 @@ import com.astra.rules.RecordBuilder;
 import com.astra.rules.Village;
 import com.astra.rules.VillageRulesTest;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -126,14 +127,29 @@ class AccompaniedTest {
 
     @Test
     void theRetinueOfTheGeneralsLearnsToHandleMachineGuns() {
-        for (int command = 1; command <= 2; command++) {
+        Object[][] cases = {{"alexander", 1, 0, 0, List.of()}, {"alexander", 1, 1, 0, List.of()}, {"alexander", 1, 2, 1, List.of("3 defender 5")}, {"alexander", 20, 2, 1, List.of("3 defender 7")},
+                {"alexander", 21, 2, 1, List.of("3 defender 8")}, {"suntzu", 20, 2, 1, List.of("3 defender 8")}, {"alexander", 120, 2, 1, List.of("3 defender 26")}, {"alexander", 1, 2, 2, List.of("2 specops 1")},
+                {"suntzu", 20, 2, 2, List.of("2 specops 2")}, {"zhukov", 120, 2, 2, List.of("2 specops 21")}, {"", 0, 2, 2, List.of()}};
+        for (Object[] c : cases) {
             Village v = VillageRulesTest.developed(18);
-            v.learned.put("tech-leadership", 5);
-            v.learned.put("tech-command", command);
-            BattleRecord r = RECORDS.build(attacker("soldier"), RecordBuilder.layoutOf(v), "", Map.of(), 5, edge(v));
-            BattleRecord.StructureStat castle = r.structures.stream().filter(s -> s.type.equals("castle")).findFirst().orElseThrow();
-            assertEquals(1, castle.guards.size());
-            assertEquals(command == 1 ? "bunkerdefender" : "machinegun", r.unitStats.get(castle.guards.get(0).stat).type);
+            v.generals.clear();
+            v.learned.put("tech-leadership", (int) c[2]);
+            v.learned.put("tech-command", (int) c[3]);
+            if (!c[0].equals("")) {
+                v.generals.put((String) c[0], new Village.General());
+                v.generals.get(c[0]).trained = true;
+                v.generals.get(c[0]).level = (int) c[1];
+            }
+            VillageRulesTest.stand(v, "pentagon");
+            RecordBuilder.Edge e = edge(v);
+            e.hosts = RECORDS.homeHosts(v);
+            for (String from : List.of("castle", "pentagon")) { // wherever he comes from
+                e.hosts.stream().filter(h -> h.unit.equals(c[0])).forEach(h -> h.from = from);
+                BattleRecord r = RECORDS.build(attacker("soldier"), RecordBuilder.layoutOf(v), "", Map.of(), 5, e);
+                List<BattleRecord.GuardGroup> guards = r.structures.stream().filter(s -> s.type.equals(from)).findFirst().orElseThrow().guards;
+                assertEquals(c[4], guards.stream().filter(g -> !g.role.equals("general")).map(g -> g.count + " " + r.unitStats.get(g.stat).type + " " + r.unitStats.get(g.stat).level).toList(), Arrays.toString(c));
+                guards.stream().skip(1).forEach(g -> assertEquals(List.of("retinue", 1, 100, 100), List.of(g.role, g.follows, g.first, g.every)));
+            }
         }
     }
 
@@ -208,5 +224,56 @@ class AccompaniedTest {
         int most = r.structures.stream().filter(s -> s.type.equals("bunker")).findFirst().orElseThrow().guardMost;
         assertEquals(most, guards.get("bunkertank"));
         assertEquals(most, guards.get("bunkerdefender"), "one with each wave of one");
+    }
+
+    /** What has come out with every wave, one after the other in steps that follow each other. Nobody lives longer than that. */
+    private static List<Map<String, Integer>> waves(BattleRecord r, int steps) {
+        Battle b = new Battle(r);
+        assertTrue(b.give(new Order(0, Order.DEPLOY, 0, 24_000, 29_500)));
+        List<Map<String, Integer>> all = new ArrayList<>();
+        for (int seen = 1, last = -1; b.tick() < steps; ) {
+            b.step();
+            if (seen < b.units.size() && b.tick() != last + 1) {
+                all.add(new TreeMap<>());
+            }
+            for (; seen < b.units.size(); seen++) {
+                all.get(all.size() - 1).merge(b.units.get(seen).stat.type, 1, Integer::sum);
+                b.units.get(seen).hp = 0;
+                last = b.tick();
+            }
+        }
+        return all;
+    }
+
+    @Test
+    void archersComeWithEverySecondWaveOfTheStables() {
+        RecordBuilder.Edge e = edge(new Village());
+        e.shield.add("second:stables", 20);
+        BattleRecord r = alone(attacker("soldier"), new Village(), e, "stables");
+        int wave = CONTENT.building("stables").at(CONTENT.building("stables").levels.size()).guardWave;
+        List<Map<String, Integer>> all = waves(r, 1_000);
+        assertTrue(all.size() >= 5, all.size() + " waves");
+        for (int i = 0; i < all.size(); i++) {
+            assertEquals(i % 2 == 0 ? Map.of("stabledefender", wave) : Map.of("stabledefender", wave, "bunkerdefender", 2), all.get(i), "wave " + (i + 1));
+        }
+    }
+
+    /** Six at a time as long as there are less than twelve. */
+    @Test
+    void theGuardsOfTheParliamentComeAgainAndAgain() {
+        RecordBuilder.Edge e = edge(new Village());
+        assertEquals(List.of(), waves(alone(attacker("soldier"), new Village(), e, "parliament"), 1_000));
+        e.shield.add("parliament:guards", 10);
+        BattleRecord r = alone(attacker("soldier"), new Village(), e, "parliament");
+        List<Map<String, Integer>> all = waves(r, 1_000);
+        assertEquals(5, all.size(), "after eight seconds, and then every 25");
+        all.forEach(came -> assertEquals(Map.of("defender", 6), came));
+        r.unitStats.forEach(s -> s.hp = NEVER_FALLS);
+        Battle b = new Battle(r);
+        assertTrue(b.give(new Order(0, Order.DEPLOY, 0, 24_000, 29_500)));
+        while (b.tick() < 1_000) {
+            b.step();
+        }
+        assertEquals(12, count(b, Battle.GUARD).get("defender"), "at most");
     }
 }

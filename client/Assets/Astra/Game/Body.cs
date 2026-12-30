@@ -21,14 +21,14 @@ namespace Astra.Game
         private SpriteRenderer main, ground, top;
         private readonly List<SpriteRenderer> arms = new();
         /// <summary>A bastion is drawn strip by strip instead of main, and each has its own place in the order.</summary>
-        private readonly List<(SpriteRenderer strip, int order)> strips = new();
+        private readonly List<(SpriteRenderer strip, int order, int place, int picture)> strips = new();
         private Renderer model;
         private float turn;
         private string move = "idle";
         private float since;
         private bool again = true, flashing, open, along, foe;
         // what is on the screen
-        private int shown = -1, order = int.MinValue, lifted;
+        private int shown = -1, aimed = 6, order = int.MinValue, lifted;
         private bool mirrored, faced, turned = true;
         private Color painted = Color.white;
         private ArtBook.Clip clip;
@@ -36,6 +36,8 @@ namespace Astra.Game
 
         /// <summary>From the ground to the top.</summary>
         public float Height { get; private set; }
+        /// <summary>The same in one of its movements: what flies is drawn on the ground when it rests, and high above it when it moves.</summary>
+        public float HeightIn(string move) => look?.clips != null && look.clips.TryGetValue(move + "_se", out ArtBook.Clip c) ? Pictures.Height(c.frames[0]) * main.transform.localScale.y : Height;
         /// <summary>Added to the order, for what is held in the hand or belongs in front of its neighbour.</summary>
         public int Lift { get; set; }
         /// <summary>The movement it falls back to.</summary>
@@ -103,7 +105,7 @@ namespace Astra.Game
         public void Settle(Content.BuildingDef def, int turned)
         {
             if (main == null || look.behind < 0) return;
-            foreach ((SpriteRenderer old, int _) in strips) Destroy(old.gameObject);
+            foreach ((SpriteRenderer old, int _, int _, int _) in strips) Destroy(old.gameObject);
             strips.Clear();
             main.enabled = false;
             Stand(look.behind, true);
@@ -114,7 +116,7 @@ namespace Astra.Game
             {
                 foreach ((int at, Sprite sprite) in Pictures.Strips(picture))
                 {
-                    strips.Add((Piece(sprite, 0), Mathf.RoundToInt((size - Middle(def, turned, at, far)) * 100)));
+                    strips.Add((Piece(sprite, 0), Mathf.RoundToInt((size - Middle(def, turned, at, far)) * 100), at, picture));
                 }
             }
         }
@@ -191,7 +193,7 @@ namespace Astra.Game
                 main.sortingOrder = Lift > 0 ? order : Road + order / 100; // it lies flat; only its tufts of grass overlap
                 return;
             }
-            foreach ((SpriteRenderer strip, int more) in strips) strip.sortingOrder = order + more;
+            foreach ((SpriteRenderer strip, int more, int _, int _) in strips) strip.sortingOrder = order + more;
             if (model != null) model.sortingOrder = order;
             if (main != null) main.sortingOrder = order;
             if (top != null) top.sortingOrder = order + 1;
@@ -216,8 +218,28 @@ namespace Astra.Game
             (turn, faced, turned) = (degrees, true, true);
             if (model is not null) place.rotation = Quaternion.Euler(0, turn, 0);
             if (top is null) return;
-            top.sprite = Pictures.Of(look.top[ArtBook.Aim(turn, out bool mirror)]);
+            aimed = ArtBook.Aim(turn, out bool mirror);
+            top.sprite = Pictures.Of(look.top[aimed]);
             top.flipX = mirror;
+        }
+
+        /// <summary>
+        /// The place in the drawing order of what it shows at a point that lies so far to the right of where it stands and above it: see CameraRig.Beside. The smallest number if it shows nothing there;
+        /// so does what lies flat, there its ground counts.
+        /// </summary>
+        public int Front(Vector2 beside)
+        {
+            if (model != null) return Mathf.Abs(beside.x) < size * 0.6f && beside.y > size * -0.4f && beside.y < Height * 0.7f ? order : int.MinValue;
+            if (look?.road != null || main == null) return int.MinValue;
+            ArtBook book = Pictures.Book;
+            Vector2 p = beside * book.pixelsPerUnit;
+            if (top != null && book.Hits(look.top[aimed], top.flipX ? -p.x : p.x, p.y)) return order + 1;
+            int front = int.MinValue;
+            foreach ((SpriteRenderer _, int more, int place, int picture) in strips)
+                if (order + more > front && place == Mathf.FloorToInt(p.x / Pictures.HalfTile) && book.Hits(picture, p.x, p.y)) front = order + more;
+            if (strips.Count > 0) return front;
+            p /= main.transform.localScale.x;
+            return book.Hits(shown, mirrored ? -p.x : p.x, p.y) ? order : int.MinValue;
         }
 
         /// <summary>Starts a movement at a moment of the caller's clock. "attack" and "die" run once, the others go round unless they are told not to.</summary>
@@ -359,11 +381,11 @@ namespace Astra.Game
             c = Pictures.Worn(c, foe);
             main.color = c;
             if (top is not null) top.color = c;
-            foreach ((SpriteRenderer strip, int _) in strips) strip.color = c;
+            foreach ((SpriteRenderer strip, int _, int _, int _) in strips) strip.color = c;
             if (!lights) return;
             Pictures.Flash(main, flash);
             if (top is not null) Pictures.Flash(top, flash);
-            foreach ((SpriteRenderer strip, int _) in strips) Pictures.Flash(strip, flash);
+            foreach ((SpriteRenderer strip, int _, int _, int _) in strips) Pictures.Flash(strip, flash);
         }
     }
 }

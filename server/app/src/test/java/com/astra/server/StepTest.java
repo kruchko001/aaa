@@ -413,6 +413,7 @@ class StepTest extends OnServer {
     @Test
     void aBrokenLineIsNoFaultOfTheRequest() {
         assertTrue(Web.Failures.databaseAway(new RuntimeException(new java.sql.SQLException("gone", "08S01"))));
+        assertTrue(Web.Failures.databaseAway(new org.springframework.transaction.TransactionSystemException("JDBC rollback failed", new java.sql.SQLException("Connection is closed"))));
         assertFalse(Web.Failures.databaseAway(new RuntimeException(new java.sql.SQLException("twice", "23000", 1062))));
         assertFalse(Web.Failures.databaseAway(new IllegalStateException(new java.sql.SQLException())));
     }

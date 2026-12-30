@@ -37,7 +37,7 @@ namespace Astra.Game
                 if (!app.Haste.Table(column)) TownWindows.Note(column, Texts.Get("hurry.idle"), Kit.Ink, 80, TextAnchor.MiddleCenter);
                 return;
             }
-            IEnumerable<Advisor.Tip> tips = app.Client.Rules.advisor.Tips(app.Client.Shown);
+            IEnumerable<Advisor.Tip> tips = app.Client.Rules.advisor.Tips(app.Client.Shown, app.Client.Now);
             if (tab == Discounts) tips = tips.Where(Advisor.Reduced).OrderByDescending(Advisor.Saved);
             List<Advisor.Tip> shown = tips.Take(Rows).ToList();
             if (shown.Count == 0) TownWindows.Note(column, Texts.Get(tab == Advice ? "advisor.none" : "advisor.none.discounts"), Kit.Ink, 80, TextAnchor.MiddleCenter);

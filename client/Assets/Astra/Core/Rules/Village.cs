@@ -8,7 +8,7 @@ namespace Astra.Rules
     /// <summary>One player's town. Stored as a document with a schema number; derived values (storage,
     /// capacity, citizens) are never stored, always worked out from the buildings.</summary>
     public sealed class Village {
-        public const int SCHEMA = 10;
+        public const int SCHEMA = 11;
 
         public int schema = SCHEMA;
         public int nextId = 1;
@@ -20,6 +20,7 @@ namespace Astra.Rules
         public bool victorious;
         /// <summary>Trained troops and prepared tactics, by id.</summary>
         public Tally stock = new();
+        /// <summary>Troops and coalitions that have been upgraded. Whoever is not among them has the first level, or none at all: see VillageRules.troopLevel.</summary>
         public Tally unitLevels = new();
         /// <summary>XP of what cannot be counted from the town any more.</summary>
         public int keptXp;
@@ -28,6 +29,8 @@ namespace Astra.Rules
         /// <summary>One queue per facility.</summary>
         public Book<Queue> queues = new();
         public Study study;
+        /// <summary>What is done at the second place of the Blacksmith, for whoever has bought it. It is only there while the first place is taken: when that one is free, it moves on to there.</summary>
+        public Study secondStudy;
         /// <summary>Plots that can be built on, by number: row by row over the ground inside the margin.</summary>
         public SortedSet<int> land = new();
         /// <summary>The plot being cleared, if any. It takes a builder.</summary>
@@ -138,6 +141,8 @@ namespace Astra.Rules
         public bool guestsRest;
         /// <summary>Generals stay in the Castle when the town is attacked. In a world war and in Strikes they fight all the same.</summary>
         public bool generalsRest;
+        /// <summary>The general who defends the town from the Pentagon and not from the Castle, or empty.</summary>
+        public string stationed = "";
         /// <summary>When the next league boat arrives.</summary>
         public long boatAt;
         /// <summary>The league, counted from the lowest, as the server last told; 0 before it did.</summary>
@@ -173,10 +178,16 @@ namespace Astra.Rules
         public Names desks = new();
         /// <summary>Troops that did not come back and have not been trained again.</summary>
         public Tally lost = new();
+        /// <summary>So many animals have come one after the other since the player last did anything: see Land.herd.</summary>
+        public int herd;
         /// <summary>When the next Peace Treaty can be had for Crowns.</summary>
         public long treatyAt;
-        /// <summary>What was missing for a price that could not be paid: only while an action is worked on.</summary>
+        /// <summary>When the Eiffel Tower started the last one; 0 if it never did, and it can at once.</summary>
+        public long towerAt;
+        /// <summary>What was missing for a price that could not be paid, or how many citizens: only while an action is worked on.</summary>
         public Bag lacking;
+        /// <summary>What things have really got as their number, by the one a device has given them: only while a row of its steps is worked on.</summary>
+        public Spots numbered;
         /// <summary>Where chance comes from. Stays on the server; 0 on a device.</summary>
         public long luck;
 
@@ -204,8 +215,8 @@ namespace Astra.Rules
         public sealed class Errand {
             public long startedAt;
             public long endsAt;
-            /// <summary>The trade good they will find, or empty. A device learns it from the server.</summary>
-            public string good = "";
+            /// <summary>What it cost to clear something.</summary>
+            public Bag paid = new();
         }
 
         /// <summary>See Content.ThingDef. It stands on a single tile, and in nobody's way.</summary>
@@ -228,6 +239,8 @@ namespace Astra.Rules
             public long endsAt;
             /// <summary>The price paid travels with the job, so a refund never depends on today's price.</summary>
             public Bag paid = new();
+            /// <summary>What waited in the building when the work began and found no room in the stores, without what bonuses add to it. It is there again afterwards.</summary>
+            public long rest;
         }
 
         public sealed class Queue {
@@ -363,6 +376,8 @@ namespace Astra.Rules
             public int level;
             public int count;
             public string from = "";
+            /// <summary>That of whoever has sent them, on the day they came: they look and fight like the troops there. Empty for those who came before this was written down.</summary>
+            public string nation = "";
         }
 
         /// <summary>For so long the fields of a new town have been growing already.</summary>
@@ -471,6 +486,7 @@ namespace Astra.Rules
                 if (b.job != null) {
                     s.Append(',').Append(b.job.startedAt).Append(',').Append(b.job.endsAt).Append(',');
                     Numbers(s, b.job.paid);
+                    s.Append(b.job.rest > 0 ? "+" + b.job.rest : "");
                 }
                 s.Append(';');
             }
@@ -499,7 +515,7 @@ namespace Astra.Rules
             }
             s.Append('|');
             foreach (Guest g in guests) {
-                s.Append(g.unit).Append(',').Append(g.level).Append(',').Append(g.count).Append(',').Append(g.from).Append(';');
+                s.Append(g.unit).Append(',').Append(g.level).Append(',').Append(g.count).Append(',').Append(g.from).Append(g.nation == "" ? "" : "," + g.nation).Append(';');
             }
             Numbers(s, warLoot);
             s.Append('|');
@@ -594,6 +610,7 @@ namespace Astra.Rules
                 s.Append(';');
             }
             Numbers(s, comesAt);
+            s.Append(herd > 0 ? "h" + herd : "");
             Numbers(s, droppedAt);
             s.Append(envoys).Append(',').Append(envoyAt).Append(',').Append(wildSeed).Append(',').Append(paved).Append(',').Append(toll).Append(',').Append(tollSince);
             if (paving != null) {
@@ -602,17 +619,24 @@ namespace Astra.Rules
             }
             s.Append('|').Append(deposit).Append(',').Append(deposited).Append(',').Append(depositAt).Append('|').Append(string.Join(",", desks)).Append('|');
             Numbers(s, lost);
-            s.Append(treatyAt).Append('|').Append(luck).Append('|').Append(keptXp);
+            s.Append(treatyAt).Append(towerAt > 0 ? "t" + towerAt : "").Append('|').Append(luck).Append('|').Append(keptXp);
             if (bestXp.Count > 0) {
                 s.Append('|');
                 Numbers(s, bestXp);
+            }
+            if (secondStudy != null) {
+                s.Append('|').Append(secondStudy.unit).Append(',').Append(secondStudy.startedAt).Append(',').Append(secondStudy.endsAt).Append(',');
+                Numbers(s, secondStudy.paid);
+            }
+            if (stationed != "") {
+                s.Append("|p").Append(stationed);
             }
             return s.ToString();
         }
 
         private static void Under(StringBuilder s, Errand e) {
             if (e != null) {
-                s.Append('@').Append(e.startedAt).Append(',').Append(e.endsAt).Append(',').Append(e.good);
+                s.Append('@').Append(e.startedAt).Append(',').Append(e.endsAt);
             }
         }
 

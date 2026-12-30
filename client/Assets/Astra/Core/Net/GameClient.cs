@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
@@ -34,7 +35,7 @@ namespace Astra.Net
     /// <summary>A request the server refused, or that never got through.</summary>
     public sealed class RequestFailed : Exception
     {
-        public const string NoAnswer = "NO_ANSWER", UnknownAccount = "UNKNOWN_ACCOUNT";
+        public const string NoAnswer = "NO_ANSWER", UnknownAccount = "UNKNOWN_ACCOUNT", PhoneFull = "PHONE_FULL";
         public readonly string code;
         /// <summary>In so many milliseconds it is worth trying again, 0 if nobody knows.</summary>
         public readonly long millis;
@@ -56,12 +57,13 @@ namespace Astra.Net
     /// </summary>
     public sealed class GameClient
     {
-        public const int Protocol = 17;
+        public const int Protocol = 18;
         /// <summary>Under this name the store keeps the key to the town. It must never get lost.</summary>
         public const string AccountKey = "account";
-        private const string UnsentKey = "unsent";
+        private const string UnsentKey = "unsent", OwedKey = "owed";
         private const string ContentKey = "content", WordsKey = "words";
         private const string ReadKey = "read", HiddenKey = "hidden", TownKey = "town";
+        private const string AstrayKey = "astray", RoomKey = "room";
         /// <summary>During maintenance the app looks again so often, for it may be over sooner than was said; and not every phone in the same second.</summary>
         private const int LookAgainMs = 60_000, SpreadMs = 15_000;
         /// <summary>Actions go out so long after the last one, together, but the first one waits no longer than that: the server's time counts for building and training.</summary>
@@ -88,8 +90,19 @@ namespace Astra.Net
         private const long InsistMs = 15_000;
         private const long FirstRetryMs = 1_000;
         private const long LongestRetryMs = 30_000;
+        /// <summary>For so long a request that was given up here may still reach the server.</summary>
+        private const long AstrayMs = 300_000;
+        /// <summary>One that waited for so long has left the phone. Without a network it fails at once, and never arrives.</summary>
+        private const long LeftMs = 5_000;
+        /// <summary>A battle that hangs on the server is asked for so often.</summary>
+        private const long HangsEveryMs = 30_000;
+        /// <summary>No answer is overtaken by so much. One that is later than that and knows less comes from a database that had to be brought back.</summary>
+        private const long BroughtBackMs = 60_000;
+        /// <summary>So long a request without an answer keeps its id for whoever asks for the same once more.</summary>
+        private const long UnheardMs = 300_000;
         private const string Stale = "CONTENT_STALE";
-        private const int BoardLength = 40;
+        /// <summary>So many entries of the board are kept. The regular question brings so many of the newest at most, and a page of older ones so many.</summary>
+        private const int BoardLength = 500, FreshLength = 40, PageLength = 100;
         /// <summary>So many answers to look at are kept, in case they are asked for again, and none that is longer.</summary>
         private const int ManyLooks = 8, LongestLook = 200_000;
         /// <summary>So often the server may fail at the same actions before they are given up.</summary>
@@ -105,7 +118,12 @@ namespace Astra.Net
         private string token;
         private long seq;
         private Town confirmed;
+        /// <summary>What there is to say of a town that has not come yet.</summary>
+        private static readonly Town NotYet = new() { name = "" };
+        private Town Known => confirmed ?? NotYet;
         private List<PlayerAction> unsent = new();
+        /// <summary>What unsent steps have made: by its number here and now the one that this device had given to it. That is how later steps name it, below zero, for the server may give it yet another one.</summary>
+        private readonly Dictionary<int, int> mine = new();
         private long offset;
         private long nextSend, nextWar, nextNews;
         /// <summary>When the war and the board came last.</summary>
@@ -114,6 +132,8 @@ namespace Astra.Net
         private bool lined, lining;
         /// <summary>The app has been put aside, and there was no Tick since.</summary>
         private bool resting;
+        /// <summary>The player has come back, and the server has not been asked since what time it is.</summary>
+        private bool back;
         private long linedAt, nextLine, linePause;
         /// <summary>This line has brought an answer; and the last one let nothing through although it was open.</summary>
         private bool proved, mute;
@@ -128,8 +148,14 @@ namespace Astra.Net
         /// <summary>The town as this device had it the last time, until the server has said what has changed since.</summary>
         private Town kept;
         private string keptMark;
+        /// <summary>The key to a new town that this device could not keep yet.</summary>
+        private Registered newcomer;
+        /// <summary>A battle that is over here, while nobody knows whether the server has heard its end: whoever goes home meanwhile, or closes the app, still has it counted in full.</summary>
+        private OwedBattle owed;
         /// <summary>The offer that was made last, as long as its battle has not begun.</summary>
         private Offer offered;
+        /// <summary>The offer of a search whose time was over before its answer came, until there is another one for the same fee.</summary>
+        private long unseen;
         private readonly Dictionary<string, (string sum, string text)> looks = new();
         private long retryDelay;
         private int serverErrors;
@@ -142,6 +168,8 @@ namespace Astra.Net
         private HashSet<long> hidden;
         private Task sending;
         private readonly List<News> board = new();
+        /// <summary>The server has nothing on it that is older than its last entry here.</summary>
+        private bool boardWhole = true;
         /// <summary>The alliance whose board this is, 0 for none, and the last news on it that the player has seen; -1 if this device does not know.</summary>
         private long boardOf, read = -1;
         /// <summary>The game data that already speaks the player's language.</summary>
@@ -150,6 +178,19 @@ namespace Astra.Net
         private readonly Dictionary<string, string> places = new();
         /// <summary>A sign-in was tried and its outcome is unknown: sign in again before sending anything.</summary>
         private bool signInAgain;
+        /// <summary>
+        /// So many sign-ins of this device were given up without an answer, and when that happened for the last time. One of them may still be on its way. If the server gets it after the one
+        /// that counts, it ends that session, and it is not another device that has taken over.
+        /// </summary>
+        private int astray;
+        private long astrayAt = Never;
+        /// <summary>The battle the player is about to begin, until its record is here or they are at home again. The server may have begun it, and then it is not one that was cut off.</summary>
+        private long beginning;
+        /// <summary>What has been asked for without ever getting an answer: the id it went out with, and when.</summary>
+        private readonly Dictionary<string, (string id, long at)> unheard = new();
+        /// <summary>The key to a session that has ended in this way.</summary>
+        private string lapsed;
+        private long settledAt = Never, settling;
 
         public Content Content { get; private set; }
         public VillageRules Rules { get; private set; }
@@ -157,26 +198,26 @@ namespace Astra.Net
         public Connection State { get; private set; } = Connection.Offline;
         /// <summary>The number of the player's account, 0 before there is one.</summary>
         public long Account { get; private set; }
-        public string Name => confirmed.name;
-        public int Rating => confirmed.rating;
-        public long ShieldUntil => Shown.truceMs > 0 ? Now + Shown.truceMs * (100 + Rules.Bonus(Shown.nation, "shield")) / 100 // signed, and the server will say so soon
-            : confirmed.shieldUntil;
+        public string Name => Known.name;
+        public int Rating => Known.rating;
+        public long ShieldUntil => Shown?.truceMs > 0 ? Now + Shown.truceMs * (100 + Rules.Bonus(Shown.nation, "shield")) / 100 // signed, and the server will say so soon
+            : Known.shieldUntil;
         /// <summary>A Peace Treaty holds, or has just been signed.</summary>
-        public bool Peace => confirmed.shieldUntil > Now || Shown.truceMs > 0;
+        public bool Peace => Known.shieldUntil > Now || Shown?.truceMs > 0;
         /// <summary>Somebody is attacking the town. It will be over by then at the latest.</summary>
-        public long RaidedUntil => confirmed.raidedUntil;
+        public long RaidedUntil => Known.raidedUntil;
         /// <summary>They have only looked around so far.</summary>
-        public bool Scouted => confirmed.scouted;
+        public bool Scouted => Known.scouted;
         /// <summary>In a league: from the first attack on another player on.</summary>
-        public bool Placed => confirmed.placed;
-        public int NewRaids => confirmed.newRaids;
+        public bool Placed => Known.placed;
+        public int NewRaids => Known.newRaids;
         /// <summary>Letters nobody has dealt with, and rewards that recruited friends have brought.</summary>
-        public int Letters => confirmed.letters;
-        public int Recruits => confirmed.recruits;
+        public int Letters => Known.letters;
+        public int Recruits => Known.recruits;
         /// <summary>The player's alliance as far as the town has to know it, null without one.</summary>
-        public Membership Membership => confirmed?.membership;
-        public IReadOnlyList<EventSign> Events => confirmed.events;
-        public SeasonSign Season => confirmed.season;
+        public Membership Membership => Known.membership;
+        public IReadOnlyList<EventSign> Events => Known.events;
+        public SeasonSign Season => Known.season;
         public int UnsentCount => unsent.Count;
         /// <summary>How the World War stands. Null while there is none, or nothing is known yet.</summary>
         public WarSign War { get; private set; }
@@ -208,8 +249,8 @@ namespace Astra.Net
 
         /// <summary>The server refused an action that was already shown. Carries the action and the reason.</summary>
         public event Action<PlayerAction, string> TakenBack;
-        /// <summary>The app was closed during this battle, or its connection was lost. It has just been counted.</summary>
-        public event Action<long> CutOff;
+        /// <summary>The app was closed during this battle, or its connection was lost. It has just been counted; true if with everything that was done in it.</summary>
+        public event Action<long, bool> CutOff;
 
         /// <param name="aboard">What the app itself has brought along, by its name: astra-content, words-de and so on. Null if there is no such thing.</param>
         /// <param name="line">Null: HTTP does everything.</param>
@@ -233,14 +274,22 @@ namespace Astra.Net
         {
             SetState(Connection.Connecting);
             signInAgain = true;
+            back = false;
             try
             {
                 Registered me = KeptAccount();
                 if (me == null)
                 {
-                    me = await Ask<Registered>("POST", "/v1/accounts", null);
+                    if (newcomer == null) // a phone without room finds that out before a town is begun for it, and not at every start another one
+                    {
+                        if (!Keep(RoomKey, new string('.', 4096))) throw new RequestFailed(RequestFailed.PhoneFull);
+                        store.Delete(RoomKey);
+                    }
+                    me = newcomer ?? await Ask<Registered>("POST", "/v1/accounts", null);
                     if (me.secret == null) throw new RequestFailed(RequestFailed.NoAnswer);
+                    newcomer = me; // if there is no room for the key now, the next try does not begin yet another town
                     KeepAccount(me);
+                    newcomer = null;
                 }
                 kept = confirmed == null ? KeptTown(me.accountId) : null;
                 SessionOpened open = await OpenSession(me);
@@ -251,7 +300,7 @@ namespace Astra.Net
                 await LoadWords(open.words);
                 signInAgain = false;
                 seq = 0;
-                unsent = KeptActions();
+                if (confirmed == null) unsent = KeptActions(); // later on the list in here is the true one: a phone without room could not keep all of it
                 foreach (PlayerAction a in unsent) a.seq = ++seq; // same ids: what had arrived before is not done twice
                 if (unsent.Count > 0 && doneAt == Never) doneAt = clock.Milliseconds; // nobody knows how long the app was closed
                 retryDelay = 0;
@@ -268,7 +317,11 @@ namespace Astra.Net
                 if (!Shut(e)) SetState(Connection.Offline);
                 throw;
             }
-            if (confirmed.openBattle != 0) await SettleOpenBattle(confirmed.openBattle);
+            if (confirmed.openBattle != 0)
+            {
+                if (confirmed.openBattle != beginning) await SettleOpenBattle(confirmed.openBattle);
+            }
+            else if (owed == null && KeptBattle() is { } left) await SettleOpenBattle(left.battleId); // the app was closed before the answer came: the battle counts, but nobody has told the player
         }
 
         /// <summary>Nobody gets in for now, whatever is tried. False if it is something else.</summary>
@@ -301,13 +354,13 @@ namespace Astra.Net
                 SignIn who = new() { accountId = me.accountId, secret = key, look = new Look { war = true, news = board.Count == 0 ? 0 : board[0].id } };
                 try
                 {
-                    return await Ask<SessionOpened>("POST", "/v1/sessions", who);
+                    return await SignIn(who);
                 }
                 catch (RequestFailed) when (kept is { mark: null })
                 {
                     kept = null; // the town that was kept is not what it was: a whole one, then
                     store.Delete(TownKey);
-                    return await Ask<SessionOpened>("POST", "/v1/sessions", who);
+                    return await SignIn(who);
                 }
             }
             if (me.next == null) return await With(me.secret);
@@ -321,11 +374,72 @@ namespace Astra.Net
             {
                 open = await With(fits = me.next);
             }
-            KeepAccount(new Registered { accountId = me.accountId, secret = fits });
+            Keep(AccountKey, JsonConvert.SerializeObject(new Registered { accountId = me.accountId, secret = fits })); // or both keys stay there, and one of them fits
             return open;
         }
 
-        private void KeepAccount(Registered me) => store.Write(AccountKey, JsonConvert.SerializeObject(me));
+        /// <summary>Counts as given up until the answer is here, also for the next start: the app may be closed meanwhile.</summary>
+        private async Task<SessionOpened> SignIn(SignIn who)
+        {
+            long now = clock.Milliseconds;
+            if (astrayAt == Never)
+            {
+                int.TryParse(store.Read(AstrayKey), out astray);
+                astrayAt = now; // nobody knows how long the app was closed
+            }
+            NoneAstray(now);
+            Keep(AstrayKey, (++astray).ToString());
+            bool lost = false;
+            try
+            {
+                return await Ask<SessionOpened>("POST", "/v1/sessions", who);
+            }
+            catch (RequestFailed e) when (e.code == RequestFailed.NoAnswer)
+            {
+                lost = clock.Milliseconds - now >= LeftMs;
+                if (lost) astrayAt = clock.Milliseconds;
+                throw;
+            }
+            finally
+            {
+                if (!lost) Found();
+            }
+        }
+
+        /// <summary>After so long all of them have arrived or never will. What the next start would hear of them is forgotten as well.</summary>
+        private void NoneAstray(long now)
+        {
+            if (astray == 0 || now - astrayAt < AstrayMs) return;
+            astray = 0;
+            store.Delete(AstrayKey);
+        }
+
+        /// <summary>One sign-in less that may still be on its way.</summary>
+        private void Found()
+        {
+            if (--astray > 0) Keep(AstrayKey, astray.ToString());
+            else store.Delete(AstrayKey);
+        }
+
+        /// <summary>The key to the town. Nobody else can give it back, so nothing goes on before it is written down.</summary>
+        private void KeepAccount(Registered me)
+        {
+            if (!Keep(AccountKey, JsonConvert.SerializeObject(me))) throw new RequestFailed(RequestFailed.PhoneFull);
+        }
+
+        /// <summary>Keeps something for the next start. False if the phone has no room left: what the server knows as well is then not kept, and the game goes on all the same.</summary>
+        private bool Keep(string key, string value)
+        {
+            try
+            {
+                store.Write(key, value);
+                return true;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
 
         /// <summary>Gives up the town this device knows, so that the next Connect begins a new one. Only by the player's choice.</summary>
         public void ForgetAccount()
@@ -333,6 +447,8 @@ namespace Astra.Net
             store.Delete(AccountKey);
             store.Delete(UnsentKey);
             store.Delete(TownKey);
+            Paid();
+            unsent.Clear();
         }
 
         /// <summary>The town as it is here now, with its mark. The next start then has to hear only of what has changed.</summary>
@@ -340,8 +456,7 @@ namespace Astra.Net
         {
             if (confirmed?.mark == null || confirmed.mark == keptMark) return;
             string all = confirmed.all.ToString(Formatting.None);
-            store.Write(TownKey, Account + " " + confirmed.mark + " " + TownReader.Sum(all) + "\n" + all);
-            keptMark = confirmed.mark;
+            if (Keep(TownKey, Account + " " + confirmed.mark + " " + TownReader.Sum(all) + "\n" + all)) keptMark = confirmed.mark;
         }
 
         /// <summary>Null if there is none of this account, or if it is damaged.</summary>
@@ -398,7 +513,8 @@ namespace Astra.Net
                 string fresh = await Ask("GET", "/v1/content/" + version, null);
                 try { c = Content.Parse(fresh); }
                 catch (JsonException) { throw new RequestFailed(RequestFailed.NoAnswer); } // not from our server
-                store.Write(ContentKey, fresh);
+                catch (Exception) { throw new RequestFailed("MAINTENANCE"); } // of an older server, which lacks what this app needs: it is about to be updated
+                Keep(ContentKey, fresh);
             }
             Content = c;
             Rules = new VillageRules(c);
@@ -450,30 +566,76 @@ namespace Astra.Net
                 if (!known) kept = head + await Ask("GET", "/v1/words/" + language + "/" + version, null);
                 Dictionary<string, string> words = JsonConvert.DeserializeObject<Dictionary<string, string>>(kept.Substring(head.Length));
                 places.Clear();
-                foreach (string name in Content.missions.Select(m => m.name).Concat(Content.bots.Select(b => b.name)))
+                foreach (string name in Content.missions.Select(m => m.name).Concat(Content.bots.Select(b => b.name)).Concat(Content.alliances.bands.Select(b => b.name)))
                     if (words.TryGetValue(name, out string said)) places[name] = said;
                 Words.Into(Content, words);
                 translated = Content;
-                if (!known) store.Write(WordsKey, kept);
+                if (!known) Keep(WordsKey, kept);
             }
             catch (RequestFailed) { }
             catch (JsonException) { store.Delete(WordsKey); }
         }
 
-        /// <summary>The app was closed during a battle: the server settles it from the orders it has.</summary>
+        /// <summary>
+        /// Call it while the player is at home, in no battle: if the server still holds one, its beginning or its end got lost on the way. It is brought to its end, or the army would be away
+        /// until its time is up.
+        /// </summary>
+        public void SettleWhatHangs()
+        {
+            beginning = 0;
+            if (State != Connection.Online || confirmed is not { openBattle: not 0 } || clock.Milliseconds - settledAt < HangsEveryMs) return;
+            _ = SettleOpenBattle(confirmed.openBattle);
+        }
+
+        private sealed class OwedBattle
+        {
+            public long battleId;
+            public OrderBatch whole;
+        }
+
+        /// <summary>The app was closed during a battle, or its end did not get through: the server settles it from the orders it has, or from all of them if they are still known here.</summary>
         private async Task SettleOpenBattle(long battleId)
+        {
+            if (settling == battleId) return; // the sign-in has asked, and whoever comes home asks as well: the second answer would know nothing of what the first one has paid
+            (settling, settledAt) = (battleId, clock.Milliseconds);
+            owed ??= KeptBattle();
+            if (owed?.battleId != battleId) Paid();
+            Settled s;
+            try
+            {
+                s = await Ask<Settled>("POST", "/v1/battles/" + battleId + "/finish", owed?.whole);
+            }
+            catch (RequestFailed e)
+            {
+                if (e.code is not (RequestFailed.NoAnswer or "BUSY" or "TOO_MANY")) Paid(); // it does not take them
+                return; // the server settles it by itself when its time is up
+            }
+            finally
+            {
+                settling = 0;
+            }
+            Take(s.town);
+            bool all = owed != null && owed.whole.hash == s.outcome?.result?.hash;
+            Paid();
+            if (s.outcome != null) CutOff?.Invoke(battleId, all); // otherwise nobody had been sent into battle
+        }
+
+        private OwedBattle KeptBattle()
         {
             try
             {
-                Settled s = await Ask<Settled>("POST", "/v1/battles/" + battleId + "/finish", null);
-                Take(s.town);
-                if (s.outcome == null) return; // nobody had been sent into battle
+                return JsonConvert.DeserializeObject<OwedBattle>(store.Read(OwedKey) ?? "") is { whole: { brief: not null } } kept ? kept : null;
             }
-            catch (RequestFailed)
+            catch (JsonException)
             {
-                return; // the server settles it by itself when its time is up
+                return null;
             }
-            CutOff?.Invoke(battleId);
+        }
+
+        private void Paid()
+        {
+            owed = null;
+            store.Delete(OwedKey);
         }
 
         // ---------------------------------------------------------------- village actions: shown at once, confirmed later
@@ -484,8 +646,13 @@ namespace Astra.Net
             if (Shown == null || State is not (Connection.Online or Connection.Retrying or Connection.Connecting or Connection.Offline))
                 return RequestFailed.NoAnswer;
             if (Peace && Rules.goods.Signs(a)) return VillageRules.TREATY_RUNS; // the town itself does not know of its peace
-            string code = Rules.Apply(Shown, a, Now);
+            long now = Now;
+            Rules.Settle(Shown, now);
+            int first = Shown.nextId;
+            a.made = a.more = 0;
+            string code = Rules.Apply(Shown, a, now);
             if (code != VillageRules.OK) return code;
+            if (Shown.nextId > first) (a.made, a.more) = (first, Shown.nextId - first - 1);
             a.id = NewId();
             a.seq = ++seq;
             a.ago = 0;
@@ -493,7 +660,8 @@ namespace Astra.Net
             foreach (PlayerAction w in unsent) w.ago = (int)Math.Min(LongestAgoMs, w.ago + since);
             doneAt = clock.Milliseconds;
             if (unsent.Count == 0) waitingSince = doneAt;
-            unsent.Add(a);
+            unsent.Add(a.Named(n => mine.TryGetValue(n, out int said) ? -said : n)); // whoever asked for it goes on with the numbers that are shown
+            for (int i = first; i < Shown.nextId; i++) mine[i] = i;
             Keep();
             if (State == Connection.Online) nextSend = Math.Min(nextLook, SendDue); // but a server that does not answer keeps its pause
             Changed?.Invoke();
@@ -511,9 +679,10 @@ namespace Astra.Net
             ticked = now;
             resting = false;
             if (State != Connection.Online && State != Connection.Retrying) return;
+            NoneAstray(now);
             if (line != null) MindTheLine(now);
             if (sending != null) return;
-            if (now >= nextSend) Send();
+            if (now >= nextSend || back && State == Connection.Online) Send();
             else if (State == Connection.Online && (NewsDue(now) && (nextNews == 0 || Watched || lined) || WarDue(now) && (nextWar == 0 || Watched || lined))) Send(aside: true);
         }
 
@@ -613,11 +782,32 @@ namespace Astra.Net
         {
             newsAt = clock.Milliseconds;
             nextNews = newsAt + (lined ? QuietEveryMs : NewsEveryMs);
-            board.InsertRange(0, fresh);
+            if (fresh.Count >= FreshLength) // there may be more between these and what is here: whoever scrolls back gets all of it
+            {
+                board.Clear();
+                boardWhole = false;
+            }
+            board.InsertRange(0, Told(fresh));
             foreach (News gone in fresh.Where(n => n.kind == "unsaid")) board.RemoveAll(n => n.kind == "chat" && n.id == gone.n);
             if (board.Count > BoardLength) board.RemoveRange(BoardLength, board.Count - BoardLength);
             if (read < 0) KeepRead(); // what was there before this device knew the alliance is not new
             if (fresh.Count > 0) Changed?.Invoke();
+        }
+
+        /// <summary>The board goes on before its last entry here.</summary>
+        public bool OlderNews => !boardWhole && board.Count is > 0 and < BoardLength;
+
+        /// <summary>Fetches the page before the last entry here: the player has scrolled back to it.</summary>
+        public async Task LoadOlderNews()
+        {
+            if (!OlderNews) return;
+            long of = boardOf, last = board[^1].id;
+            List<News> page = Told(await Look<List<News>>("/v1/alliance/news?before=" + last));
+            if (boardOf != of || board.Count == 0 || board[^1].id != last) return; // another alliance by now, or so much has come that the board has begun anew
+            boardWhole = page.Count < PageLength;
+            HashSet<long> unsaid = new(board.Where(n => n.kind == "unsaid").Select(n => n.n)); // taken back while the page was on its way
+            board.AddRange(page.Where(n => n.kind != "chat" || !unsaid.Contains(n.id)).Take(BoardLength - board.Count));
+            Changed?.Invoke();
         }
 
         private void Hear(WarSign sign)
@@ -658,7 +848,7 @@ namespace Astra.Net
         public void Hide(long writer)
         {
             if (!Hidden.Add(writer)) return;
-            store.Write(HiddenKey, string.Join(" ", Hidden));
+            Keep(HiddenKey, string.Join(" ", Hidden));
             Changed?.Invoke();
         }
 
@@ -673,13 +863,14 @@ namespace Astra.Net
         private void KeepRead()
         {
             read = board.Count == 0 ? 0 : board[0].id;
-            store.Write(ReadKey, boardOf + ":" + read);
+            Keep(ReadKey, boardOf + ":" + read);
         }
 
         /// <summary>Into an alliance, into another one, or out of it.</summary>
         private void EnterAlliance(long id)
         {
             boardOf = id;
+            boardWhole = board.Count == 0; // otherwise the first answer from there begins where this board has ended
             board.Clear();
             War = null;
             nextWar = nextNews = 0;
@@ -687,8 +878,8 @@ namespace Astra.Net
             read = kept.Length == 2 && kept[0] == id.ToString() && long.TryParse(kept[1], out long last) ? last : -1;
         }
 
-        /// <summary>Whether the last look saw a troop level that waits to be claimed.</summary>
-        private bool claimed;
+        /// <summary>How many troop levels the last look has seen that wait to be claimed.</summary>
+        private int claimed;
 
         /// <summary>Brings Shown up to the present. True if something finished.</summary>
         public bool Settle()
@@ -696,7 +887,7 @@ namespace Astra.Net
             if (Shown == null) return false;
             string before = Shown.Digest();
             Rules.Settle(Shown, Now);
-            bool claims = Rules.Studied(Shown, Now); // that changes nothing in the town yet, but what there is to do
+            int claims = Rules.StudiesDone(Shown, Now); // that changes nothing in the town yet, but what there is to do
             if (before == Shown.Digest() && claims == claimed) return false;
             claimed = claims;
             Changed?.Invoke();
@@ -736,6 +927,16 @@ namespace Astra.Net
             (nextLine, linePause, mute) = (0, 0, false);
         }
 
+        /// <summary>
+        /// The player is back, perhaps after hours in which the clock of the device stood still. An answer that is read only now may be as old as that,
+        /// so the next Tick asks once more, whatever was on its way.
+        /// </summary>
+        public void Back()
+        {
+            back = true;
+            TryNow();
+        }
+
         /// <summary>The app is put aside: sends what is unsent, if there is anything, and keeps the town for the next start. At once, because nobody knows how long the app will still live; and again with the answer.</summary>
         public async Task Rest()
         {
@@ -761,6 +962,7 @@ namespace Astra.Net
         {
             bool town = true;
             askedAt = clock.Milliseconds;
+            if (!aside) back = false;
             try
             {
                 if (signInAgain) await Connect();
@@ -777,18 +979,22 @@ namespace Astra.Net
                     new ActionBatch { actions = batch.Count > 0 ? batch.ConvertAll(a => a.Older(waited, (int)LongestAgoMs)) : null, look = look.town && !look.war && look.news < 0 ? null : look });
                 if (town && answer.town == null) throw new RequestFailed(RequestFailed.NoAnswer); // not from our server, or it would have sent the town
                 List<(PlayerAction, string)> refused = new();
+                Dictionary<int, int> real = new();
                 foreach (PlayerAction a in batch)
                 {
                     if (!unsent.Remove(a)) continue;
-                    string code = answer.answers?.Find(x => x.id == a.id)?.code ?? VillageRules.OK;
+                    ActionAnswer said = answer.answers?.Find(x => x.id == a.id);
+                    string code = said?.code ?? VillageRules.OK;
                     if (code != VillageRules.OK) refused.Add((a, code));
+                    for (int i = 0; a.made > 0 && i <= a.more; i++) real[a.made + i] = code != VillageRules.OK ? VillageRules.NOBODY : (said is { made: > 0 } ? said.made : a.made) + i;
                 }
+                if (real.Count > 0) unsent = unsent.ConvertAll(a => a.Named(n => n < 0 && real.TryGetValue(-n, out int known) ? known : n)); // now what they name is known to the server
                 if (batch.Count > 0) Keep();
                 if (all) waitingSince = askedAt; // what waits now was done after that
                 retryDelay = 0;
                 serverErrors = 0;
                 SetState(Connection.Online);
-                if (answer.town != null) Take(answer.town);
+                if (!(answer.town != null && Take(answer.town)) && batch.Count > 0) Rebuild(); // a newer town is here already, but these steps are not to be done once more on top of it
                 if (boardOf == of && Membership != null) Hear(answer.war, answer.news); // it may be another alliance by now
                 foreach ((PlayerAction action, string code) in refused) TakenBack?.Invoke(action, code);
             }
@@ -838,6 +1044,7 @@ namespace Astra.Net
             switch (e.code)
             {
                 case "SESSION_ENDED":
+                case RequestFailed.UnknownAccount: // another device has taken the key away from this one
                     SignedOut();
                     return;
                 case Stale:
@@ -917,11 +1124,12 @@ namespace Astra.Net
         private void Keep()
         {
             if (unsent.Count == 0) store.Delete(UnsentKey);
-            else store.Write(UnsentKey, JsonConvert.SerializeObject(unsent));
+            // without room the older list stays, and whatever the server has answered since then would be done once more at the next start
+            else if (!Keep(UnsentKey, JsonConvert.SerializeObject(unsent)) && KeptActions().FirstOrDefault()?.id != unsent[0].id) store.Delete(UnsentKey);
         }
 
         /// <summary>Takes the server's word. Older news than we have is ignored.</summary>
-        private void Take(Town h)
+        private bool Take(Town h)
         {
             if (State != Connection.Retrying) // whatever brought it, it is new
             {
@@ -929,19 +1137,22 @@ namespace Astra.Net
                 nextLook = lookedAt + (lined ? QuietEveryMs : h.raidedUntil > 0 ? RaidedEveryMs : quiet ? QuietEveryMs : h.membership == null ? AloneEveryMs : LookEveryMs);
                 nextSend = unsent.Count > 0 ? Math.Min(nextLook, SendDue) : nextLook;
             }
-            if (confirmed != null && h.revision < confirmed.revision) return;
+            if (confirmed != null && h.serverTime < confirmed.serverTime + BroughtBackMs && (h.revision < confirmed.revision || h.revision == confirmed.revision && h.serverTime < confirmed.serverTime)) return false;
+            long heard = h.serverTime - clock.Milliseconds;
+            if (!back || confirmed == null || heard > offset) offset = heard; // while the app was aside the answer has only become older
             confirmed = h;
-            offset = h.serverTime - clock.Milliseconds;
             long alliance = h.membership?.id ?? 0;
             if (alliance != boardOf) EnterAlliance(alliance);
             if (string.IsNullOrEmpty(h.membership?.war)) War = null;
             else if (War?.state != h.membership.war) nextWar = 0;
             Rebuild();
+            return true;
         }
 
         private void Rebuild()
         {
             Village v = confirmed.all["village"].ToObject<Village>();
+            v.numbered = new Spots();
             try
             {
                 long at = Math.Min(Now, confirmed.serverTime);
@@ -956,6 +1167,10 @@ namespace Astra.Net
                 Stop(e.ToString());
                 return;
             }
+            mine.Clear();
+            foreach (KeyValuePair<int, int> n in v.numbered)
+                if (n.Value != VillageRules.NOBODY) mine[n.Value] = n.Key;
+            v.numbered = null;
             Shown = v;
             Changed?.Invoke();
         }
@@ -963,15 +1178,57 @@ namespace Astra.Net
         // ---------------------------------------------------------------- battles: the server first
 
         /// <summary>What a town is called here. In some battles the other side is always a player, and what players call themselves stays as it is.</summary>
-        private string Here(string town, string kind) => kind is "raid" or "war" or "friendly" || !places.TryGetValue(town, out string said) ? town : said;
+        private string Here(string town, string kind) => kind is "raid" or "friendly" ? town : kind == "war" || town.StartsWith(Wild) ? Wildly(town) : places.TryGetValue(town, out string said) ? said : town;
+
+        /// <summary>Stands before every name of barbarians in a World War and of barbarians and missions on the board of the alliance, and before no other: Wars.java.</summary>
+        private const char Wild = '~';
+
+        /// <summary>A name out of a World War. Barbarians who are there twice have a number behind it.</summary>
+        private string Wildly(string name)
+        {
+            if (string.IsNullOrEmpty(name) || name[0] != Wild) return name;
+            string town = name.Substring(1);
+            if (places.TryGetValue(town, out string said)) return said;
+            int gap = town.LastIndexOf(' ');
+            return gap > 0 && places.TryGetValue(town.Substring(0, gap), out said) ? said + town.Substring(gap) : town;
+        }
+
+        private List<News> Told(List<News> news)
+        {
+            foreach (News n in news) n.other = Wildly(n.other);
+            return news;
+        }
 
         /// <summary>Finds a town to raid or for a Strike, or prepares a mission, an attack in a war or a Friendly Challenge. Costs no army yet.</summary>
         public async Task<Offer> FindBattle(BattleRequest what)
         {
             await SendEverything();
-            what.requestId = NewId();
-            what.after = offered?.told != null ? offered.battleId : 0;
-            Offer o = await Insist<Offer>("POST", "/v1/battles", what);
+            long agreed = what.crowns;
+            void Named(string id) // what may be another number at the next tap is no part of the name
+            {
+                bool sent = id != "";
+                (what.requestId, what.after) = (id, sent && offered?.told != null ? offered.battleId : 0);
+                (what.crowns, what.unseen) = sent ? (agreed, unseen) : (0, 0);
+            }
+            bool fee = string.IsNullOrEmpty(what.mission) && !what.strike && what.warPlace == 0 && what.revenge == 0 && what.challenge == 0;
+            Task<Offer> Search()
+            {
+                if (fee) return Once<Offer>("/v1/battles", what, Named);
+                Named(NewId()); // costs nothing, and whoever taps once more means the army of now, not the one of a tap nobody has answered
+                return Insist<Offer>("POST", "/v1/battles", what);
+            }
+            Offer o = null;
+            try
+            {
+                o = await Search();
+            }
+            catch (RequestFailed e) when (e.code == "OFFER_LAPSED") { }
+            if (o == null || o.expiresAt <= Now) // the one that was found while nobody heard of it is gone again
+            {
+                unseen = fee && o != null ? o.battleId : 0;
+                o = await Search();
+            }
+            unseen = 0;
             if (o.change != null && (o.told = Applied(offered?.told, o.change)) == null)
             {
                 what.after = 0; // it does not fit. The same question brings the same offer once more, and whole
@@ -1002,12 +1259,15 @@ namespace Astra.Net
         public async Task<BattleRecord> BeginBattle(Offer offer)
         {
             await SendEverything();
+            beginning = offer.battleId;
             string start = "/v1/battles/" + offer.battleId + "/start";
             Started s = await Insist<Started>("POST", start, new StartRequest { change = offer.told != null });
             offered = null;
             Take(s.town);
             BattleRecord record = s.record ?? Applied(offer.told, s.change)?.ToObject<BattleRecord>();
-            return record ?? (await Insist<Started>("POST", start, null)).record; // it has begun in any case, and a repeat brings all of it
+            record ??= (await Insist<Started>("POST", start, null)).record; // it has begun in any case, and a repeat brings all of it
+            beginning = 0;
+            return record;
         }
 
         /// <summary>Hands in the orders the server does not have yet. Returns how many it has.</summary>
@@ -1023,6 +1283,11 @@ namespace Astra.Net
         {
             Task<Settled> With(int first) => Insist<Settled>("POST", "/v1/battles/" + battleId + "/finish",
                 new OrderBatch(orders, first, hash));
+            if (owed?.battleId != battleId)
+            {
+                owed = new OwedBattle { battleId = battleId, whole = new OrderBatch(orders, 0, hash) };
+                Keep(OwedKey, JsonConvert.SerializeObject(owed));
+            }
             Settled s;
             try
             {
@@ -1033,6 +1298,7 @@ namespace Astra.Net
                 s = await With(0); // it has lost some, for example because its database had to be brought back
             }
             Take(s.town);
+            if (owed?.battleId == battleId) Paid(); // an answer can be so late that another battle is owed by now
             return s.outcome;
         }
 
@@ -1055,6 +1321,7 @@ namespace Astra.Net
         {
             Replay r = await Look<Replay>("/v1/battles/" + battleId + "/replay");
             r.opponent = Here(r.opponent, r.kind);
+            r.attacker = Wildly(r.attacker);
             return r;
         }
 
@@ -1066,8 +1333,8 @@ namespace Astra.Net
         public async Task AllianceDo(string verb, AllianceRequest q)
         {
             await SendEverything(); // it may cost what an unsent action has just brought in
-            q.id = NewId();
-            Take(await Insist<Town>("POST", "/v1/alliance/" + verb, q));
+            long agreed = q.crowns;
+            Take(await Once<Town>("/v1/alliance/" + verb, q, id => (q.id, q.crowns) = (id, id == "" ? 0 : agreed)));
             nextWar = nextNews = 0; // it may stand on the board already
         }
 
@@ -1083,9 +1350,23 @@ namespace Astra.Net
         /// <summary>By the Medals of their members, or by the Glory won in World Wars.</summary>
         public Task<List<AllianceRow>> AllianceRanking(bool glory) => Look<List<AllianceRow>>("/v1/alliances/ranking?by=" + (glory ? "glory" : "medals"));
 
-        public Task<War> LoadWar() => Look<War>("/v1/war");
+        public async Task<War> LoadWar()
+        {
+            War war = await Look<War>("/v1/war");
+            foreach (WarSide side in war.sides)
+            {
+                side.name = Wildly(side.name);
+                foreach (WarSpot s in side.spots) (s.name, s.by) = (Wildly(s.name), Wildly(s.by));
+            }
+            return war;
+        }
 
-        public Task<Scouted> ScoutWar(int place) => Look<Scouted>("/v1/war/" + place);
+        public async Task<Scouted> ScoutWar(int place)
+        {
+            Scouted base_ = await Look<Scouted>("/v1/war/" + place);
+            base_.name = Wildly(base_.name);
+            return base_;
+        }
 
         /// <summary>A War Base of one's own side, with what allies have donated.</summary>
         public Task<Ally> VisitAlly(int place) => Look<Ally>("/v1/war/ally/" + place);
@@ -1132,8 +1413,7 @@ namespace Astra.Net
         private async Task<Bag> Prize(string path, PrizeRequest q)
         {
             await SendEverything();
-            q.id = NewId();
-            Take(await Insist<Town>("POST", path, q));
+            Take(await Once<Town>(path, q, id => q.id = id));
             return Shown.cargo;
         }
 
@@ -1164,6 +1444,7 @@ namespace Astra.Net
         public async Task UseLink(string code)
         {
             await SendEverything(); // another device may go on with the town that is left here
+            KeepAccount(KeptAccount()); // a phone without room finds that out before the code is used up
             Registered key = await Ask<Registered>("POST", "/v1/link/use", new LinkCode { code = code });
             if (key.secret == null) throw new RequestFailed(RequestFailed.NoAnswer);
             KeepAccount(key);
@@ -1179,7 +1460,7 @@ namespace Astra.Net
             me.next ??= NewKey();
             KeepAccount(me);
             Link link = await Insist<Link>("POST", "/v1/link/alone", me);
-            KeepAccount(new Registered { accountId = me.accountId, secret = me.next });
+            Keep(AccountKey, JsonConvert.SerializeObject(new Registered { accountId = me.accountId, secret = me.next }));
             return link;
         }
 
@@ -1228,6 +1509,28 @@ namespace Astra.Net
             finally
             {
                 Unanswered = false;
+            }
+        }
+
+        /// <summary>
+        /// Asks for something that must happen only once, under an id of its own. Nobody knows whether it has happened if there was no answer to the end. Whoever taps once more soon after that means the same,
+        /// so it goes out with the same id, and the server does it once.
+        /// </summary>
+        private async Task<T> Once<T>(string path, object body, Action<string> name)
+        {
+            name("");
+            string what = path + JsonConvert.SerializeObject(body, Short);
+            string id = unheard.TryGetValue(what, out (string id, long at) before) && clock.Milliseconds - before.at < UnheardMs ? before.id : NewId();
+            unheard.Remove(what);
+            name(id);
+            try
+            {
+                return await Insist<T>("POST", path, body);
+            }
+            catch (RequestFailed e) when (e.code is RequestFailed.NoAnswer or "BUSY" or "TOO_MANY")
+            {
+                unheard[what] = (id, clock.Milliseconds);
+                throw;
             }
         }
 
@@ -1302,6 +1605,7 @@ namespace Astra.Net
         private async Task<string> Ask(string method, string path, object body, string mark = null)
         {
             if (State == Connection.Stopped) throw new RequestFailed(RequestFailed.NoAnswer);
+            if (lapsed != null && lapsed == token && (path.EndsWith("/orders") || path.EndsWith("/finish"))) token = (await OpenSession(KeptAccount())).token; // a battle goes on; the rest of signing in waits until it is over
             // a POST always has a body: Unity would call an empty one a form, and the server takes no forms
             string text = body != null ? JsonConvert.SerializeObject(body, Short) : method == "POST" ? "{}" : null;
             string with = token;
@@ -1336,7 +1640,15 @@ namespace Astra.Net
             }
             if (code == "SESSION_ENDED")
             {
-                if (with != token) code = RequestFailed.NoAnswer; // this device has signed in again meanwhile
+                if (with != token || lapsed == token) code = RequestFailed.NoAnswer; // this device has signed in again meanwhile, or is about to
+                else if (State != Connection.Connecting && astray > 0 && clock.Milliseconds - astrayAt < AstrayMs) // one of its own that was given up long ago
+                {
+                    Found();
+                    lapsed = token;
+                    signInAgain = true;
+                    LookSoon();
+                    code = RequestFailed.NoAnswer;
+                }
                 else if (State != Connection.Connecting) SignedOut();
             }
             throw new RequestFailed(code, millis);

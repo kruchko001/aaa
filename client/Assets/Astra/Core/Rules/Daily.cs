@@ -5,7 +5,7 @@ using static Astra.Rules.Content;
 
 namespace Astra.Rules
 {
-    /// <summary>What begins anew every day: nine goals, the Strikes and the league boat. A day begins at midnight UTC, for everybody at once.
+    /// <summary>What begins anew every day: nine goals, the Strikes and the league boat. A day begins at midnight UTC, for everybody at once; only the goals change at another hour.
     /// A goal pays by itself as soon as it is reached and the stores have room. What is still open when the day ends is lost.</summary>
     public sealed class Daily {
         private const long HOUR_MS = 3_600_000L;
@@ -26,8 +26,8 @@ namespace Astra.Rules
         }
 
         /// <summary>When the goals this town has now are over.</summary>
-        internal long Ends(Village v) {
-            return v.goalEra > 0 ? (v.goalDay + 1) * DAY_MS : long.MaxValue;
+        public long Ends(Village v) {
+            return v.goalEra > 0 ? (v.goalDay + 1) * DAY_MS + def.goalHour * HOUR_MS : long.MaxValue;
         }
 
         // ------------------------------------------------------------------ goals
@@ -79,10 +79,10 @@ namespace Astra.Rules
         }
 
         /// <summary>Pays what has been reached, and sets new goals on a new day or in a new age. This follows everything that can make a
-        /// difference (an action, a battle, a building that is ready, midnight), so it never matters when somebody looks.</summary>
+        /// difference (an action, a battle, a building that is ready, the hour of new goals), so it never matters when somebody looks.</summary>
         public void Settle(Village v, long now) {
             int era = rules.Era(v);
-            long day = Math.Max(v.goalDay, now / DAY_MS);
+            long day = Math.Max(v.goalDay, (now - def.goalHour * HOUR_MS) / DAY_MS);
             if (v.goalEra > 0) {
                 bool feast = era > v.goalEra && day == v.goalDay; // a new age pays for everything, reached or not
                 foreach (DailyGoalDef g in Goals(v.goalEra)) {

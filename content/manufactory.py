@@ -24,7 +24,7 @@ VERBS = {
     "decrease_dmg_traps": ("covertraps", "covertraps", "", ""), "decrease_dmg_air_defense": ("coverair", "coverair", "", ""), "decrease_dmg_sam_battery": ("coversam", "coversam", "", ""),
     "increase_rally_effect": ("assaultrally", "assaultrally", "", ""), "protect_on_spawn": ("safe", "safe", "", "safe"), "protect_duration": ("safe", "safe", "", "safe"),
     "increase_spawn_speed": ("", "", "", "sooner"), "increase_unit_hitpoints": ("crew:hp", "crew:hp", "", "crew:hp"), "increase_max_deployed_troops": ("cargo", "cargo", "", "guards"),
-    "deploy_target_immunity": ("unseen", "unseen", "", ""), "heal_while_stationary": ("mends", "mends", "mends", ""), "heal_in_tray": ("mends", "mends", "", ""),
+    "deploy_target_immunity": ("unseen", "unseen", "", ""), "heal_while_stationary": ("mends", "mends", "mends", ""), "heal_in_tray": ("refits", "refits", "", ""),
     "spawn_unit_sabotage_immunity": ("", "", "", "loyal"), "spawn_suppress_immunity": ("", "", "", "steady"), "aoe_damage": ("burst", "", "", ""),
     "increase_aoe_damage_radius": ("burstfarther", "", "", ""), "spawn_paratrooper_on_death": ("survivor", "", "", ""), "attacks_slow_enemy": ("slows", "", "", ""),
     "wave_decoy_spawn": ("", "", "", "decoys"), "wave_machine_gun_spawn": ("gunners", "gunners", "", "gunners"), "decrease_tower_dmg": ("covertowers", "covertowers", "", ""),
@@ -50,7 +50,7 @@ MUNITIONS = {
     "m-transmitter": ("Obstruction Transmitter", "Their gunners only hear noise."),
     "m-jammer": ("DRFM Jammer", "Shows them a plane where there is none."),
     "m-alert": ("Emergency Alert System", "Wakes them all, and nobody turns coat."),
-    "m-hte": ("H.T.E. Rounds", "Made for everything that has thick walls."),
+    "m-hte": ("H.T.E. Rounds", "Hits harder, whatever stands in the way."),
     "m-explosive": ("Explosive Rounds", "One shot, and everybody around feels it."),
     "m-seats": ("Ejection Seats", "The plane is lost. The pilot is not."),
 }

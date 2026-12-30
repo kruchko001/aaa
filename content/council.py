@@ -16,13 +16,13 @@ TROOPS = dict(heavyinfantry="soldier", rangedinfantry="archer", heavycavalry="ca
               bomber="bomber", bazooka="bazooka", heavytank="heavytank", machinegun="machinegun", rangedsiege="rangedsiege", mrl="mrl", paratrooper="paratrooper",
               attackheli="attackheli", generals="generals", apc="apc", armoredcar="armoredcar", recon="recon", transport="transport", supportheli="supportheli")
 HOUSES = dict(air_defense="airdefense", missile_silo="missilesilo", tower="tower", wall="walls", catapult="catapult", redoubt="redoubt", sniper_tower="snipertower",
-              anti_tank_gun="ballistatower", defensive_tower="shooting", all_defensive_tower="shooting", ballista_tower="ballistatower", silo="missilesilo")
+              anti_tank_gun="ballistatower", defensive_tower="tower", all_defensive_tower="shooting", ballista_tower="ballistatower", silo="missilesilo")
 # Whatever is not simply hitpoints, damage or speed of somebody
 OWN = {
     "decrease_duration_protect": "foe:lasts:protect", "increase_duration_protect": "lasts:protect", "increase_duration_sabotage": "lasts:sabotage",
-    "decrease_library_oil_cost": "library:oil", "decrease_spawn_time_defender": "pace:guards", "increase_spawn_speed_defender": "pace:guards",
+    "decrease_library_oil_cost": "library:oil", "decrease_spawn_time_defender": "pace:guards", "increase_spawn_speed_defender": "beside:guards",
     "increase_atk_speed_defender": "guard:quick:all", "increase_movespeed_defender": "guard:speed:all", "increase_dmg_defender": "guard:damage:all",
-    "increase_hp_defender": "guard:hp:all", "increase_hp_bunker_and_stable_defender": "guard:hp:bunkerdefender guard:hp:stabledefender",
+    "increase_hp_defender": "guard:hp:all", "increase_hp_bunker_and_stable_defender": "guard:hp:bunkertank guard:hp:stabledefender",
     "increase_bonus_dmg_recon_scan": "scan", "increase_harvest_all": "gathering", "increase_harvest_food": "rate:food", "increase_harvest_gold": "rate:gold",
     "increase_harvest_oil": "rate:oil", "increase_healing_supplycart": "damage:supplywagon", "increase_healing_supplycart_and_heli": "damage:supplywagon damage:supportheli",
     "increase_looted_oil": "loot:oil", "increase_looted_resource_all": "loot", "increase_looted_resource_refund": "refund", "increase_protected_oil": "raided:oil",

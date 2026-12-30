@@ -90,9 +90,9 @@ public final class EventBuildings {
         }
         v.cargo.clear();
         if (!d.fills.isEmpty()) {
-            Map<String, Long> bounty = content.eras.get(rules.era(v) - 1).bounty;
-            String what = bounty.containsKey(d.fills) ? d.fills : "gold";
-            long taken = rules.gather(v, what, VillageRules.portion(bounty.get(what), d.share));
+            Map<String, Long> wage = content.eras.get(rules.era(v) - 1).wage;
+            String what = wage.containsKey(d.fills) ? d.fills : "gold";
+            long taken = rules.gather(v, what, VillageRules.portion(wage.get(what), d.share));
             if (taken == 0) {
                 return VillageRules.STORAGE_FULL;
             }

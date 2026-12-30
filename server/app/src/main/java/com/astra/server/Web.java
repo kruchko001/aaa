@@ -10,11 +10,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.TypeMismatchException;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
@@ -24,6 +26,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.transaction.CannotCreateTransactionException;
+import org.springframework.transaction.TransactionSystemException;
 import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -267,9 +270,18 @@ public final class Web {
             return alliances.ranking(by.equals("glory"));
         }
 
+        /** A look is several questions one after the other. What it is about may go away in between; asked once more, the answer says so. */
+        private static <T> T look(Supplier<T> all) {
+            try {
+                return all.get();
+            } catch (EmptyResultDataAccessException e) {
+                return all.get();
+            }
+        }
+
         @GetMapping("/alliance")
         Api.Alliance alliance(@RequestAttribute(ACCOUNT) long account) {
-            return alliances.mine(account);
+            return look(() -> alliances.mine(account));
         }
 
         /** What is new on the board since the last look. */
@@ -278,9 +290,14 @@ public final class Web {
             return alliances.news(account, after);
         }
 
+        @GetMapping(value = "/alliance/news", params = "before")
+        List<Api.News> olderNews(@RequestAttribute(ACCOUNT) long account, @RequestParam long before) {
+            return alliances.older(account, before);
+        }
+
         @GetMapping("/alliance/laws")
         Api.Laws laws(@RequestAttribute(ACCOUNT) long account) {
-            return parliament.view(account);
+            return look(() -> parliament.view(account));
         }
 
         /** Answers with the town, which knows the alliance; the rest is looked up when a window shows it. */
@@ -292,23 +309,23 @@ public final class Web {
 
         @GetMapping("/war")
         Api.War war(@RequestAttribute(ACCOUNT) long account) {
-            return wars.view(account);
+            return look(() -> wars.view(account));
         }
 
         /** How the war stands, in a few numbers. */
         @GetMapping("/war/sign")
         Api.WarSign warSign(@RequestAttribute(ACCOUNT) long account) {
-            return wars.sign(account);
+            return look(() -> wars.sign(account));
         }
 
         @GetMapping("/war/{place}")
         Api.Scouted scout(@RequestAttribute(ACCOUNT) long account, @PathVariable int place) {
-            return wars.scout(account, place);
+            return look(() -> wars.scout(account, place));
         }
 
         @GetMapping("/war/ally/{place}")
         Api.Ally ally(@RequestAttribute(ACCOUNT) long account, @PathVariable int place) {
-            return wars.ally(account, place);
+            return look(() -> wars.ally(account, place));
         }
 
         @GetMapping("/events")
@@ -528,6 +545,9 @@ public final class Web {
         static boolean databaseAway(Throwable e) {
             for (int deep = 0; e != null && deep < 20; e = e.getCause(), deep++) {
                 if (e instanceof SQLException s && (READ_ONLY.contains(s.getErrorCode()) || s.getSQLState() != null && s.getSQLState().startsWith("08"))) {
+                    return true;
+                }
+                if (e instanceof TransactionSystemException) { // neither the end nor the way back got through
                     return true;
                 }
             }

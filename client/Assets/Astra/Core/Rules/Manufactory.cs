@@ -17,6 +17,8 @@ namespace Astra.Rules
         private const string MATERIALS_MADE = "got:materials";
 
         private const long MINUTE_MS = 60_000L;
+        /// <summary>From this level on some have learned to make more of a munition.</summary>
+        private const int HIGH_LEVEL = 10;
         /// <summary>How far a slot has come is kept in so many parts of a batch while the pace changes.</summary>
         private const long FINE = 1_000_000_000L;
 
@@ -425,6 +427,15 @@ namespace Astra.Rules
             return null;
         }
 
+        /// <summary>How many of the munitions somebody carries are of level 10 or higher.</summary>
+        public static int Best(Village v, string who) {
+            int n = 0;
+            foreach (Village.Piece p in v.pieces) {
+                n += p.on == who && p.level >= HIGH_LEVEL ? 1 : 0;
+            }
+            return n;
+        }
+
         /// <summary>Whether both places are taken.</summary>
         public static bool Laden(Village v, string who) {
             return Carried(v, who, 0) != null && Carried(v, who, 1) != null;
@@ -476,26 +487,26 @@ namespace Astra.Rules
             if (k == null || k.worn == "") {
                 return 0;
             }
-            WearerDef w = content.Wearer(k.worn);
-            int plain = 0;
-            int special = 0;
+            int total = 0;
             foreach (Village.Piece p in v.pieces) {
-                if (p.on != k.worn) {
+                total += p.on == k.worn ? Gives(v, p, k) : 0;
+            }
+            return total;
+        }
+
+        /// <summary>What this one gives of a kind to whoever carries it, in tenths.</summary>
+        internal int Gives(Village v, Village.Piece p, KindDef k) {
+            WearerDef w = content.Wearer(k.worn);
+            int more = 10 * rules.laws.Sum(v, "munitions"); // a point for each of their steps that is about hitpoints, damage or speed
+            int total = 0;
+            foreach (GainDef g in content.Munition(p.kind).gives) {
+                VerbDef verb = content.Verb(g.kind);
+                if (g.level > p.level || Content.WordOf(verb, w) != k.word) {
                     continue;
                 }
-                foreach (GainDef g in content.Munition(p.kind).gives) {
-                    VerbDef verb = content.Verb(g.kind);
-                    if (g.level > p.level || Content.WordOf(verb, w) != k.word) {
-                        continue;
-                    }
-                    if (verb.plain) {
-                        plain += g.tenths;
-                    } else {
-                        special += g.tenths;
-                    }
-                }
+                total += g.tenths + (verb.plain ? more : 0);
             }
-            return special + (plain == 0 ? 0 : (int)VillageRules.Portion(plain, 100 + rules.laws.Sum(v, "munitions")));
+            return total;
         }
 
         // ------------------------------------------------------------------ what attackers take

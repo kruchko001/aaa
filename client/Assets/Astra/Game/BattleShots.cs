@@ -23,6 +23,8 @@ namespace Astra.Game
             public Vector3 from, to;
             /// <summary>How high its way is bent, how wide it bursts, and when it leaves the next puff of smoke, in seconds of the battle.</summary>
             public float start, length, arc, radius, puffs;
+            /// <summary>How much fire there is at the muzzle, and how loudly it leaves: 0 if that has been heard already.</summary>
+            public float power, loud;
             /// <summary>Whom it follows.</summary>
             public UnitNode aim;
         }
@@ -82,17 +84,24 @@ namespace Astra.Game
         {
             UnitNode n = units[e.who];
             Battle.Unit u = runner.battle.units[e.who];
+            bool usual = e.type == u.stat.type; // rockets, or a cannon beside flames, look like those of somebody else
+            ArtBook.Weapon arm = usual ? n.arm : Book.Arm("unit/" + e.type, u.stat.level);
+            ArtBook.Look shot = usual ? n.shot : Book.Shot(arm, "unit/" + e.type, u.stat.level);
+            float radius = (usual ? u.stat.splash : e.amount) / 1000f;
             stirred = Clock;
             Vector3 way = Spot(e.toX - e.x, e.toY - e.y);
             float far = way.magnitude;
             if (far > 0.01f) n.turn = Mathf.Atan2(way.x, way.z) * Mathf.Rad2Deg;
-            n.body.Move("attack", Clock);
-            App.Sound.Play(n.arm.strike, u.stat.general ? 0.4f : 0.22f);
-            if (n.arm.shot.Length == 0) return;
-            UnitNode aim = u.targetKind == Battle.UNIT && u.target < units.Count ? units[u.target] : null;
+            bool volley = usual && u.stat.volley > 0; // each of its rockets is a strike of its own and has a place of its own
+            if (!volley || Again("volley " + e.who, 1.5f)) n.body.Move("attack", Clock);
+            float loud = u.stat.general ? 0.4f : 0.22f;
+            int waits = !usual || arm.shot is "" or Flames ? 0 : Mathf.Min(u.stat.fires, e.steps); // a bow has to be drawn first
+            if (waits == 0) App.Sound.Play(arm.strike, loud);
+            if (arm.shot.Length == 0) return;
+            UnitNode aim = !volley && u.targetKind == Battle.UNIT && u.target < units.Count ? units[u.target] : null;
             if (aim != null && (aim.to - Spot(e.toX, e.toY)).sqrMagnitude > 1) aim = null; // it has turned to somebody else since
             Vector3 from = Spot(e.x, e.y, n.flies ? Aloft + 0.1f : n.height * 0.5f) + (far > 0.6f ? way * (0.3f / far) : Vector3.zero);
-            Loose(n.arm, n.shot, from, aim != null ? Middle(aim) : Spot(e.toX, e.toY, n.arm.lies ? 0.1f : 0.45f), tick, e.steps, u.stat.splash / 1000f, aim, Mathf.Min(1.2f, 0.5f + 0.07f * u.stat.space));
+            Loose(arm, shot, from, aim != null ? Middle(aim) : Spot(e.toX, e.toY, u.targetKind == Battle.DRONE ? Higher : arm.lies ? 0.1f : 0.45f), tick + waits, e.steps - waits, radius, aim, Mathf.Min(1.2f, 0.5f + 0.07f * u.stat.space), waits > 0 ? loud : 0, volley);
         }
 
         /// <summary>A tower, a catapult, a silo, or a battery that has sent up its missile.</summary>
@@ -187,22 +196,25 @@ namespace Astra.Game
         // ---------------------------------------------------------------- what flies
 
         /// <summary>A weapon goes off: fire at its muzzle, and one thing on its way or several.</summary>
-        private void Loose(ArtBook.Weapon w, ArtBook.Look picture, Vector3 from, Vector3 to, int tick, int steps, float radius, UnitNode aim, float power)
+        private void Loose(ArtBook.Weapon w, ArtBook.Look picture, Vector3 from, Vector3 to, int tick, int steps, float radius, UnitNode aim, float power, float loud = 0, bool alone = false)
         {
             if (w.shot == Flames)
             {
                 Fx.Stream(from, to, Mathf.Max(0.25f, Seconds(steps)));
                 return;
             }
-            if (w.fires) Fx.Muzzle(from, (to - from).normalized, power);
             float length = Mathf.Max(1, steps);
-            Throw(w, picture, from, to, tick, length, radius, aim);
-            for (int i = 1; i < w.many && !Device.Weak; i++) Throw(w, picture, from, to + Beside(Mathf.Max(0.12f, radius * 0.7f)), tick + i * 0.7f, length, radius * 0.6f, null);
+            Throw(w, picture, from, to, tick, length, radius, aim, power, loud);
+            for (int i = 1; i < w.many && !alone && !Device.Weak; i++) Throw(w, picture, from, to + Beside(Mathf.Max(0.12f, radius * 0.7f)), tick + i * 0.7f, length, radius * 0.6f, null);
         }
 
-        private void Throw(ArtBook.Weapon w, ArtBook.Look picture, Vector3 from, Vector3 to, float start, float length, float radius, UnitNode aim)
+        private void Throw(ArtBook.Weapon w, ArtBook.Look picture, Vector3 from, Vector3 to, float start, float length, float radius, UnitNode aim, float power = 0, float loud = 0)
         {
-            if (picture == null || shots.Count >= MostShots && radius == 0) return;
+            if (picture == null || shots.Count >= MostShots && radius == 0)
+            {
+                Leave(w, from, to, power, loud);
+                return;
+            }
             Shot s = spare.Count > 0 ? spare.Pop() : new Shot();
             Sprite first = Pictures.Of(w == ascent && picture.cells != null ? picture.cells[1] : picture.body); // the second one has its fire
             if (s.o is null) s.o = (s.look = Pictures.Put(first, transform, Body.Above)).transform;
@@ -213,9 +225,15 @@ namespace Astra.Game
             s.o.localScale = Vector3.one * (picture.scale > 0 ? picture.scale : 1);
             Vector3 way = to - from;
             (s.weapon, s.cells, s.cell, s.from, s.to) = (w, w == ascent ? null : picture.cells, 0, from, to);
-            (s.start, s.length, s.radius, s.aim, s.puffs) = (start, Mathf.Max(0.5f, length), radius, aim, 0);
+            (s.start, s.length, s.radius, s.aim, s.puffs, s.power, s.loud) = (start, Mathf.Max(0.5f, length), radius, aim, 0, power, loud);
             s.arc = w == ascent ? 0 : w.falls ? -way.y / 4 : w.lies ? 0.3f : w.high ? Mathf.Min(3.2f, (way.x * way.x + way.z * way.z) * 0.035f) : 0; // the first is a free fall
             shots.Add(s);
+        }
+
+        private void Leave(ArtBook.Weapon w, Vector3 from, Vector3 to, float power, float loud)
+        {
+            if (w.fires && power > 0) Fx.Muzzle(from, (to - from).normalized, power);
+            if (loud > 0) App.Sound.Play(w.strike, loud);
         }
 
         private void MoveShots(float now, float clock, bool ended)
@@ -224,6 +242,7 @@ namespace Astra.Game
             {
                 Shot s = shots[i];
                 float share = (now - s.start) / s.length;
+                if (share >= 0 && !s.look.enabled) Leave(s.weapon, s.from, s.to, s.power, s.loud);
                 if (share < 1 && !ended)
                 {
                     if (share >= 0) Carry(s, share, clock);
@@ -363,7 +382,9 @@ namespace Astra.Game
                 Battle.Structure s = b.structures[i];
                 if (n.down || s.hp * 100L >= s.stat.hp * (long)Burns || !s.Counts()) continue;
                 burning++;
-                if (Due(ref n.burns, clock, Effects.Flickers)) Fx.Burn(i, n.at, s.stat.size, n.height);
+                if (!Due(ref n.burns, clock, Effects.Flickers)) continue;
+                (float x, float z) = Yard.Of(s.stat.type)?.house ?? (0, 0); // a yard does not burn
+                Fx.Burn(i, n.at + new Vector3(x, 0, z), s.stat.size, n.height);
             }
             App.Sound.Loop("fire", Mathf.Min(0.35f, burning * 0.07f));
         }
@@ -375,7 +396,7 @@ namespace Astra.Game
             int alive = 0;
             foreach (Battle.Unit u in runner.battle.units)
                 if (u.side == Battle.ATTACKER && u.Alive()) alive++;
-            App.Sound.Noise(alive <= 11 ? "noise-small" : alive <= 40 ? "noise-medium" : "noise-large", 0.16f);
+            if (alive > 10) App.Sound.Noise(alive < 20 ? "noise-small" : alive < 40 ? "noise-medium" : "noise-large", 0.16f);
         }
     }
 }

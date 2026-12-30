@@ -150,7 +150,7 @@ namespace Astra.Game
         {
             foreach (Content.InviteDef r in Def.recruits.Where(r => r.perDay == 0))
             {
-                RectTransform row = Way(column, r, Texts.Get("crowns.have", Texts.Number(Village.Amount(Goods.CROWNS))));
+                RectTransform row = Way(column, r, app.Haste.Purse());
                 foreach (int n in new[] { 1, r.many })
                 {
                     int count = n;
@@ -169,15 +169,18 @@ namespace Astra.Game
         {
             RectTransform row = TownWindows.Shelf(column, Icons.Of("sign/councilor"), 84);
             RectTransform words = TownWindows.Words(row, Texts.Get("council.recruit." + r.id), more);
-            string odds = string.Join("   ", r.odds.Select((n, i) => (n, i)).Where(x => x.n > 0).Select(x => Quality(x.i + 1) + " " + x.n + "%"));
+            string odds = string.Join("   ", r.odds.Select((n, i) => (n, i)).Where(x => x.n > 0).Select(x => Quality(x.i + 1) + " " + Texts.Percent(x.n)));
             Kit.Label(words, odds, 15, TextAnchor.MiddleLeft, Kit.Gold);
             return row;
         }
 
+        /// <summary>An invitation from the inventory.</summary>
+        internal void Unpack(Content.ItemDef i) => Bring(new PlayerAction { type = "use", target = i.id });
+
         /// <summary>Somebody comes, and only the server knows who: as soon as it has said so, they are shown. After the last exchange there are several to choose from.</summary>
         private void Bring(PlayerAction a)
         {
-            int from = Village.nextId;
+            HashSet<int> before = Village.finds.Select(f => f.id).ToHashSet();
             app.Bring(a, null, () =>
             {
                 App.Sound.Play("claim");
@@ -186,7 +189,7 @@ namespace Astra.Game
                     Offers(a.building);
                     return;
                 }
-                List<Village.Find> come = Everybody.Where(f => f.id >= from || f.id == a.building && a.type == "exchange").ToList();
+                List<Village.Find> come = Everybody.Where(f => !before.Contains(f.id) || f.id == a.building && a.type == "exchange").ToList();
                 app.Windows.Tell(Texts.Get("council.new"), column =>
                 {
                     if (come.Count > 3)
@@ -302,10 +305,10 @@ namespace Astra.Game
         }
 
         private IEnumerable<string> Gains(Content.FindDef d, string wing, int rank) =>
-            Council.Benefits(d, wing).Take(rank).Select(b => Gives(b, Council.Worth(b, rank).ToString()));
+            Council.Benefits(d, wing).Take(rank).Select(b => Gives(b, Council.WorthIn(Village, b, rank)));
 
         /// <summary>What a benefit does, in words. Some of them speak of several things at once.</summary>
-        private string Gives(Content.BoonDef b, string percent) => string.Join(", ", Content.Aid(b.benefit).kinds.Select(k => Texts.Gives(Content, k, percent)));
+        private string Gives(Content.BoonDef b, int amount, int most = 0) => string.Join(", ", Content.Aid(b.benefit).kinds.Select(k => Texts.Gives(Content, k, amount, most)));
 
         // ---------------------------------------------------------------- everybody who waits
 
@@ -381,7 +384,7 @@ namespace Astra.Game
                 foreach (Content.BoonDef b in Council.Benefits(d, wing))
                 {
                     bool has = i++ < rank;
-                    string gives = Gives(b, Council.Worth(b, Math.Max(i, rank)).ToString());
+                    string gives = Gives(b, Council.WorthIn(Village, b, Math.Max(i, rank)));
                     Kit.Size(Kit.OneLine(Kit.Label(lines, has ? gives : Texts.Get("council.later", gives, Quality(i)), 16, TextAnchor.MiddleLeft, has ? Kit.Ink : Kit.Dim)), 380, 30);
                 }
             }
@@ -486,9 +489,9 @@ namespace Astra.Game
                 Kit.Size(Kit.OneLine(Kit.Label(duties, member == null ? Named(c.duties[i]) : Of(member).name, 16, TextAnchor.MiddleLeft, member == null ? Kit.Dim : Kit.Ink)), 162, 30);
             }
             for (int i = 0; i < c.gives.Count; i++)
-                Line(words, i + 1 + ". " + Gives(c.gives[i], Council.Worth(c.gives[i], 1).ToString()), i < filled);
-            string worth = whole ? Council.Worth(c.capstone, Council.Lowest(Village, c)).ToString() : c.capstone.amounts[0] + "–" + c.capstone.amounts[^1];
-            Line(words, Texts.Get("council.capstone", Gives(c.capstone, worth)), whole);
+                Line(words, i + 1 + ". " + Gives(c.gives[i], Council.Worth(c.gives[i], 1)), i < filled);
+            string capstone = whole ? Gives(c.capstone, Council.Worth(c.capstone, Council.Lowest(Village, c))) : Gives(c.capstone, c.capstone.amounts[0], c.capstone.amounts[^1]);
+            Line(words, Texts.Get("council.capstone", capstone), whole);
         }
 
         private static void Line(RectTransform words, string text, bool on) => Kit.Label(words, text, 16, TextAnchor.MiddleLeft, on ? Kit.Gold : Kit.Dim);
@@ -519,7 +522,7 @@ namespace Astra.Game
                 Button take = Kit.Size(Kit.Button(row, Texts.Get("claim"), () =>
                 {
                     if (next.cards > 0) Bring(new PlayerAction { type = "milestone" });
-                    else app.Bring(new PlayerAction { type = "milestone" });
+                    else app.Mind(new[] { next.brings }, () => app.Bring(new PlayerAction { type = "milestone" }));
                 }, Kit.Go), 170, 58);
                 take.name = "Button milestone";
                 take.interactable = Council.Reached(Village);

@@ -14,7 +14,7 @@ namespace Astra.Game
     /// <summary>
     /// Plays a script of touches and takes pictures: a test of the whole game on a real screen.
     /// Astra.x86_64 -astra-tour steps.txt -astra-shots folder. Steps, one per line:
-    /// wait 2 | shot name | pace 0.1 | film name 12 | click Text | until Text 30 | tile 8 8 | hold 5 5 2 | drag 8 8 12 8 | zoom 8 | look 27 27 16 | meet talk 4 | scroll 0 | write words | store | goals | guide 300 | crawl 100 7 | wild 100 7 | fight name | break | quit
+    /// wait 2 | shot name | pace 0.1 | film name 12 | click Text | until Text 30 | tile 8 8 | tile 8 8 2 | hold 5 5 2 | drag 8 8 12 8 | zoom 8 | look 27 27 16 | at barracks 5 | back | meet talk 4 | scroll 0 | write words | store | goals | guide 300 | crawl 100 7 | wild 100 7 | fight name | break | quit
     /// "break" makes a real error, to see the game stop and reload; the script goes on after that.
     /// Buttons are pressed through the event system, so a covered button is an error, as it is for a player.
     /// Every picture also tells which texts do not fit ("FITS" in the log): most languages need more room than English.
@@ -101,17 +101,20 @@ namespace Astra.Game
                         while (Find(name) == null && Time.realtimeSinceStartup < end) yield return null;
                         if (Find(name) == null) Debug.LogError("TOUR never saw " + name);
                         break;
-                    case "tile":
+                    case "tile": // x z, and how many taps one right after the other
                         Vector2 at = Tile(1);
-                        if (!pointer.User.Press(at)) pointer.User.Tap(at);
-                        else pointer.User.Drop();
+                        for (float taps = w.Length > 3 ? N(3) : 1; taps > 0; taps--)
+                            if (!pointer.User.Press(at)) pointer.User.Tap(at);
+                            else pointer.User.Drop();
                         break;
                     case "hold":
+                        pointer.User.Press(Tile(1));
                         for (float left = N(3); left > 0; left -= Time.deltaTime)
                         {
                             pointer.User.Hold(Tile(1), Time.deltaTime);
                             yield return null;
                         }
+                        pointer.User.Tap(Tile(1));
                         break;
                     case "drag":
                         if (!pointer.User.Press(Tile(1))) Debug.LogError("TOUR nothing to drag at " + rest);
@@ -138,6 +141,15 @@ namespace Astra.Game
                     case "store": Debug.Log("TOUR " + Store.Said()); break; // which bundles are open, and what their pictures take
                     case "zoom": app.Rig.LookAt(app.Rig.Focus, N(1)); break;
                     case "look": app.Rig.LookAt(new Vector3(N(1), 0, N(2)), N(3)); break;
+                    case "at": // building, size: the first of its kind is chosen and stands in the middle
+                        if (app.Client.Shown.buildings.Find(b => b.type == w[1]) is { } there)
+                        {
+                            app.Town.GoTo(there);
+                            app.Rig.LookAt(app.Rig.Focus, N(2));
+                        }
+                        else Debug.LogError("TOUR nowhere a " + w[1]);
+                        break;
+                    case "back": app.Back(); break; // the key of a phone
                     case "goals": yield return Goals(); break;
                     case "guide": yield return Guide(N(1)); break; // so many seconds at the most
                     case "crawl": yield return Crawl(N(1), (int)N(2)); break; // seconds, where chance begins

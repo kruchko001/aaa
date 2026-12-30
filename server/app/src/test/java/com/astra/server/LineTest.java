@@ -36,6 +36,7 @@ import org.springframework.test.context.TestPropertySource;
 @TestPropertySource(properties = {"astra.gather-ms=5", "astra.remember-ms=25000", "astra.seen-at-once=false"})
 class LineTest extends OnServer {
     @Autowired Bell bell;
+    @Autowired Onward onward;
     @LocalServerPort int port;
     private static final HttpClient DEVICE = HttpClient.newHttpClient();
     private final java.util.ArrayList<Wired> lines = new java.util.ArrayList<>();
@@ -359,6 +360,12 @@ class LineTest extends OnServer {
         assertEquals(2, rings(), "and the other one is told");
         b.ask(Map.of("look", Map.of("news", 0)));
         b.silent(); // what it has written itself it does not hear once more
+        long now = onward.millis();
+        assertTrue(Math.abs(now - db.sql("SELECT clock FROM server_here WHERE name <> 'another'").query(Long.class).single()) < 60_000, "it says how late it is here");
+        db.sql("UPDATE server_here SET clock = ? WHERE name = 'another'").param(now + 3_600_000).update(); // its computer was an hour ahead
+        bell.meet();
+        assertTrue(onward.millis() >= now + 3_600_000, "no server falls behind another one");
+        assertTrue(new AstraServer().clock(db).millis() >= now + 3_600_000, "nor one that is started after them");
         db.sql("UPDATE server_here SET at = 0 WHERE name = 'another'").update();
         bell.meet();
         ok(membership(us.get(0), "chat", "name", "alone again"));

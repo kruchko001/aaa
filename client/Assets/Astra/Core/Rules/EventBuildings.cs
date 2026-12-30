@@ -87,9 +87,9 @@ namespace Astra.Rules
             }
             v.cargo.Clear();
             if (d.fills != "") {
-                Bag bounty = content.eras[rules.Era(v) - 1].bounty;
-                string what = bounty.ContainsKey(d.fills) ? d.fills : "gold";
-                long taken = rules.Gather(v, what, VillageRules.Portion(bounty.Get(what), d.share));
+                Bag wage = content.eras[rules.Era(v) - 1].wage;
+                string what = wage.ContainsKey(d.fills) ? d.fills : "gold";
+                long taken = rules.Gather(v, what, VillageRules.Portion(wage.Get(what), d.share));
                 if (taken == 0) {
                     return VillageRules.STORAGE_FULL;
                 }

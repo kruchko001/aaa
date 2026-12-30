@@ -122,7 +122,7 @@ namespace Astra.Game
             yield return Loading();
 
             app.GoHome();
-            app.Rig.LookAt(Game.Stage.Middle, 20);
+            app.Rig.LookAt(Game.Stage.Middle, 99);
             yield return Watch("S1 town, widest view", 20);
             app.Rig.LookAt(Game.Stage.Middle, 11);
             yield return Watch("S2 town, normal view", 20);
@@ -380,7 +380,7 @@ namespace Astra.Game
             TextAsset packed = Resources.Load<TextAsset>("trial-battles"); // put there by AstraBuild, development builds only
             string text = packed != null ? packed.text : File.ReadAllText(Path.Combine(Application.dataPath, "../../golden/battles.json"));
             all = JsonConvert.DeserializeObject<List<GoldenBattle>>(text);
-            return all.OrderByDescending(g => g.record.structures.Count).First();
+            return GoldenBattle.Largest(all);
         }
 
         // ---------------------------------------------------------------- a town without a server
@@ -399,6 +399,8 @@ namespace Astra.Game
                 Content.BotDef model = content.bots.OrderBy(b => b.era).ThenBy(b => b.layout.Count).Last();
                 foreach (Content.PlacedDef p in model.layout)
                     village.buildings.Add(new Village.Building { id = village.nextId++, type = p.type, level = p.level, x = p.x, y = p.y, since = Now });
+                int across = new VillageRules(content).PlotsAcross();
+                village.land.UnionWith(Enumerable.Range(0, across * across).Except(content.rules.closedLand)); // a full town: no bushes over its houses, and none left to clear
                 village.nation = content.nations[0].id; // or the game would ask for one
                 foreach (Content.NamedDef r in content.resources) village.resources[r.id] = 1000;
             }

@@ -78,6 +78,11 @@ public class Boards {
 
     /** One more than there are rows, counted no further than {@link #FURTHEST}: a place beyond it only says that it is beyond. */
     static int place(JdbcClient db, String better, Object... params) {
-        return 1 + db.sql("SELECT COUNT(*) FROM (" + better + " LIMIT " + FURTHEST + ") more").params(params).query(Integer.class).single();
+        return place(db, FURTHEST, better, params);
+    }
+
+    /** The same, counted no further than this. */
+    static int place(JdbcClient db, int furthest, String better, Object... params) {
+        return 1 + db.sql("SELECT COUNT(*) FROM (" + better + " LIMIT " + furthest + ") more").params(params).query(Integer.class).single();
     }
 }

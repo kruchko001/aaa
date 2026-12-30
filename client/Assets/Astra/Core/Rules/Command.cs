@@ -16,7 +16,7 @@ namespace Astra.Rules
         public const string ACADEMY = "waracademy";
         public const string ATTACK = "attack";
         public const string DEFENCE = "defence";
-        private static readonly string[] FACILITIES = {"barracks", "airstrip"};
+        private const string AIRSTRIP = "airstrip";
 
         /// <summary>The three places for which directives are chosen: an attack, the town, and its War Base.</summary>
         public const int AWAY = 0;
@@ -48,13 +48,25 @@ namespace Astra.Rules
 
         // ------------------------------------------------------------------ detachments
 
-        /// <summary>So many of these can be in one detachment.</summary>
-        public int MostOf(Village v, UnitDef u) {
-            int room = 0;
-            foreach (string f in FACILITIES) {
-                room += rules.Capacity(v, f);
+        /// <summary>So much room the troops of one detachment can take, all of them together. Planes have their own room and are in none.</summary>
+        public int RoomOf(Village v) {
+            return rules.Capacity(v, "barracks") * def.percent / 100;
+        }
+
+        /// <summary>So many of these can be in this detachment beside whoever else is in it.</summary>
+        public int MostOf(Village v, int number, UnitDef u) {
+            int room = RoomOf(v);
+            if (number < v.detachments.Count) {
+                foreach (KeyValuePair<string, int> e in v.detachments[number].troops) {
+                    room -= e.Key == u.id ? 0 : Math.Min(Fitting(v, e.Key, room), e.Value) * rules.SpaceOf(v, e.Key);
+                }
             }
-            return room * def.percent / 100 / rules.SpaceOf(v, u.id);
+            return Fitting(v, u.id, room);
+        }
+
+        /// <summary>So many of a kind find a place in so much room of a detachment.</summary>
+        public int Fitting(Village v, string unit, int room) {
+            return content.Unit(unit).facility == AIRSTRIP ? 0 : room / rules.SpaceOf(v, unit);
         }
 
         /// <summary>One detachment of a loadout, or null while nobody has put it together. All of them count from 0.</summary>
@@ -101,7 +113,8 @@ namespace Astra.Rules
                     && v.detachments[a.building].troops.Count >= def.kinds) {
                 return VillageRules.LIMIT_REACHED;
             }
-            if (a.count > MostOf(v, u)) {
+            int before = a.building < v.detachments.Count ? v.detachments[a.building].troops.Or(u.id, 0) : 0;
+            if (a.count > before && a.count > MostOf(v, a.building, u)) { // whoever has too many of them can always do with fewer
                 return VillageRules.CAPACITY;
             }
             Village.Detachment d = Slot(v, a.building);
@@ -113,9 +126,9 @@ namespace Astra.Rules
             return VillageRules.OK;
         }
 
-        /// <summary>target leads this detachment from now on, and no other one of the same loadout; empty for nobody.</summary>
+        /// <summary>target leads this detachment from now on, and no other one of the same loadout; empty for nobody. A general leads it whenever he rides along.</summary>
         internal string Appoint(Village v, PlayerAction a) {
-            if (a.target != "" && !v.commanders.ContainsKey(a.target)) {
+            if (a.target != "" && !v.commanders.ContainsKey(a.target) && !v.generals.ContainsKey(a.target)) {
                 return VillageRules.BAD_REQUEST;
             }
             string gate = Gate(v, a.building);
@@ -155,29 +168,34 @@ namespace Astra.Rules
             return total;
         }
 
-        /// <summary>Everything the attacker brings: the detachments of the chosen loadout, then everybody else in the order of the game data, the general among them, and tactics last.</summary>
+        /// <summary>Everything the attacker brings: the detachments of the chosen loadout, then everybody else in the order of the game data, and tactics last. Every commander
+        /// comes along, and whichever generals ride: in front of a detachment, or beside all of them.
+        /// Whoever finds no room in a detachment marches beside it, so a town that has put too many into one, or planes, leaves nobody at home.</summary>
         public List<Levy> Army(Village v) {
             List<Levy> all = new();
             Tally sent = new();
+            List<string> riders = rules.growth.Riders(v);
             for (int i = 0; i < def.each; i++) {
                 Village.Detachment d = Detachment(v, v.loadout, i);
                 if (d == null) {
                     continue;
                 }
-                if (v.commanders.ContainsKey(d.leader)) {
+                if (v.commanders.ContainsKey(d.leader) || riders.Contains(d.leader)) {
+                    sent[d.leader] = 1;
                     all.Add(Called(d.leader, 1, i + 1));
                 }
+                int room = RoomOf(v);
                 foreach (KeyValuePair<string, int> e in d.troops) {
-                    int there = Math.Min(e.Value, v.InStock(e.Key) - sent.Or(e.Key, 0));
+                    int there = Math.Min(Math.Min(e.Value, Fitting(v, e.Key, room)), v.InStock(e.Key) - sent.Or(e.Key, 0));
                     if (there > 0) {
+                        room -= there * rules.SpaceOf(v, e.Key);
                         sent.Plus(e.Key, there);
                         all.Add(Called(e.Key, there, i + 1));
                     }
                 }
             }
-            List<string> riders = rules.growth.Riders(v);
             foreach (UnitDef u in content.units) {
-                int there = riders.Contains(u.id) ? 1 : v.InStock(u.id) - sent.Or(u.id, 0);
+                int there = (v.commanders.ContainsKey(u.id) || riders.Contains(u.id) ? 1 : v.InStock(u.id)) - sent.Or(u.id, 0);
                 if (there > 0) {
                     all.Add(Called(u.id, there, 0));
                 }

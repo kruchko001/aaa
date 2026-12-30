@@ -59,7 +59,7 @@ namespace Astra.Rules
                     }
                     return n;
                 case "troop":
-                    return v.UnitLevel(g.about);
+                    return rules.TroopLevel(v, content.Unit(g.about));
                 case "room":
                     foreach (KeyValuePair<string, int> e in v.stock) {
                         n += content.Unit(e.Key) == null ? 0 : (long)rules.SpaceOf(v, e.Key) * e.Value;
@@ -179,8 +179,8 @@ namespace Astra.Rules
         }
 
         private string Take(Village v, QuestDef g) {
-            foreach (KeyValuePair<string, long> e in g.reward) { // a reward waits for room; only the guide of a new town goes on with what fits
-                if (!g.guide && v.Amount(e.Key) + e.Value > rules.Storage(v, e.Key)) {
+            foreach (KeyValuePair<string, long> e in g.reward) { // that of a side quest waits for room; a story that is told goes on with what fits
+                if (!g.main && v.Amount(e.Key) + e.Value > rules.Storage(v, e.Key)) {
                     return VillageRules.STORAGE_FULL;
                 }
             }

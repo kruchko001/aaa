@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 
 /** Laws, help with waiting times, expeditions, trade goods and what they are for, and the War Base. The numbers named here were given. */
@@ -79,20 +80,70 @@ class SystemsTest {
         assertEquals(plain, RULES.buildPrice(v, farm, 10).get("gold"));
     }
 
-    /** What waits in the producers does not change when a law does, and neither when the Parliament is finished. */
+    /** Its cannon waits for a law, as the one of the Town Center waits for a lesson. */
     @Test
-    void anIncomeRaisedByLawBeginsNow() {
+    void theParliamentShootsOnlyWithItsLaw() {
+        assertEquals(0, parliament().damage);
+        v.laws.put("l-cannon", 1);
+        assertEquals(CONTENT.building("parliament").at(house(v, "parliament").level).damage, parliament().damage);
+    }
+
+    /** Neither do its guards come out before a law calls them. Then it says how soon and from how far away they do as well, and at last who comes when the building has fallen. */
+    @Test
+    void theParliamentHasGuardsOnlyWithTheirLaw() {
+        assertTrue(parliament().guards.isEmpty() && parliament().avengers.isEmpty());
+        RecordBuilder records = new RecordBuilder(CONTENT, RULES);
+        for (int[] c : new int[][] {{1, 8_000, 25_000, 14_000, 0}, {3, 6_000, 23_000, 14_000, 0}, {5, 5_000, 22_000, 19_000, 0}, {10, 2_000, 17_000, 19_000, 5}}) {
+            v.laws.put("l-guards", c[0]);
+            for (int level : new int[] {3, 4}) { // five of them come at a time and ten at most, six and twelve out of the better ones
+                house(v, "parliament").level = level;
+                BattleRecord r = raid();
+                BattleRecord.StructureStat s = parliament(r);
+                assertEquals(List.of(records.beat(c[1], 100), records.beat(c[2], 100), c[3]), List.of(s.guardFirst, s.guardPeriod, s.guardRange), "level " + c[0]);
+                assertEquals(level == 3 ? List.of(1, 1, 5, 10, 10) : List.of(1, 1, 6, 12, 12), List.of(s.guards.size(), s.endless, s.guardWave, s.guardMost, s.guards.get(0).count));
+                BattleRecord.UnitStat guard = r.unitStats.get(s.guards.get(0).stat);
+                assertEquals("defender " + CONTENT.building("parliament").at(level).guardLevel, guard.type + " " + guard.level);
+                assertEquals(c[4], s.avengers.stream().mapToInt(g -> g.count).sum());
+            }
+        }
+    }
+
+    private BattleRecord.StructureStat parliament() {
+        return parliament(raid());
+    }
+
+    private static BattleRecord.StructureStat parliament(BattleRecord r) {
+        return r.structures.stream().filter(s -> s.type.equals("parliament")).findFirst().orElseThrow();
+    }
+
+    private BattleRecord raid() {
+        RecordBuilder.Edge edge = new RecordBuilder.Edge().with(RULES.growth.shieldOf(v, false));
+        return new RecordBuilder(CONTENT, RULES).build(developed(18), RecordBuilder.layoutOf(v), "", Map.of(), 1, edge);
+    }
+
+    /** A law helps with all that waits when it is passed, not only with what comes after it. */
+    @Test
+    void anIncomeRaisedByLawCountsForAllThatWaits() {
         Village.Building farm = house(v, "farm");
-        long now = T0 + 20 * 60_000;
-        long waits = RULES.waiting(v, farm, now);
+        long now = farm.since + 20 * 60_000;
         long rate = RULES.rate(v, CONTENT.building("farm").at(farm.level));
         RULES.keeping(v, now, () -> v.laws.put("l-spending", 10));
         assertEquals(rate + VillageRules.portion(CONTENT.building("farm").at(farm.level).ratePerHour, 20), RULES.rate(v, CONTENT.building("farm").at(farm.level)), 1);
-        assertEquals(waits, RULES.waiting(v, farm, now), 1);
+        assertEquals(RULES.rate(v, CONTENT.building("farm").at(farm.level)) / 3, RULES.waiting(v, farm, now), 1);
         v.laws.clear();
-        long room = RULES.storage(v, "food");
-        v.laws.put("l-crops", 10);
-        assertTrue(RULES.storage(v, "food") > room);
+        assertEquals(rate / 3, RULES.waiting(v, farm, now), 1);
+    }
+
+    /** What makes food, gold and oil holds more of it; the stores of the town stay as they are. */
+    @Test
+    void lawsAboutStorageAreForTheProducers() {
+        for (String[] law : new String[][] {{"l-crops", "farm", "food"}, {"l-banks", "caravan", "gold"}, {"l-wells", "oilwell", "oil"}}) {
+            Content.BuildingDef def = CONTENT.building(law[1]);
+            long room = RULES.storage(v, law[2]);
+            v.laws.put(law[0], 10);
+            assertEquals(VillageRules.portion(def.at(1).holds, 110), RULES.holds(v, def, 1), law[0]);
+            assertEquals(room, RULES.storage(v, law[2]), law[0]);
+        }
     }
 
     @Test
@@ -198,6 +249,16 @@ class SystemsTest {
         }
     }
 
+    /** What was learned about luck makes a contribution count 10 and 20 times more often, and once or twice less often. */
+    @Test
+    void ordersOfCouncilBringMoreLuck() {
+        List<Integer> plain = LAWS.odds(v, 1);
+        v.learned.put("tech-ordersofcouncil", 5);
+        List<Integer> lucky = LAWS.odds(v, 1);
+        assertEquals(List.of(plain.get(0) - 15, plain.get(1), plain.get(2), plain.get(3) + 10, plain.get(4) + 5), lucky);
+        assertEquals(List.of(1, 2, 5, 10, 20), CONTENT.laws.times);
+    }
+
     // ---------------------------------------------------------------- help with waiting times
 
     @Test
@@ -225,11 +286,17 @@ class SystemsTest {
         v.helpAt.put("building", T0);
         assertEquals(T0 + 24 * HOUR, LAWS.helpAgain(v, "building", T0 + HOUR));
         assertEquals("NOT_DONE", LAWS.helpGate(v, "building", hall.id, T0 + HOUR));
-        v.laws.put("l-helpbuilding", 10);
-        int best = LAWS.helpLevel(v, "building");
-        assertEquals(6, best);
-        assertEquals(T0 + CONTENT.help.waitHours.get(best - 1) * HOUR, LAWS.helpAgain(v, "building", T0 + HOUR));
-        assertEquals(0, LAWS.helpAgain(v, "building", T0 + 24 * HOUR));
+        for (String kind : List.of("building", "library", "university")) { // minutes, helpers and waiting time are there for every level of the law
+            for (int level = 1; level <= 10; level++) {
+                v.laws.put("l-help" + kind, level);
+                assertEquals(level, LAWS.helpLevel(v, kind), kind);
+            }
+        }
+        v.laws.remove("l-helplibrary");
+        v.laws.remove("l-helpuniversity");
+        assertEquals(List.of(5, 90, 12), List.of(CONTENT.help.helpers.get(9), CONTENT.help.minutes.get(9), CONTENT.help.waitHours.get(9)));
+        assertEquals(T0 + 12 * HOUR, LAWS.helpAgain(v, "building", T0 + HOUR), "half as long as with all levels before");
+        assertEquals(0, LAWS.helpAgain(v, "building", T0 + 12 * HOUR));
         long ends = hall.job.endsAt;
         LAWS.shorten(v, "building", hall.id, "library", 90 * 60_000, T0 + HOUR);
         assertEquals(ends - 90 * 60_000, hall.job.endsAt);
@@ -301,6 +368,19 @@ class SystemsTest {
         assertEquals("NOTHING_THERE", RULES.apply(young, act("unload", "", 0, 0, 0, 1), T0 + 6 * HOUR));
     }
 
+    /** The lesson about the freight means Food, Gold and Oil: neither the people nor the trade goods on board become more. */
+    @Test
+    void aLessonBringsMoreFoodGoldAndOilOnly() {
+        v.learned.put(GrowthTest.subject("voyage:loot").id, 1);
+        for (Content.PortDef port : CONTENT.expeditions.ports) {
+            Content.RewardDef home = RULES.voyages.brings(v, port);
+            port.brings.loot.forEach((what, amount) -> assertEquals(CONTENT.common(what) ? amount * 11 / 10 : amount, home.loot.get(what), port.id + " " + what));
+            assertEquals(port.brings.goods, home.goods, port.id);
+            assertEquals(port.brings.national, home.national, port.id);
+        }
+        assertEquals(1_100, RULES.voyages.brings(v, CONTENT.port("e-ur")).loot.get("gold"));
+    }
+
     @Test
     void anUnusedOfferChangesAfterADayOrForCrowns() {
         house(v, "dock").level = 1;
@@ -341,6 +421,45 @@ class SystemsTest {
         ok(run("unload", "", 0, 0, T0 + 6 * HOUR));
         long sum = v.cargo.values().stream().mapToLong(Long::longValue).sum();
         assertTrue(sum > 1_001 || v.cargo.size() > 2, "a chest beside the cargo: " + v.cargo);
+    }
+
+    /** Speed-ups that are good for any work, and Crowns for the time that is left, bring a ship home sooner, and the General with it. No minute is free, and the freight is still brought in once. */
+    @Test
+    void aShipComesHomeSoonerForSpeedUpsAndCrowns() {
+        v.generals.put("alexander", new Village.General());
+        v.generals.get("alexander").trained = true;
+        v.generals.get("alexander").level = 3;
+        v.leader = "alexander";
+        v.bag.clear();
+        RULES.settle(v, T0);
+        assertEquals("NOTHING_THERE", run("finish", Haste.VOYAGE, 0, 0, T0), "nobody is at sea");
+        v.voyages.get(0).to = "e-ur";
+        ok(run("sail", "alexander", 0, 0, T0));
+        for (int slot : new int[] {-1, 1, 3}) {
+            assertEquals("NOTHING_THERE", run("finish", Haste.VOYAGE, slot, 0, T0));
+        }
+        for (Content.ItemDef item : CONTENT.items.stream().filter(i -> i.minutes == 60 && !i.speeds.isEmpty()).toList()) {
+            v.bag.put(item.id, 1);
+            Action speed = act("speed", Haste.VOYAGE, 0, 0, 0, 1);
+            speed.item = item.id;
+            assertEquals(item.speeds.equals("any") ? "OK" : "BAD_REQUEST", RULES.apply(v, speed, T0), item.id);
+        }
+        long left = 6 * HOUR - RULES.haste.minutesMs(v, CONTENT.items.stream().filter(i -> i.minutes == 60 && i.speeds.equals("any")).findFirst().orElseThrow());
+        assertEquals(T0 + left, v.voyages.get(0).endsAt);
+        assertEquals(T0 + left, v.generals.get("alexander").restUntil);
+        assertEquals("NOT_DONE", run("unload", "", 0, 0, T0));
+
+        assertEquals(1, RULES.haste.crownsToEnd(v, Haste.VOYAGE, 60_000), "the last minutes are not free");
+        long crowns = v.amount("crowns");
+        ok(run("finish", Haste.VOYAGE, 0, 0, T0));
+        assertEquals(crowns - RULES.haste.crownsForAll(left), v.amount("crowns"));
+        assertEquals(0, RULES.busyCitizens(v));
+        assertEquals("alexander", RULES.growth.ready(v));
+        assertEquals("NOTHING_THERE", run("finish", Haste.VOYAGE, 0, 0, T0));
+        v.resources.put("gold", 0L);
+        ok(run("unload", "", 0, 0, T0));
+        assertTrue(v.amount("gold") >= 1_000);
+        assertEquals("NOTHING_THERE", run("unload", "", 0, 0, T0));
     }
 
     /** Whoever looks more often sees the same offers: chance falls in the order of time. */
@@ -385,12 +504,28 @@ class SystemsTest {
         assertEquals(rate, RULES.rate(v, CONTENT.building("farm").at(farm.level)));
     }
 
+    /** What makes a blessing better counts in tenths: four percent of ten are not nothing. */
+    @Test
+    void aLittleMakesABlessingBetterToo() {
+        Content.ItemDef loot = CONTENT.item("b-loot");
+        int usual = 10 * loot.gives.get(0).amount;
+        assertEquals(usual, RULES.goods.given(v, loot, "loot"));
+        v.learned.put("tech-exaltedbenefactions", 2);
+        assertEquals(usual + 4, RULES.goods.given(v, loot, "loot"));
+        int before = RULES.growth.tenths(v, "loot", false);
+        v.bag.put("b-loot", 1);
+        ok(run("use", "b-loot", 0, 0, T0));
+        assertEquals(before + usual + 4, RULES.growth.tenths(v, "loot", false));
+        assertEquals(before, RULES.growth.tenths(v, "loot", true), "blessings do nothing in a World War");
+    }
+
     /** Some blessings are good for so many battles, whenever those come. */
     @Test
     void aBlessingForBattlesIsUsedUpByThem() {
         Content.ItemDef attack = CONTENT.items.stream().filter(i -> i.attacks > 0 && i.temple > 0).findFirst().orElseThrow();
         Content.ItemDef defence = CONTENT.items.stream().filter(i -> i.defences > 0 && i.temple > 0).findFirst().orElseThrow();
         stand(v, "temple");
+        v.learned.put("tech-zeal", 5);
         for (Content.ItemDef i : List.of(attack, defence)) {
             i.price.keySet().forEach(good -> v.resources.put(good, 90_000L));
             ok(run("bless", i.id, 0, 0, T0));
@@ -399,12 +534,15 @@ class SystemsTest {
         RULES.settle(v, T0 + 300 * DAY);
         assertEquals(2, v.boosts.size(), "time does nothing to them");
         for (int n = attack.attacks; n > 0; n--) {
-            assertTrue(RULES.goods.sum(v, attack.gives.get(0).kind) > 0);
-            RULES.goods.served(v, true, T0 + 300 * DAY);
+            RULES.goods.attacked(v, new TreeSet<>(Growth.wordsFor(CONTENT.unit("fighter"))), T0 + 300 * DAY);
+            assertTrue(RULES.goods.sum(v, attack.gives.get(0).kind) > 0, "it is for others than planes");
+            RULES.goods.attacked(v, new TreeSet<>(Growth.wordsFor(CONTENT.unit("soldier"))), T0 + 300 * DAY);
         }
         assertEquals(List.of(defence.id), v.boosts.stream().map(b -> b.item).toList());
         for (int n = defence.defences; n > 0; n--) {
-            RULES.goods.served(v, false, T0 + 300 * DAY);
+            RULES.goods.defended(v, false, true, T0 + 300 * DAY);
+            assertEquals(1, v.boosts.size(), "the town has hardly suffered");
+            RULES.goods.defended(v, true, false, T0 + 300 * DAY);
         }
         assertTrue(v.boosts.isEmpty());
     }
@@ -566,7 +704,7 @@ class SystemsTest {
         ok(run("clearPlan", "town1", 0, 0, T0));
     }
 
-    /** Whoever defends comes out of a building of their own, and stays at home if it is not in the layout. */
+    /** Whoever defends comes out of a building of their own, and stays at home if it is not in the layout. Only whom a coalition sends comes from the edge of the map. */
     @Test
     void whoDefendsAWarBase() {
         v.nation = "rome";
@@ -595,9 +733,12 @@ class SystemsTest {
         Village attacker = new Barbarians(CONTENT).warband(10, 20);
         List<Content.PlacedDef> layout = RecordBuilder.layoutOf(v);
         int before = defenders(records.build(attacker, layout, "", Map.of(), 1));
-        assertEquals(before + hosts.stream().mapToInt(h -> h.count).sum(), defenders(records.build(attacker, layout, "", Map.of(), 1, edge)));
+        int housed = hosts.stream().filter(h -> !h.from.equals("embassy")).mapToInt(h -> h.count).sum();
+        BattleRecord r = records.build(attacker, layout, "", Map.of(), 1, edge);
+        assertEquals(before + housed, defenders(r));
+        assertEquals(List.of("toa " + hosts.get(3).count), r.rescuers.stream().map(c -> r.unitStats.get(c.stat).type + " " + c.count).toList());
         layout.removeIf(p -> p.type.equals("alliancegate"));
-        assertEquals(before + hosts.stream().mapToInt(h -> h.count).sum() - 7, defenders(records.build(attacker, layout, "", Map.of(), 1, edge)));
+        assertEquals(before + housed - 7, defenders(records.build(attacker, layout, "", Map.of(), 1, edge)));
     }
 
     /** Four perks of an alliance that count in battles, each compared with the level before it. */
@@ -617,7 +758,7 @@ class SystemsTest {
             attacker.allianceLevel = level;
             at.put(level, new RecordBuilder(CONTENT, RULES).build(attacker, RecordBuilder.layoutOf(v), "", Map.of(), 1, RecordBuilder.Edge.of(CONTENT, level, 0)));
         }
-        assertEquals(at.get(15).rallyPause * 90 / 100, at.get(16).rallyPause, 1, "the next rally comes sooner");
+        assertEquals(new RecordBuilder(CONTENT, RULES).ticks(32_000), at.get(16).rallyPause, "the next rally comes sooner, in whole seconds");
         assertEquals(at.get(16).rallyPause, at.get(17).rallyPause);
 
         // percentages add up, and all these troops have 10 from the seventh perk already
@@ -690,10 +831,16 @@ class SystemsTest {
             Map<String, Integer> stock = Map.copyOf(v.stock);
             RULES.goods.give(v, r, note);
             assertFalse(note.isEmpty(), "a reward of nothing");
+            RULES.goods.worth(r, RULES.era(v)).forEach((what, n) -> assertEquals(n, note.getOrDefault(what, 0L) + note.getOrDefault(Goods.LOST + what, 0L), what));
             note.forEach((what, n) -> {
+                if (what.startsWith(Goods.LOST)) { // the store is full to the brim
+                    String full = what.substring(Goods.LOST.length());
+                    assertEquals(RULES.storage(v, full), v.amount(full));
+                    return;
+                }
                 long now = CONTENT.tactic(what) != null ? v.inStock(what) - stock.getOrDefault(what, 0)
                         : CONTENT.item(what) != null ? v.bag.get(what) - bag.getOrDefault(what, 0) : v.amount(what) - before.getOrDefault(what, 0L);
-                assertEquals(CONTENT.common(what) ? Math.min(n, RULES.storage(v, what)) : n, now, what);
+                assertEquals(n, now, what);
             });
         }
     }

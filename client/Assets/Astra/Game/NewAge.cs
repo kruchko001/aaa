@@ -70,9 +70,10 @@ namespace Astra.Game
             return t;
         }
 
-        /// <summary>Every kind of building of which the town may have more in this age than before, the Wonder that it may choose, and the new troops.</summary>
+        /// <summary>The Crowns that are given for it, every kind of building of which the town may have more in this age than before, the Wonder that it may choose, and the new troops.</summary>
         private IEnumerable<(Pic picture, string name, string more)> Gains(int era)
         {
+            yield return (Loot.Picture(Content, Goods.CROWNS), Loot.Name(Content, Goods.CROWNS), "+" + Content.rules.eraCrowns[era - 1]);
             foreach (Content.BuildingDef b in Content.buildings.Where(b => b.group == 0 && b.category != "event" && More(b, era) > 0))
                 yield return (app.TownWindows.Look(b, 1), b.name, "+" + More(b, era));
             Content.BuildingDef wonder = Content.buildings.Find(b => b.group == era);

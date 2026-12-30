@@ -1,5 +1,6 @@
 using System.Linq;
 using Astra.Rules;
+using Astra.Sim;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -35,6 +36,9 @@ namespace Astra.Game
             return (nation, own.id, own.Top(u.At(System.Math.Clamp(level, 1, u.levels.Count)).era));
         }
 
+        /// <summary>Whose clothes these attackers wear: guests come in those of the ally who has sent them.</summary>
+        public static string Worn(BattleRecord r, BattleRecord.ArmySlot a) => a.nation.Length > 0 ? a.nation : r.attackerNation;
+
         public static string UnitInfo(Content c, string nation, string unit) => c.Special(nation, unit)?.info ?? c.Unit(unit).info;
 
         public static Pic UnitPicture(string nation, string unit, int level) => Icons.Of(Pictures.Book.Role("unit/" + unit, nation), level);
@@ -51,6 +55,16 @@ namespace Astra.Game
             Body body = Body.Put(Role(nation, def, turned), level, def.size, parent, at, foe);
             if (def.turns) body.Settle(def, turned);
             return body;
+        }
+
+        /// <summary>The same with somebody at work on it: where nothing stood before there is a building site, otherwise a scaffold in front of the old building. What is built of supplies or as a Wonder has no scaffold at first.</summary>
+        public static (Body, Body) PutWorks(string nation, Content.BuildingDef def, int level, bool begun, int turned, Transform parent, Vector3 at, bool foe = false)
+        {
+            bool anew = begun && !def.ruin, bare = false;
+            string site = "scene/site";
+            if (anew && Pictures.Book.sites.TryGetValue("building/" + def.id, out string own)) (site, bare) = (own, true);
+            Body body = anew ? Body.Put(site, def.size, def.size, parent, at, foe) : PutBuilding(nation, def, begun ? 0 : level, turned, parent, at, foe);
+            return (body, bare ? null : Body.Put("scene/scaffold", def.size, def.size, parent, at));
         }
 
         /// <summary>Shows it from the side to which it has been turned.</summary>
@@ -138,12 +152,11 @@ namespace Astra.Game
             }
             string question = first ? Texts.Get("nation.sure", n.name, Texts.Age(Content, Content.rules.nationChangeEra))
                 : Texts.Get("nation.sure.change", n.name, Texts.Amounts(Content, price));
-            app.Windows.Ask(n.name, question, Texts.Get(first ? "nation.choose" : "nation.go"), () =>
+            app.Windows.Ask(n.name, question, Texts.Get(first ? "nation.choose" : "nation.go"), () => app.Try(new PlayerAction { type = "nation", target = n.id }, () =>
             {
-                if (!app.Try(new PlayerAction { type = "nation", target = n.id })) return;
                 app.Town.Celebrate(false);
                 app.Overlay.Notice(Texts.Get("nation.done", n.name));
-            });
+            }));
         }
     }
 }

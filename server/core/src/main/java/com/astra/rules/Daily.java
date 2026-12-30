@@ -11,7 +11,7 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * What begins anew every day: nine goals, the Strikes and the league boat. A day begins at midnight UTC, for everybody at once.
+ * What begins anew every day: nine goals, the Strikes and the league boat. A day begins at midnight UTC, for everybody at once; only the goals change at another hour.
  * A goal pays by itself as soon as it is reached and the stores have room. What is still open when the day ends is lost.
  */
 public final class Daily {
@@ -33,8 +33,8 @@ public final class Daily {
     }
 
     /** When the goals this town has now are over. */
-    long ends(Village v) {
-        return v.goalEra > 0 ? (v.goalDay + 1) * DAY_MS : Long.MAX_VALUE;
+    public long ends(Village v) {
+        return v.goalEra > 0 ? (v.goalDay + 1) * DAY_MS + def.goalHour * HOUR_MS : Long.MAX_VALUE;
     }
 
     // ------------------------------------------------------------------ goals
@@ -87,11 +87,11 @@ public final class Daily {
 
     /**
      * Pays what has been reached, and sets new goals on a new day or in a new age. This follows everything that can make a
-     * difference (an action, a battle, a building that is ready, midnight), so it never matters when somebody looks.
+     * difference (an action, a battle, a building that is ready, the hour of new goals), so it never matters when somebody looks.
      */
     public void settle(Village v, long now) {
         int era = rules.era(v);
-        long day = Math.max(v.goalDay, now / DAY_MS);
+        long day = Math.max(v.goalDay, (now - def.goalHour * HOUR_MS) / DAY_MS);
         if (v.goalEra > 0) {
             boolean feast = era > v.goalEra && day == v.goalDay; // a new age pays for everything, reached or not
             for (DailyGoalDef g : goals(v.goalEra)) {

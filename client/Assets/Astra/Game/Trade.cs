@@ -37,10 +37,11 @@ namespace Astra.Game
             app.Windows.Open(Ui.Called(Voyages.DOCK), column =>
             {
                 app.Windows.Hall("map");
-                Ui.Purse(Goods.CROWNS, Goods.RUBIES);
+                Ui.Purse("gold", "food", "oil", Goods.CROWNS, Goods.RUBIES);
                 Boat(column);
                 TownWindows.Heading(column, Texts.Get("voyages"));
                 TownWindows.Note(column, Texts.Get(Rules.voyages.Crew(Village) > 0 ? "voyages.how" : "voyages.how.alone"), null, 50);
+                Ui.Raised(column, Voyages.DOCK);
                 List<int> opened = Content.expeditions.slotAt;
                 for (int i = 0; i < opened.Count; i++)
                     if (i < Village.voyages.Count) Slot(column, i, Village.voyages[i]);
@@ -71,7 +72,7 @@ namespace Astra.Game
                 if (BoatHere != here) app.Windows.MarkDirty();
                 if (!here) when.text = Texts.Get("boat.away", Texts.Time(Village.boatAt - Client.Now));
             });
-            if (here) Loot.Cards(column, Content, Rules, Rules.daily.Offers(Village), Rules.Era(Village), 4, 128, i => app.Bring(new PlayerAction { type = "boat", x = i }));
+            if (here) Loot.Cards(column, Content, Rules, Rules.daily.Offers(Village), Rules.Era(Village), 4, 128, i => app.Mind(new[] { Rules.daily.Offers(Village)[i] }, () => app.Bring(new PlayerAction { type = "boat", x = i })));
         }
 
         private void Slot(RectTransform column, int slot, Village.Voyage s)
@@ -89,13 +90,14 @@ namespace Astra.Game
             if (s.back)
             {
                 Kit.Label(words, Texts.Get("voyages.back"), 17, TextAnchor.MiddleLeft, Kit.Gold);
-                Kit.Size(Kit.Button(row, Texts.Get("claim"), () => app.Bring(new PlayerAction { type = "unload", x = slot }), Kit.Go), 150, 64);
+                Kit.Size(Kit.Button(row, Texts.Get("claim"), () => app.Mind(new[] { Rules.voyages.Brings(Village, port) }, () => app.Bring(new PlayerAction { type = "unload", x = slot })), Kit.Go), 150, 64);
                 return;
             }
             if (s.endsAt > 0)
             {
                 Kit.Label(words, Texts.Get("voyages.away"), 17, TextAnchor.MiddleLeft, Kit.Dim);
                 Ui.Countdown(words, s.startedAt, s.endsAt);
+                app.Haste.Button(row, Haste.VOYAGE, slot, 150, 64);
                 return;
             }
             Text next = Kit.Label(words, "", 15, TextAnchor.MiddleLeft, Kit.Dim);
@@ -103,19 +105,20 @@ namespace Astra.Game
             string general = Companion(slot);
             if (Rules.Best(Village, Voyages.DOCK) >= Content.expeditions.generalAt && Village.generals.Count > 0)
                 Kit.Size(Kit.Button(row, Texts.Get(general.Length > 0 ? "voyages.general" : "voyages.alone"), () => NextCompanion(slot), Kit.Plain,
-                    Icons.Of(general.Length > 0 ? "unit/" + general : "sign/army"), 15), 92, 92);
+                    Icons.Of(general.Length > 0 ? "unit/" + general : "sign/army"), 15), 116, 92); // its words fit on one line in every language
             RectTransform go = Kit.Size(Kit.Column(row, 6, TextAnchor.MiddleCenter), 150);
+            bool open = !Rules.Shut(Village, Voyages.DOCK);
             Kit.Size(Kit.Button(go, Texts.Get("voyages.send"), () =>
             {
                 if (!app.Try(new PlayerAction { type = "sail", x = slot, target = general })) return;
                 crew.Remove(slot);
                 App.Sound.Play("sail");
-            }, Kit.Go), 150, 60);
-            Kit.Size(Kit.Button(go, Texts.Get("voyages.explore", Content.expeditions.nextCrowns), () => app.Try(new PlayerAction { type = "nextOffer", x = slot }), Kit.Plain, null, 15), 150, 40);
+            }, Kit.Go), 150, 60).interactable = open;
+            Kit.Size(Kit.Button(go, Texts.Get("voyages.explore", Content.expeditions.nextCrowns), () => app.Try(new PlayerAction { type = "nextOffer", x = slot }), Kit.Plain, null, 15), 150, 40).interactable = open;
         }
 
-        /// <summary>Generals who are neither at sea, nor tired, nor chosen for another ship.</summary>
-        private List<string> Free(int slot) => Village.generals.Where(g => g.Value.restUntil <= Client.Now && !crew.Any(c => c.Key != slot && c.Value == g.Key)).Select(g => g.Key).ToList();
+        /// <summary>Generals who are neither at sea, nor tired, nor in a lesson, nor chosen for another ship.</summary>
+        private List<string> Free(int slot) => Village.generals.Where(g => g.Value.restUntil <= Client.Now && !Village.lessons.Values.Any(l => l.subject == g.Key) && !crew.Any(c => c.Key != slot && c.Value == g.Key)).Select(g => g.Key).ToList();
 
         private string Companion(int slot) => crew.TryGetValue(slot, out string g) && Free(slot).Contains(g) ? g : "";
 
@@ -143,13 +146,14 @@ namespace Astra.Game
                 app.Encyclopedia.Explains("war", "war-coalitions");
                 TownWindows.Heading(column, Texts.Get("coalitions.formed", Village.formed.Count, Rules.goods.CoalitionRoom(Village)));
                 TownWindows.Note(column, Texts.Get("coalitions.how"), null, 50);
-                bool closed = Village.warDay > Client.Now;
+                bool closed = Village.warDay > Client.Now, shut = Ui.Raised(column, Goods.EMBASSY);
                 if (closed)
                 {
                     Text wait = Kit.Size(Kit.Label(column, "", 18, TextAnchor.MiddleLeft, Kit.Bad), -1, 34);
                     app.Windows.Live(() => wait.text = Texts.Get("coalitions.warDay", Texts.Time(Village.warDay - Client.Now)));
                 }
-                if (Content.Coalition(Village.study?.unit) != null) Ui.Studying(TownWindows.Shelf(column, null, 84), Kit.Ink);
+                foreach (Village.Study s in Ui.Studies)
+                    if (Content.Coalition(s.unit) != null) Ui.Studying(TownWindows.Shelf(column, null, 84), Kit.Ink, s);
                 foreach (Content.CoalitionDef c in Content.coalitions)
                 {
                     string id = c.id;
@@ -166,7 +170,7 @@ namespace Astra.Game
                     Ui.Buy(go, Texts.Get(formed ? "coalitions.done" : "coalitions.form"), formed ? new Bag() : Rules.goods.CoalitionPrice(Village, c), () =>
                     {
                         if (app.Try(new PlayerAction { type = "form", target = id })) App.Sound.Play("horn");
-                    }, 176, 62, 0, true).interactable = !formed && (!closed || c.side == "attack");
+                    }, 176, 62, 0, true).interactable = !formed && !shut && (!closed || c.side == "attack");
                     Kit.Size(Kit.Button(go, Texts.Get("upgrade"), () => Coalition(id), Kit.Plain, null, 16), 176, 44);
                 }
             });
@@ -189,8 +193,8 @@ namespace Astra.Game
             TownWindows.Note(column, Texts.Get("coalitions.dearer"), Kit.Brown);
             if (!grown) TownWindows.Note(column, Ui.NeedsEra(c.levels[level].era), Kit.Rust);
             else if (!able) TownWindows.Note(column, Texts.Get("lesson.house", Content.Building(Goods.EMBASSY).name, c.house), Kit.Rust);
-            if (Village.study != null) Ui.Studying(app.Windows.Foot(), Kit.Ink);
-            else Ui.Deal(Texts.Get("upgrade"), Rules.CoalitionStudyPrice(Village, c, level + 1), Rules.CoalitionStudyMs(Village, c, level + 1), 0, able, () => app.Try(new PlayerAction { type = "study", target = id }), null, null, null, Rules.StudyXp(id, level + 1));
+            if (!Rules.StudyPlace(Village, id)) Ui.Studying(app.Windows.Foot(), Kit.Ink, Ui.Studies.FirstOrDefault(s => s.unit == id) ?? Village.study);
+            else Ui.Deal(Texts.Get("upgrade"), Rules.CoalitionStudyPrice(Village, c, level + 1), Rules.CoalitionStudyMs(Village, c, level + 1), 0, !Ui.Raised(column, VillageRules.BLACKSMITH) && able, () => app.Try(new PlayerAction { type = "study", target = id }), null, null, null, Rules.StudyXp(id, level + 1));
         });
 
         // ---------------------------------------------------------------- the inventory
@@ -249,8 +253,8 @@ namespace Astra.Game
             Loot.Cards(column, Content, Rules, chest.chest, Rules.Era(Village), 2, 104);
         });
 
-        /// <summary>Currencies and trade goods with their numbers, four side by side.</summary>
-        internal void Grid(RectTransform column, IEnumerable<string> ids)
+        /// <summary>Currencies and trade goods with their numbers, four side by side; and with how many of each there is room for, if that is given.</summary>
+        internal void Grid(RectTransform column, IEnumerable<string> ids, int room = 0)
         {
             string[] all = ids.ToArray();
             for (int i = 0; i < all.Length; i += 4)
@@ -262,7 +266,7 @@ namespace Astra.Game
                     RectTransform line = Kit.Fill(Kit.Row(cell.transform, 8), 8, 4, 8, 4);
                     Kit.Size(Kit.Picture(line, Icons.Of("sign/" + id)), 56, 56);
                     RectTransform words = Kit.Size(Kit.Column(line, 0, TextAnchor.MiddleLeft), 118);
-                    Kit.Label(words, Texts.Number(Village.Amount(id)), 22);
+                    Kit.Label(words, Texts.Number(Village.Amount(id)) + (room > 0 ? " / " + room : ""), room > 0 ? 20 : 22);
                     Kit.Label(words, Loot.Name(Content, id), 15, TextAnchor.MiddleLeft, Kit.Dim);
                 }
             }
@@ -280,7 +284,7 @@ namespace Astra.Game
             }
             TownWindows.Heading(column, Texts.Get("bag.goods"));
             app.Depot.Room(column);
-            Grid(column, Content.currencies.Where(c => c.good).Select(c => c.id));
+            Grid(column, Content.currencies.Where(c => c.good).Select(c => c.id), Rules.depot.GoodsRoom(Village));
             TownWindows.Note(column, Texts.Get("bag.goods.how"), null, 60);
         }
 
@@ -305,7 +309,7 @@ namespace Astra.Game
                 RectTransform row = TownWindows.Shelf(column, null, 76);
                 Loot.Row(row, Content, Loot.Of(Rules, o.brings, Rules.Era(Village)), 46);
                 Kit.Size(Kit.Label(row, string.Join(", ", Loot.Of(Content, Loot.Of(Rules, o.brings, Rules.Era(Village))).Select(x => Loot.Name(Content, x.id))), 19), -1, 46, 1);
-                Ui.Buy(row, Texts.Get("merchant.trade"), new Bag { [Goods.RUBIES] = o.rubies }, () => app.Bring(new PlayerAction { type = "trade", target = id }), 150, 60, 0, true).interactable = here;
+                Ui.Buy(row, Texts.Get("merchant.trade"), new Bag { [Goods.RUBIES] = o.rubies }, () => app.Mind(new[] { o.brings }, () => app.Bring(new PlayerAction { type = "trade", target = id })), 150, 60, 0, true).interactable = here;
             }
             TownWindows.Note(column, Texts.Get("merchant.how"), null, 50);
         }

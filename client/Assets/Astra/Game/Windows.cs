@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -143,10 +144,23 @@ namespace Astra.Game
         /// <summary>How far the content has been moved: up, or to the left if it is a row of cards.</summary>
         private float Place => across ? -scroll.content.anchoredPosition.x : scroll.content.anchoredPosition.y;
 
+        /// <summary>The entries of a list to which new ones come at its beginning, like a chat: whoever reads further down goes on seeing the same ones.</summary>
+        private readonly List<(long id, RectTransform row)> entries = new();
+
+        public void Entry(long id, RectTransform row) => entries.Add((id, row));
+
+        private static float Top(RectTransform row) => -row.anchoredPosition.y - row.rect.height * (1 - row.pivot.y);
+
+        /// <summary>The player sees the beginning of the content, or its end or nearly: what comes next can be laid out.</summary>
+        public bool AtStart => scroll != null && Place < 1;
+        public bool AtEnd => scroll != null && !across && scroll.content.rect.height - Place < 1.5f * scroll.viewport.rect.height;
+
         /// <summary>The place is counted from the beginning: what is loaded later makes a window longer, and it has to stay where it was. Without one it opens there, or at what Reveal says.</summary>
         private void Build(float? place)
         {
             if (build == null) return;
+            (long id, float top) read = place > 1 && !across ? entries.Select(e => (e.id, top: Top(e.row))).FirstOrDefault(e => e.top >= place - 1) : default;
+            entries.Clear();
             dirty = false;
             first = null;
             told = null;
@@ -169,6 +183,7 @@ namespace Astra.Game
             else title.enabled = frame != Frame.Veil;
             LayoutRebuilder.ForceRebuildLayoutImmediate(scroll.content);
             RectTransform all = scroll.content, seen = scroll.viewport;
+            if (read.id != 0 && entries.Find(e => e.id == read.id).row is { } still) place += Top(still) - read.top;
             if (across) all.anchoredPosition = new Vector2(-Mathf.Clamp(place ?? (first == null ? 0 : first.anchoredPosition.x - first.rect.width), 0, Mathf.Max(0, all.rect.width - seen.rect.width)), 0);
             else all.anchoredPosition = new Vector2(all.anchoredPosition.x, Mathf.Clamp(place ?? (first == null ? 0 : -first.anchoredPosition.y - first.rect.height * 1.5f), 0, Mathf.Max(0, all.rect.height - seen.rect.height)));
             RunLive();
@@ -326,7 +341,7 @@ namespace Astra.Game
             Middle(s, from, 0, broad, 0, tall);
             float inside = Side + Edge;
             Middle(strip.rectTransform, from, inside, broad - 68, Roof + Edge, TitleHigh, broad);
-            Middle(title.rectTransform, from, inside + 12, note ? broad - 12 : broad - 80, note ? Roof + 12 : Roof + Edge, TitleHigh, broad);
+            Middle(title.rectTransform, from, inside + 12, note ? broad - inside - 12 : broad - 80, note ? Roof + 12 : Roof + Edge, TitleHigh, broad);
             Middle((RectTransform)cross.transform, from, broad - inside - 62, broad - inside, Roof + 6, 64, broad);
             Middle((RectTransform)about.transform, from, broad - inside - 122, broad - inside - 78, Roof + Edge + 5, 48, broad);
             cross.gameObject.SetActive(!note);
@@ -346,7 +361,8 @@ namespace Astra.Game
                 title.enabled = true;
                 title.fontSize = title.resizeTextMaxSize = 30;
                 float broad = Mathf.Min(Mathf.Max(396, title.preferredWidth + 110), room.x - 280);
-                Kit.Pin(top, 0.5f, 1, root.InverseTransformPoint(safe.TransformPoint(safe.rect.center)).x, 0, broad, 83);
+                Vector2 at = root.InverseTransformPoint(safe.TransformPoint(new Vector2(safe.rect.center.x, safe.rect.yMax)));
+                Kit.Pin(top, 0.5f, 1, at.x, at.y - root.rect.yMax, broad, 83); // below a camera at the upper edge, as the words are
                 Kit.Pin(title, 0.5f, 1, 0, -10, broad - 70, 48);
                 return;
             }
@@ -544,6 +560,24 @@ namespace Astra.Game
                 doIt();
             }, Kit.Go, null, 26), 290, 74);
         }, back);
+
+        /// <summary>The same over the window that is open, which comes back after either answer.</summary>
+        public void Doubt(string name, string question, string yes, Action doIt)
+        {
+            Action<RectTransform> before = build;
+            Action after = closed;
+            string was = title.text;
+            float place = scroll == null ? 0 : Place;
+            void Back()
+            {
+                if (before != null) Show(was, before, after, place);
+            }
+            Ask(name, question, yes, () =>
+            {
+                Back();
+                doIt();
+            }, Back);
+        }
 
         /// <summary>Something to look at, and then back to the window that was open.</summary>
         public void Tell(string name, Action<RectTransform> content) => Over(name, column =>

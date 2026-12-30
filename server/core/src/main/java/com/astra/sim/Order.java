@@ -5,7 +5,7 @@ public final class Order {
     public static final String DEPLOY = "deploy";
     public static final String INVOKE = "invoke";
     public static final String RETREAT = "retreat";
-    /** Everybody on the ground goes to that building or place. */
+    /** Everybody on the ground goes to that building or place; since version 11 only a detachment, if the slot has its number. */
     public static final String RALLY = "rally";
     /** A detachment, by its number, comes onto the field there. */
     public static final String DETACH = "detach";

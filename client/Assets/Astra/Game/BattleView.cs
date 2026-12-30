@@ -36,6 +36,8 @@ namespace Astra.Game
             public string spills = "";
             /// <summary>Not before then the next flash, splinters, coins and tongues of flame, in seconds of the battle.</summary>
             public float lit, chips, loses, burns;
+            /// <summary>Until this step of the battle crossed swords hang over it.</summary>
+            public float crossed;
         }
 
         private sealed class UnitNode
@@ -45,8 +47,8 @@ namespace Astra.Game
             public Vector3 from, to, at = Vector3.down;
             public float turn, flash, mended, height;
             public bool gone, flies;
-            /// <summary>Of a flyer, on the ground below it.</summary>
-            public GameObject shadow;
+            /// <summary>Of a flyer, on the ground below it; and of a helicopter how far away others can get down from it.</summary>
+            public GameObject shadow, ring;
             public ArtBook.Weapon arm;
             public ArtBook.Look shot;
             /// <summary>What it is made of: see ArtBook.Made. Hooves, wheels and tracks raise dust.</summary>
@@ -54,17 +56,21 @@ namespace Astra.Game
             public bool dusty;
             /// <summary>Not before then the next flash, dust and sign that it is healed, in seconds of the battle.</summary>
             public float lit, dusts, crosses;
+            /// <summary>Its first target has been shown. And until this step of the battle crossed swords hang over itself.</summary>
+            public bool aimed;
+            public float crossed;
         }
 
         private sealed class DroneNode
         {
             public Body body;
-            public GameObject shadow, ring;
+            public GameObject ring;
             public Vector3 from, to;
-            public float turn;
+            public float turn, height;
             /// <summary>What it does just now hangs above it, for everybody to see.</summary>
             public SpriteRenderer sign;
             public string hangs = "";
+            public HealthBar health;
         }
 
         /// <summary>A sign that rises, or a ring that grows and goes.</summary>
@@ -81,7 +87,7 @@ namespace Astra.Game
         /// <summary>For the trial on phones: how long the battle takes to compute, to show what has happened in a step, and to move everybody in a picture.</summary>
         internal static readonly ProfilerMarker Computing = new("Astra.Computing"), Showing = new("Astra.Showing"), Moves = new("Astra.Moving");
         /// <summary>How high flyers are drawn. The rules know only that they fly.</summary>
-        private const float Aloft = 1.7f, Higher = 2.6f;
+        private const float Aloft = 1.7f, Higher = 2.7f; // the picture of a drone has its height and its shadow in it already
         /// <summary>A gate opens for whoever is so near, in thousandths of a tile, and closes so many steps later.</summary>
         private const int GateNear = 1500, GateSteps = 5;
         private static readonly Color Marked = new(1f, 0.72f, 0.6f), Silenced = new(0.6f, 0.68f, 0.95f), Turned = new(0.86f, 0.68f, 1f), Hastened = new(1f, 0.85f, 1f), Sheltered = new(1f, 0.93f, 0.62f),
@@ -90,8 +96,10 @@ namespace Astra.Game
         private readonly List<UnitNode> units = new();
         private readonly List<DroneNode> drones = new();
         private readonly List<int> gates = new();
-        /// <summary>The unique troops of the defender's nation, which come out of the Command Post. All other guards look the same everywhere.</summary>
-        private readonly HashSet<BattleRecord.UnitStat> posted = new();
+        /// <summary>The unique troops of the defender's nation, which come out of the Command Post, and those of many nations whom a wonder sends. All other guards look the same everywhere.</summary>
+        private readonly Dictionary<BattleRecord.UnitStat, string> posted = new();
+        /// <summary>Whom allies have sent, on either side, and the nation of whoever has sent them.</summary>
+        private readonly Dictionary<BattleRecord.UnitStat, string> lent = new();
         private readonly List<Moving> moving = new();
         /// <summary>Rings that have done their work and wait for the next one.</summary>
         private readonly Stack<Moving> rings = new();
@@ -117,10 +125,13 @@ namespace Astra.Game
             }
             Body.JoinAll(v.walls);
             v.LayRoads();
+            v.GrowWoods();
             BattleRecord r = runner.battle.record;
             HashSet<int> own = new(r.army.Select(a => a.stat)); // who may come onto the field soon, so that nobody has to wait for their pictures in the middle of the fight
             foreach (BattleRecord.StructureStat s in r.structures)
-                foreach (BattleRecord.GuardGroup g in s.guards.Where(g => g.role != Donated)) v.posted.Add(r.unitStats[g.stat]);
+                foreach (BattleRecord.GuardGroup g in s.guards.Where(g => g.role != Donated).Concat(s.avengers.Where(g => g.nation != ""))) v.posted[r.unitStats[g.stat]] = g.nation == "" ? r.defenderNation : g.nation;
+            foreach (BattleRecord.ArmySlot a in r.army.Where(a => a.nation != "")) v.lent[r.unitStats[a.stat]] = a.nation;
+            foreach (BattleRecord.GuardGroup g in r.structures.SelectMany(s => s.guards).Where(g => g.role == Donated && g.nation != "")) v.lent[r.unitStats[g.stat]] = g.nation;
             for (int i = 0; i < r.unitStats.Count; i++)
             {
                 (string nation, string unit, int level) = v.Looks(r.unitStats[i], own.Contains(i));
@@ -148,14 +159,26 @@ namespace Astra.Game
             Body.JoinRoads(roads);
         }
 
+        /// <summary>Land that the town has not cleared looks as it does at home. Nobody can land there, or only beside the open land.</summary>
+        private void GrowWoods()
+        {
+            BattleRecord r = runner.battle.record;
+            if (r.land.Length == 0) return;
+            int across = (r.gridSize - 2 * r.margin) / r.plot;
+            for (int plot = 0; plot < across * across; plot++)
+                if (!r.land.Contains(plot))
+                    Stage.Overgrown(transform, plot, new Vector3(r.margin + (plot % across + 0.5f) * r.plot, 0, r.margin + (plot / across + 0.5f) * r.plot), r.plot);
+        }
+
         private StructureNode Build(Battle.Structure s)
         {
             Vector3 at = new(s.stat.x + s.stat.size / 2f, 0, s.stat.y + s.stat.size / 2f);
             Content.BuildingDef def = app.Client.Content.Building(s.stat.type);
-            Body body = Nations.PutBuilding(runner.battle.record.defenderNation, def, s.stat.level, s.stat.turn, transform, at, !defended);
+            string nation = runner.battle.record.defenderNation;
+            (Body body, Body scaffold) = s.stat.busy ? Nations.PutWorks(nation, def, s.stat.level, s.stat.begun, s.stat.turn, transform, at, !defended)
+                : (Nations.PutBuilding(nation, def, s.stat.level, s.stat.turn, transform, at, !defended), null);
             bool hidden = s.stat.kind == "trap" && !defended;
             if (hidden) body.gameObject.SetActive(false);
-            Body scaffold = s.stat.busy && !hidden ? Body.Put("scene/scaffold", s.stat.size, s.stat.size, transform, at) : null;
             if (scaffold != null)
             {
                 scaffold.Lift = 2;
@@ -196,8 +219,11 @@ namespace Astra.Game
                 n.from = n.to;
                 n.to = at;
                 Vector3 way = n.to - n.from;
-                if (way.sqrMagnitude > 0.0004f) n.turn = Mathf.Atan2(way.x, way.z) * Mathf.Rad2Deg;
+                if (way.sqrMagnitude > 0.0004f && b.Tick() >= u.thrownUntil) n.turn = Mathf.Atan2(way.x, way.z) * Mathf.Rad2Deg; // whoever is thrown back slides as he stands
+                if (n.ring != null) n.ring.SetActive(b.BringsMore(u));
             }
+            for (int i = 0; i < units.Count; i++)
+                if (!units[i].aimed && b.units[i].side == Battle.ATTACKER) Cross(units[i], b.units[i], b.Tick() - 1);
             foreach (BattleEvent e in b.events) Show(e, b.Tick() - 1);
             for (int i = 0; i < b.structures.Count; i++)
                 if (!b.structures[i].Alive() && !structures[i].down) Fall(structures[i], b.structures[i]); // a decoy that is worn out
@@ -219,9 +245,9 @@ namespace Astra.Game
                 {
                     if (n.body == null) continue;
                     Destroy(n.body.gameObject);
-                    Destroy(n.shadow);
                     Destroy(n.ring);
                     if (n.sign != null) Destroy(n.sign.gameObject);
+                    n.health.Remove();
                     n.body = null;
                     continue;
                 }
@@ -230,9 +256,11 @@ namespace Astra.Game
                 {
                     n.body = Body.Put("unit/drone", d.stat.level, 1, transform, at, Foe(d.stat.side));
                     n.body.Rest = "walk";
-                    n.shadow = Marks.Disc(transform, at, 0.45f, new Color(0, 0, 0, 0.3f));
+                    n.height = n.body.HeightIn("walk");
+                    n.body.Lift = 300; // over the houses that stand before it
                     n.ring = Marks.Ring(transform, at, d.stat.radius / 1000f, Foe(d.stat.side) ? new Color(1f, 0.6f, 0.45f, 0.8f) : new Color(0.55f, 0.9f, 1f, 0.8f));
                     n.from = n.to = at;
+                    n.health = new HealthBar(transform, 0.9f, Foe(d.stat.side) ? new Color(1f, 0.75f, 0.35f) : new Color(0.55f, 0.9f, 0.45f));
                 }
                 n.from = n.to;
                 n.to = at;
@@ -272,8 +300,9 @@ namespace Astra.Game
 
         /// <summary>The nation whose clothes somebody wears, and as which unit and level.</summary>
         private (string nation, string unit, int level) Looks(BattleRecord.UnitStat s, bool attacks) =>
-            attacks ? (runner.battle.record.attackerNation, s.type, s.level)
-            : posted.Contains(s) ? Nations.Defender(app.Client.Content, runner.battle.record.defenderNation, s.type, s.level) : ("", s.type, s.level);
+            lent.TryGetValue(s, out string home) ? (home, s.type, s.level)
+            : attacks ? (runner.battle.record.attackerNation, s.type, s.level)
+            : posted.TryGetValue(s, out string nation) ? Nations.Defender(app.Client.Content, nation, s.type, s.level) : ("", s.type, s.level);
 
         private UnitNode Enter(Battle.Unit u, Vector3 at)
         {
@@ -290,6 +319,7 @@ namespace Astra.Game
                 body = body, from = at, to = at, at = at, turn = turn, height = body.Height, flies = u.stat.flies,
                 arm = arm, shot = Book.Shot(arm, role, level), made = made, dusty = !u.stat.flies && made is "rider" or "beast" or "wood" or "machine",
                 shadow = u.stat.flies ? Marks.Disc(transform, at, 0.5f, new Color(0, 0, 0, 0.3f)) : null,
+                ring = u.stat.brings > 0 ? Marks.Ring(transform, at, u.stat.drops / 1000f, Foe(u.side) ? new Color(1f, 0.6f, 0.45f, 0.8f) : new Color(0.55f, 0.9f, 1f, 0.8f)) : null,
                 health = new HealthBar(transform, 0.7f, Foe(u.side) ? new Color(0.95f, 0.5f, 0.4f) : new Color(0.45f, 0.9f, 0.55f)),
             };
         }
@@ -378,10 +408,35 @@ namespace Astra.Game
             App.Sound.Play("crash", s.stat.kind == "core" ? 0.9f : 0.5f);
         }
 
+        /// <summary>Whoever attacks has found a target for the first time: crossed swords show it. There are never two pairs over the same target.</summary>
+        private void Cross(UnitNode n, Battle.Unit u, int tick)
+        {
+            const float Shown = 1;
+            if (!u.Alive() || u.rallying || u.stat.heals || u.targetKind is not (Battle.STRUCTURE or Battle.UNIT)) return;
+            n.aimed = true;
+            Vector3 over;
+            if (u.targetKind == Battle.STRUCTURE)
+            {
+                StructureNode s = structures[u.target];
+                if (tick < s.crossed) return;
+                s.crossed = tick + Steps(Shown);
+                over = s.at + Vector3.up * s.height;
+            }
+            else
+            {
+                UnitNode t = units[u.target];
+                if (tick < t.crossed) return;
+                t.crossed = tick + Steps(Shown);
+                over = t.to + Vector3.up * (t.height + (t.flies ? Aloft : 0));
+            }
+            Raise("sign/fact-damage", over - Vector3.up, tick, Shown, new Color(1, 0.5f, 0.12f));
+        }
+
         /// <summary>A sign that stands in the air for a while.</summary>
-        private void Raise(string sign, Vector3 at, int tick, float seconds)
+        private void Raise(string sign, Vector3 at, int tick, float seconds, Color? ink = null)
         {
             SpriteRenderer r = Pictures.Put(Pictures.Sign(sign), transform, Body.Bars + 2);
+            r.color = ink ?? Color.white;
             Vector3 up = at + Vector3.up * 1.6f;
             r.transform.position = up;
             moving.Add(new Moving { o = r.transform, from = up, to = up + Vector3.up * 0.5f, start = tick, length = Steps(seconds) });
@@ -440,11 +495,12 @@ namespace Astra.Game
                     n.gone = true;
                     Destroy(n.body.gameObject);
                     if (n.shadow != null) Destroy(n.shadow);
+                    if (n.ring != null) Destroy(n.ring);
                     n.health.Remove();
                     continue;
                 }
                 Vector3 at = Vector3.Lerp(n.from, n.to, between);
-                bool walking = !ended && (n.to - n.from).sqrMagnitude > 0.0004f;
+                bool walking = !ended && (n.to - n.from).sqrMagnitude > 0.0004f && tick >= u.thrownUntil;
                 if (walking || !n.body.Striking) n.body.Move(walking ? "walk" : n.body.Rest, clock);
                 if (n.shadow is not null)
                 {
@@ -455,6 +511,7 @@ namespace Astra.Game
                         n.turn = round * Mathf.Rad2Deg + 90;
                     }
                     n.shadow.transform.position = at;
+                    if (n.ring != null) n.ring.transform.position = at;
                     at.y = Aloft + Mathf.Sin(clock * 2 + i) * 0.08f;
                 }
                 if (at != n.at) n.body.Go(n.at = at);
@@ -484,14 +541,16 @@ namespace Astra.Game
                 Hang(n, sign);
                 if (n.flash > 0 || changes) n.flash = Tinted(n.body, n.flash, dt, silenced ? Silenced : marked ? Marked : Color.white);
             }
-            foreach (DroneNode n in drones)
+            for (int i = 0; i < drones.Count; i++)
             {
+                DroneNode n = drones[i];
                 if (n.body == null) continue;
                 Vector3 at = Vector3.Lerp(n.from, n.to, between);
-                n.shadow.transform.position = n.ring.transform.position = at;
-                at.y = Higher + Mathf.Sin(clock * 1.7f) * 0.1f;
+                n.ring.transform.position = at;
+                at.y = 0.1f + Mathf.Sin(clock * 1.7f) * 0.1f;
                 n.body.Go(at);
-                if (n.sign != null) n.sign.transform.position = at + Vector3.up * 1.1f;
+                if (n.sign != null) n.sign.transform.position = at + Vector3.up * (n.height + 0.7f);
+                n.health.Show(at + Vector3.up * (n.height + 0.2f), b.drones[i].hp, b.drones[i].stat.hp);
                 n.body.Face(n.turn);
                 n.body.Move("walk", clock);
                 n.body.Animate(clock);

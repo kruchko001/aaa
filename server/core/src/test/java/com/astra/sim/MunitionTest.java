@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 
@@ -83,6 +84,73 @@ class MunitionTest {
             e.coverStill = 20;
             e.coverTowers = 20;
         }));
+    }
+
+    /** Since version 11 a munition against defenses helps neither against the Town Center nor against a trap, and one against Towers against no other kind of them. */
+    @Test
+    void coverAgainstDefensesIsForDefensesOnly() {
+        String[][] shooters = {{"tower", "defence"}, {"ballistatower", "defence"}, {"snipertower", "defence"}, {"castle", "other"}, {"towncenter", "core"}, {"claymore", "trap"}};
+        for (int version : new int[] {10, 11}) {
+            int[] lost = new int[shooters.length];
+            for (int i = 0; i < lost.length; i++) {
+                boolean once = shooters[i][1].equals("trap"); // he runs into it; the others strike him ten times
+                BattleRecord r = siege(e -> e.coverTowers = 20);
+                r.simVersion = version;
+                r.unitStats.get(0).coverGuns = 15;
+                BattleRecord.StructureStat s = once ? trap(2, 15, 25, 1_500) : gun(2, 27, 25, MANY, 100);
+                s.type = shooters[i][0];
+                s.kind = shooters[i][1];
+                s.damage = once ? 1_000 : 100;
+                s.splash = once ? 2_000 : 0;
+                s.period = 100;
+                r.structures.add(s);
+                Battle b = begun(r, once ? 10_500 : 23_400);
+                steps(b, once ? 0 : 40);
+                lost[i] = lost(b, once ? 60 : 10);
+            }
+            assertArrayEquals(version == 10 ? new int[] {650, 650, 650, 850, 850, 850} : new int[] {650, 850, 850, 850, 1_000, 1_000}, lost, "version " + version);
+        }
+    }
+
+    /** Since version 11 what covers against planes and what covers against troops on the ground both help against whoever has come down by parachute. */
+    @Test
+    void paratroopersComeFromTheAirAndFightOnTheGround() {
+        for (int version : new int[] {10, 11}) {
+            for (String type : List.of("soldier", "paratrooper")) {
+                BattleRecord r = siege(e -> { });
+                r.simVersion = version;
+                r.unitStats.get(0).type = type;
+                r.structures.get(0).coverGround = 15;
+                r.structures.get(0).coverPlanes = 25;
+                Battle b = begun(r, 23_400);
+                steps(b, 10);
+                assertEquals(version == 11 && type.equals("paratrooper") ? 60 : 85, blow(b), type + " in version " + version);
+            }
+        }
+    }
+
+    /** What a coalition makes of a defending Commander covers since version 11 every building within his reach, before only the defenses. */
+    @Test
+    void aCommanderCoversWhateverStandsAroundHim() {
+        for (int version : new int[] {10, 11}) {
+            for (String kind : List.of("defence", "other", "core")) {
+                BattleRecord r = siege(e -> { });
+                r.simVersion = version;
+                r.structures.get(0).kind = kind;
+                BattleRecord.StructureStat post = guarded(2, 29, 25, 1, 1);
+                r.structures.add(post);
+                BattleRecord.UnitStat commander = soldier("commander", MANY, 0);
+                commander.speed = 0;
+                commander.extra = new BattleRecord.ExtraStat();
+                commander.extra.standardReach = 6_000;
+                commander.extra.standardCover = 20;
+                r.unitStats.add(commander);
+                Battle b = begun(r, 23_400);
+                steps(b, 10);
+                assertTrue(b.units.stream().anyMatch(u -> u.stat.type.equals("commander")), "he has come out");
+                assertEquals(version == 11 || kind.equals("defence") ? 80 : 100, blow(b), kind + " in version " + version);
+            }
+        }
     }
 
     @Test
@@ -283,7 +351,7 @@ class MunitionTest {
             boolean far = range > 3_000;
             BattleRecord r = siege(e -> {
                 e.farDamage = 25;
-                e.farRate = 100;
+                e.farRate = 50;
             });
             r.unitStats.get(0).range = range;
             r.unitStats.get(0).period = 400;
@@ -322,7 +390,7 @@ class MunitionTest {
             BattleRecord.StructureStat s = gun(1, 25, 25, MANY, 100);
             s.period = 200;
             s.farDamage = 50;
-            s.farRate = 100;
+            s.farPeriod = 100;
             r.structures.add(s);
             r.unitStats.add(soldier("soldier", MANY, 1));
             r.unitStats.get(0).range = 6_000;
@@ -377,9 +445,10 @@ class MunitionTest {
     @Test
     void whoeverARallyHasCalledStrikesMoreOften() {
         for (boolean called : new boolean[] {true, false}) {
-            BattleRecord r = siege(e -> e.ralliedRate = 100);
+            BattleRecord r = siege(e -> e.ralliedRate = 50);
             r.rallyPause = 100;
-            r.rallyStays = 300;
+            r.rallyFor = 100;
+            r.rallyStays = 200;
             r.unitStats.get(0).period = 400;
             Battle b = begun(r, 20_000);
             steps(b, 5);
@@ -401,13 +470,13 @@ class MunitionTest {
     void anAssaultRallyMakesHimEvenFaster() {
         for (int more : new int[] {0, 50}) {
             BattleRecord r = siege(e -> e.assault = more);
-            BattleRecord.TacticSlot haste = tactic("haste", 40, 60_000, 1);
-            haste.pulses = 100;
-            r.tactics.add(haste);
+            BattleRecord.TacticSlot rush = tactic("rush", 40, 60_000, 1);
+            rush.lasts = 100;
+            r.tactics.add(rush);
             Battle b = begun(r, 5_000);
-            assertTrue(give(b, Order.INVOKE, 0, 10_000, 25_500));
+            assertTrue(give(b, Order.INVOKE, 0, 20_000, 25_500));
             steps(b, 5);
-            assertEquals(more == 0 ? 3_500 : 4_000, way(b, 0, 10), 200);
+            assertEquals(more == 0 ? 3_500 : 4_750, way(b, 0, 10), 240);
         }
     }
 

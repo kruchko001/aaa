@@ -9,7 +9,7 @@ using UnityEngine.UI;
 namespace Astra.Game
 {
     /// <summary>What stays on screen in the town: stores, citizens, the next quest, the ways to everything else.</summary>
-    internal sealed class TownHud : MonoBehaviour
+    internal sealed partial class TownHud : MonoBehaviour
     {
         /// <summary>A store at the upper edge: its picture, how much is in it, and how full it is. Crowns have no store.</summary>
         internal sealed class Stock
@@ -39,7 +39,7 @@ namespace Astra.Game
         }
 
         /// <summary>How far everything stays away from the edge of the screen, how wide a small round button is and how wide one of the two large ones, and how far apart those in a corner are.</summary>
-        private const float Edge = 8, Disc = 66, Large = 112, Gap = 5;
+        private const float Edge = 8, Disc = 66, Large = 112, Gap = 5, SignsAt = 66;
         private const float Pulses = 0.5f;
         private static readonly Color Learned = new(0.27f, 0.63f, 1);
         /// <summary>The pictures on the round buttons for what can be done with a building, a thing or a piece of land; all others are pictures of the same name.</summary>
@@ -47,6 +47,7 @@ namespace Astra.Game
         {
             ["info"] = "question", ["upgrade"] = "build", ["repair"] = "wrench", ["yard.raze"] = "clear", ["land.clear"] = "clear", ["place.here"] = "check", ["place.done"] = "check", ["place.stop"] = "cancel",
             ["work.game"] = "hunt", ["work.finds"] = "gather", ["work.clear"] = "clear", ["work.camps"] = "mercflag", ["work.yard"] = "gather", ["work.drops"] = "chest", ["claim"] = "gather",
+            ["ripen.fruittree"] = "gather", ["ripen.goldmine"] = "mine",
             ["roads.more"] = "road", ["train"] = "raid", ["hire"] = "mercflag", ["facility.stronghold"] = "stronghold", ["membership"] = "allies", ["warLoot.fetch"] = "warloot", ["study"] = "anvil",
             ["voyages"] = "anchor", ["coalitions"] = "visit", ["membership.tab.laws"] = "law", ["plan.war"] = "plan", ["plan.town"] = "plan", ["ship"] = "goods", ["hurry.finish"] = "timer", ["building.after"] = "next",
             ["growth.enter." + Laws.LIBRARY] = "book", ["growth.enter." + Laws.UNIVERSITY] = "diploma", ["growth.enter." + Growth.CASTLE] = "helmet", ["growth.enter." + Council.HOUSE] = "councilor",
@@ -61,14 +62,16 @@ namespace Astra.Game
         private RectTransform root, dusk, handle, corner;
         private Text who, home, xp, playerLevel, citizens, guide, link, guideGoText, shield, medals, warText, victoryText, envoyText;
         /// <summary>The dots on the buttons.</summary>
-        private Text questsNews, eventsNews, asksNews, messagesNews, seasonNews, strikesNews, reportsNews, growthNews, nationNews, bagNews, studyNews, buildNews, armyNews, warNews, victoryNews, envoyNews;
-        private Key guideGo, tasks, events, membership, season, strikes, reports, treaty, ranks, war, victory, envoy, growth, nation, study, bag, army;
+        private Text questsNews, eventsNews, asksNews, messagesNews, seasonNews, strikesNews, reportsNews, growthNews, nationNews, bagNews, studyNews, buildNews, armyNews, warNews, gloryNews, victoryNews, envoyNews;
+        private Key guideGo, tasks, events, membership, season, strikes, reports, treaty, ranks, war, glory, victory, envoy, growth, nation, study, bag, army;
         private GameObject guidePanel, linkPanel;
-        private RectTransform xpFill, star;
+        private RectTransform xpFill, star, signs;
         /// <summary>The town's XP when it was last shown, -1 for never.</summary>
         private int shownXp = -1;
         private string shownLooks = "";
         private float nextLook;
+        /// <summary>The screen for which the signs and the row below were laid.</summary>
+        private Vector2 laidFor;
         /// <summary>The row below offers something else than it did when it was laid.</summary>
         private bool stale;
         /// <summary>What changes by itself on the buttons of the row below.</summary>
@@ -83,7 +86,7 @@ namespace Astra.Game
             h.app = app;
             // it gets darker towards the upper edge, where numbers and names lie on the town
             h.dusk = Kit.Part(canvas, "soft").rectTransform;
-            (h.dusk.anchorMin, h.dusk.offsetMin, h.dusk.offsetMax) = (new Vector2(0, 1), new Vector2(-40, -76), new Vector2(40, 60));
+            (h.dusk.anchorMin, h.dusk.offsetMin, h.dusk.offsetMax) = (new Vector2(0, 1), new Vector2(-40, -76 - Kit.Notch), new Vector2(40, 60));
             h.root = Kit.SafeArea(canvas);
             h.Lay();
             app.Town.Handled += h.RefreshHandle;
@@ -124,7 +127,7 @@ namespace Astra.Game
             playerLevel.fontStyle = FontStyle.Bold;
 
             // on the left what has come in, on the right what the town has grown into
-            RectTransform left = Kit.Pin(Kit.Column(root, 0), 0, 1, Edge, -66, Disc, 530), right = Kit.Pin(Kit.Column(root, 0, TextAnchor.UpperRight), 1, 1, -Edge, -78, Disc, 510);
+            RectTransform left = signs = Kit.Pin(Kit.Column(root, 0), 0, 1, Edge, -SignsAt, Disc, 530), right = Kit.Pin(Kit.Column(root, 0, TextAnchor.UpperRight), 1, 1, -Edge, -78, Disc, 510);
             tasks = Small(left, "sign/star", "sign/quests", () => app.Quests.Open());
             questsNews = Kit.Badge(tasks.transform, "");
             events = Small(left, "sign/event", "sign/event", () => app.Events.Open());
@@ -162,9 +165,11 @@ namespace Astra.Game
             envoy = Small(corner, "envoy", "sign/envoy-1", ShowEnvoy, " ");
             envoyText = envoy.GetComponentInChildren<Text>();
             envoyNews = Kit.Badge(envoy.transform, "!");
-            war = Kit.Pin(Small(root, "war", "sign/visit", () => app.Alliance.Open("war"), " "), 0, 0, Edge + Large + Gap, 90, Disc, Disc * Kit.Tall);
+            war = Kit.Pin(Small(root, "war", "sign/visit", () => app.Alliance.Together("war"), Texts.Get("membership.tab.war")), 0, 0, Edge + Large + Gap, 90, Disc, Disc * Kit.Tall);
             warText = war.GetComponentInChildren<Text>();
             warNews = Kit.Badge(war.transform, "");
+            glory = Kit.Pin(Small(root, "glory", "sign/glory", () => app.Alliance.Together("glory"), Texts.Get("membership.tab.glory")), 0, 0, Edge + Large + Disc + 2 * Gap, 90, Disc, Disc * Kit.Tall);
+            gloryNews = Kit.Badge(glory.transform, "");
 
             buildNews = Kit.Badge(Big(1, Texts.Get("build"), "sign/build", () => app.TownWindows.Build()).transform, "", "badge", 0, 0.62f);
             army = Kit.Pin(Small(root, Texts.Get("army"), "unit/soldier", () => app.TownWindows.Army(), Texts.Get("army")), 1, 0, -Edge - Large - Gap, 8, Disc, Disc * Kit.Tall);
@@ -273,7 +278,7 @@ namespace Astra.Game
             home.text = (of == null ? "" : of.name + " - ") + Texts.Age(Client.Content, era);
             Kit.Show(ranks.GetComponentInChildren<RawImage>(), Icons.Of(Client.Placed ? "sign/league-" + Client.Content.League(Client.Rating).id : "sign/laurel"));
             medals.text = Texts.Number(Client.Rating);
-            citizens.text = Client.Rules.Citizens(v) - Client.Rules.BusyCitizens(v) + "/" + Client.Rules.Citizens(v);
+            citizens.text = Math.Max(0, Client.Rules.Citizens(v) - Client.Rules.BusyCitizens(v)) + "/" + Client.Rules.Citizens(v); // a house that is gone can leave more at work than there are
             ShowXp(v);
             foreach (Store store in stores)
             {
@@ -310,7 +315,7 @@ namespace Astra.Game
             Kit.Tell(questsNews, app.Quests.Waiting());
             if (app.Quests.Guide() != null) Kit.Tell(questsNews, 1, "!"); // until the first steps are done there is always something
             // kinds of buildings that this age has brought, and that the town does not have yet
-            Kit.Tell(buildNews, Client.Content.buildings.Count(d => d.group == 0 && d.maxByEra[era - 1] > 0 && (era == 1 || d.maxByEra[era - 2] == 0) && !v.buildings.Exists(b => b.type == d.id)));
+            Kit.Tell(buildNews, Client.Content.buildings.Count(app.TownWindows.Fresh));
             Kit.Tell(reportsNews, Client.NewRaids + Client.Letters + Client.Recruits, "!");
             growth.gameObject.SetActive(app.Growth.Begun);
             Kit.Tell(growthNews, app.Growth.Waiting());
@@ -331,25 +336,35 @@ namespace Astra.Game
             bool free = Client.Rules.eventBuildings.Standing(v) == null; // what an event has brought can be put up
             Kit.Tell(bagNews, Client.Content.items.Sum(i => i.chest.Count > 0 || free && i.builds.Length > 0 ? v.bag.Or(i.id, 0) : 0));
             bag.gameObject.SetActive(era >= 3 || v.bag.Count > 0);
-            study.gameObject.SetActive(Client.Rules.ResearchLevel(v, VillageRules.BLACKSMITH) > 1);
+            study.gameObject.SetActive(Client.Rules.ResearchLevel(v, VillageRules.BLACKSMITH) > 0);
             Kit.Tell(studyNews, Client.Rules.Studied(v, Client.Now) ? 1 : 0, "!");
             Kit.Tell(armyNews, app.Haste.Fallen ? 1 : 0, "!");
+            laidFor = root.rect.size;
+            Shrink();
             RefreshHandle();
             Look();
         }
 
-        /// <summary>The alliance has its flap. While it seeks a war or is in one there is a button for that as well, with the score.</summary>
+        /// <summary>However many signs there are on the left, the last one still ends above the large button, with the words on its edge.</summary>
+        private void Shrink()
+        {
+            float high = 0, room = root.rect.height - SignsAt - 12 - Large * Kit.Tall - 12;
+            foreach (Transform sign in signs)
+                if (sign.gameObject.activeSelf) high += sign.GetComponent<LayoutElement>().preferredHeight;
+            if (room > 0) signs.localScale = Vector3.one * Mathf.Min(1, room / Mathf.Max(1, high));
+        }
+
+        /// <summary>The alliance has its flap. There are buttons for the World War and the Tournament of Glory as well, also for whoever is in no alliance. In a war its button shows the score.</summary>
         private void RefreshAlliance(int era)
         {
-            membership.transform.parent.gameObject.SetActive(era >= Client.Content.alliances.era);
+            foreach (GameObject o in new[] { membership.transform.parent.gameObject, war.gameObject, glory.gameObject }) o.SetActive(era >= Client.Content.alliances.era);
             Membership p = Client.Membership;
             bool fight = p != null && p.war == "battle" && p.attacksLeft > 0, at = p != null && p.war.Length > 0;
-            Kit.Tell(asksNews, p == null ? 0 : p.asks + p.calls + p.helps + p.stars);
+            Kit.Tell(asksNews, p == null ? 0 : app.Alliance.Waiting(p));
             Kit.Tell(messagesNews, Client.Unread);
-            war.gameObject.SetActive(at);
-            if (!at) return;
+            Kit.Tell(gloryNews, p == null ? 0 : p.stars);
             WarSign sign = Client.War;
-            warText.text = sign != null && sign.state is "battle" or "tally" ? sign.stars + " : " + sign.theirs : Texts.Get("war.short." + p.war);
+            warText.text = !at ? Texts.Get("membership.tab.war") : sign != null && sign.state is "battle" or "tally" ? sign.stars + " : " + sign.theirs : Texts.Get("war.short." + p.war);
             Kit.Tell(warNews, fight ? p.attacksLeft : 0);
         }
 
@@ -402,6 +417,13 @@ namespace Astra.Game
             if (linkPanel.activeSelf != waiting) linkPanel.SetActive(waiting);
             if (waiting) link.text = Texts.Get("link.waiting");
             foreach (Action refresh in live) refresh();
+            if (root.rect.size != laidFor) // a phone was folded or unfolded
+            {
+                laidFor = root.rect.size;
+                dusk.offsetMin = new Vector2(-40, -76 - Kit.Notch);
+                Shrink();
+                stale = true;
+            }
             if (!stale) return;
             stale = false;
             RefreshHandle();
@@ -439,7 +461,7 @@ namespace Astra.Game
             else
             {
                 BuildingHandle(name, row, b);
-                running = Gifted(row, b) ?? Growing(b);
+                running = Gifted(row, b) ?? Truce(row, b) ?? Growing(b);
                 more = running?.Invoke() ?? "";
             }
             Village.Building next = placing == null && b != null ? app.Town.After(b) : null;
@@ -448,11 +470,21 @@ namespace Astra.Game
             // between the two corners if there is room, and over them if there is not
             int beside = Enumerable.Range(0, corner.childCount).Count(i => corner.GetChild(i).gameObject.activeSelf);
             float across = root.rect.width - 2 * (Edge + Large + Mathf.Max(beside * (Disc + Gap), Disc + 48 + 3 * Gap)) - 16, all = root.rect.width - 2 * (Edge + Disc) - 16;
-            int ways = row.childCount;
-            bool over = ways * Least > across;
-            float each = Mathf.Clamp((over ? all : across) / Mathf.Max(1, ways), Least, Most), y = over ? Large * Kit.Tall + 14 : 4, broad = Mathf.Max(ways * each, 560);
-            foreach (Transform way in row) way.GetComponent<LayoutElement>().minWidth = way.GetComponent<LayoutElement>().preferredWidth = each;
-            Kit.Pin(row, 0.5f, 0, 0, y, ways * each, RowHigh);
+            // Several pieces of wall have one way more than a single one. Its row is laid out as if that were there already: whoever taps "more" again and again must find it where it was.
+            bool several = placing == null && b != null && app.Town.Together.Count > 1, single = !several && placing == null && b != null && app.Town.CanTakeMore;
+            int ways = row.childCount, places = ways + (single ? 1 : 0);
+            bool over = places * Least > across;
+            float room = over ? all : across, longest = 0;
+            foreach (Transform way in row) longest = Mathf.Max(longest, Price(way)?.rect.width + 12 ?? 0);
+            float each = Mathf.Clamp(room / Mathf.Max(1, places), Least, Mathf.Max(Most, longest)), broad = Mathf.Max(ways * each, 560), y = over ? Large * Kit.Tall + 14 : ways == 0 && broad > across ? Disc * Kit.Tall + 8 : 4;
+            foreach (Transform way in row)
+            {
+                way.GetComponent<LayoutElement>().minWidth = way.GetComponent<LayoutElement>().preferredWidth = each;
+                if (Price(way) is { } price) price.localScale = Vector3.one * Mathf.Min(1, (each - 8) / price.rect.width); // two prices side by side must not run into each other
+            }
+            float aside = several || single ? Mathf.Clamp((room - places * each) / 2, 0, each / 2) - (single ? each / 2 : 0) : 0;
+            Kit.Pin(row, 0.5f, 0, aside, y, ways * each, RowHigh);
+            row.gameObject.AddComponent<Image>().color = Color.clear; // a tap between two buttons is not meant for the town behind them
             y += ways == 0 ? 8 : RowHigh + 6;
             if (more.Length > 0)
             {
@@ -480,10 +512,14 @@ namespace Astra.Game
             return b;
         }
 
+        /// <summary>The line of prices in a cell of the row, null if it has none.</summary>
+        private static RectTransform Price(Transform way) => way.Find("Price") as RectTransform;
+
         /// <summary>The line of prices below a button.</summary>
         private static Text Below(RectTransform cell, List<(Pic look, long n, bool enough)> parts)
         {
             RectTransform line = Kit.Row(cell, 2, TextAnchor.MiddleCenter);
+            line.name = "Price";
             Text number = null;
             float wide = 0;
             foreach ((Pic look, long n, bool enough) in parts)
@@ -525,10 +561,14 @@ namespace Astra.Game
             Content.ThingDef d = c.Thing(t.kind);
             int id = t.id;
             name.text = d.name + (d.uses > 1 ? "   " + t.left + " / " + d.uses : "");
-            Bag brings = Client.Rules.land.Brings(v, d, t.left <= 1);
+            Bag brings = Client.Rules.land.Brings(v, d, Client.Rules.land.Nth(v, d), t.left <= 1);
             if (d.goods > 0) brings[Loot.Goods] = d.goods;
             string gives = d.armies > 0 ? Texts.Get("thing.armies", d.armies) : "+" + Texts.Amounts(c, brings);
-            if (t.errand != null) return d.info + "\n" + Texts.Get("thing.busy");
+            if (t.errand != null)
+            {
+                Away(row, d, id);
+                return d.info + "\n" + Texts.Get("thing.busy");
+            }
             string way = Land.Hunted(d) ? Land.GAME : Land.Cleared(d) ? "clear" : d.group is "camps" or "drops" ? d.group : "finds";
             Way(row, "work." + way, () => app.Town.Country.Work(id), Client.Rules.land.Price(v, d), d.workers);
             return d.info + "\n" + gives + "     " + Texts.Get("takes", Texts.Time(Client.Rules.land.ErrandMs(v, d)));
@@ -567,7 +607,7 @@ namespace Astra.Game
         /// <summary>What Crowns can do for work that is under way. The last minutes are free.</summary>
         private void Hurry(RectTransform row, string what, int building)
         {
-            RectTransform cell = (RectTransform)Way(row, "hurry.finish", () => app.Haste.Finish(what, building)).transform.parent;
+            RectTransform cell = (RectTransform)Way(row, app.Haste.Word(what, building), () => app.Haste.Finish(what, building)).transform.parent;
             Text price = Below(cell, new() { (Icons.Of("sign/" + Goods.CROWNS), 0, true) });
             GameObject crown = price.transform.parent.GetChild(1).gameObject;
             live.Add(() =>
@@ -578,11 +618,19 @@ namespace Astra.Game
             });
         }
 
+        /// <summary>Somebody is out there: Crowns bring them home at once, or they are called back. A hunter does not turn round.</summary>
+        private void Away(RectTransform row, Content.ThingDef d, int id)
+        {
+            Hurry(row, Haste.ERRAND, id);
+            if (!Land.Hunted(d)) Way(row, "cancel", () => app.TownWindows.Stop(d.name, new PlayerAction { type = "cancelWork", building = id },
+                () => Client.Rules.land.Errand(Client.Shown, id) == null ? null : Texts.Get(Land.Cleared(d) ? "work.cancel.half" : "work.cancel"), "work.cancel.yes"));
+        }
+
         /// <summary>What a wonder gives every day: a button when it is ready, and else how long it takes. Null if this one gives nothing.</summary>
         private Func<string> Gifted(RectTransform row, Village.Building b)
         {
             Content.BuildingDef def = Client.Content.Building(b.type);
-            if (!Client.Rules.wonders.Gives(def) || !Client.Rules.wonders.Stands(b) || b.job != null) return null;
+            if (!Client.Rules.wonders.Gives(def) || !Client.Rules.wonders.Stands(Client.Shown, b) || b.job != null) return null;
             int id = b.id;
             long ready = Client.Rules.wonders.ReadyAt(Client.Shown, b);
             bool waits = ready <= Client.Now;
@@ -594,12 +642,32 @@ namespace Astra.Game
             };
         }
 
+        /// <summary>The Eiffel Tower starts a Peace Treaty: a button when it can, and else how long it takes until then. Null for every other building.</summary>
+        private Func<string> Truce(RectTransform row, Village.Building b)
+        {
+            Content.BuildingDef def = Client.Content.Building(b.type);
+            if (def.truceHours == 0 || !Client.Rules.wonders.Stands(Client.Shown, b)) return null;
+            int id = b.id;
+            long ready = Client.Rules.wonders.TreatyAt(Client.Shown, def);
+            if (ready <= Client.Now)
+            {
+                Way(row, "treaty", () => app.Haste.Tower(id), null, 0, "peace");
+                return null;
+            }
+            return () =>
+            {
+                stale |= ready <= Client.Now;
+                return Texts.Get("given.next", Texts.Time(Math.Max(1000, ready - Client.Now)));
+            };
+        }
+
         /// <summary>When something can be collected here, for a tap brings nothing before that. Null if it is ready, or nothing grows here.</summary>
         private Func<string> Growing(Village.Building b)
         {
             Content.BuildingLevel level = Client.Content.Building(b.type).At(Math.Max(1, b.level));
-            if (b.level == 0 || b.job != null || level.produces.Length == 0) return null;
-            long Left() => TownView.RipeIn(Client, b);
+            bool rests = Client.Content.Thing(b.type) != null;
+            if (b.level == 0 || b.job != null || b.errand != null || level.produces.Length == 0 && !rests) return null;
+            long Left() => rests ? Client.Rules.land.RipeAt(Client.Shown, b) - Client.Now : TownView.RipeIn(Client, b);
             if (Left() is <= 0 or long.MaxValue) return null;
             return () =>
             {
@@ -611,6 +679,7 @@ namespace Astra.Game
 
         private void BuildingHandle(Text name, RectTransform row, Village.Building b)
         {
+            if (WallHandle(name, row)) return;
             Village v = Client.Shown;
             Content.BuildingDef def = Client.Content.Building(b.type);
             int id = b.id;
@@ -632,18 +701,24 @@ namespace Astra.Game
             bool ruin = b.level == 0 && def.ruin;
             name.text = def.Called(b.level) + " (" + (b.level > 0 ? Texts.Get("level", b.level) : Texts.Get(!ruin ? "building.first" : b.job == null ? "building.ruin" : "building.repair")) + ")";
             if (b.job != null || b.level >= def.levels.Count) Way("info", () => app.TownWindows.Building(id));
-            else this.Way(row, ruin ? "repair" : "upgrade", () => app.TownWindows.Building(id), Client.Rules.BuildPrice(v, def, b.level + 1), Client.Rules.Workers(v, def, b.level + 1));
+            else
+                foreach (Bag price in new[] { Client.Rules.BuildPrice(v, def, b.level + 1), Client.Rules.OtherPrice(v, def, b.level + 1) }.Where(p => p != null))
+                    this.Way(row, ruin ? "repair" : "upgrade", () => app.TownWindows.Building(id), price, Client.Rules.Workers(v, def, b.level + 1));
             if (b.job != null)
             {
                 Hurry(row, Haste.BUILDING, id);
                 Way("cancel", () => app.TownWindows.Stop(def.Called(b.level), new PlayerAction { type = "cancel", building = id }));
             }
             if (def.turns) Way("rotate", app.Town.Rotate);
+            if (app.Town.CanTakeMore) Way("building.more", () => app.Town.TakeMore(), "next");
             if (b.level == 0) return;
             if (def.Is(Land.YARD))
             {
-                if (b.errand == null && Client.Rules.land.RipeAt(Client.Shown, b) <= Client.Now) Way("work.yard", () => app.Town.Gather(id), Client.Content.Thing(def.id)?.pays == "gold" ? "mine" : null);
-                Remove("yard.raze.sure");
+                Content.ThingDef d = Client.Content.Thing(def.id);
+                if (b.errand != null) Away(row, d, id);
+                else if (Client.Rules.land.RipeAt(Client.Shown, b) <= Client.Now) Way("work.yard", () => app.Town.Gather(id), d.pays == "gold" ? "mine" : null);
+                else Hurry(row, Haste.RIPENING, id);
+                if (Client.Rules.Era(v) >= def.At(1).era) Remove("yard.raze.sure"); // or there would be none for a long time: what the first land holds can be built only much later
                 return;
             }
             Content.BuildingLevel level = def.At(b.level);

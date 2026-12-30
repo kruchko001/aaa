@@ -3,6 +3,7 @@ package com.astra.server;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.astra.sim.Order;
@@ -11,6 +12,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -49,6 +52,73 @@ class KeepTest extends OnServer {
         assertEquals(30, settings.keepDays());
     }
 
+    /** The cleaning takes what is too old and never waits for an offer that is still good: whoever begins that battle just now has it in their hands. */
+    @Test
+    void cleaningStaysOutOfTheWay() throws Exception {
+        Player slow = new Player();
+        slow.greatArmy();
+        long old = offer(slow).get("battleId").asLong();
+        clock.forward(4_000_000);
+        Player quick = new Player();
+        quick.greatArmy();
+        long good = offer(quick).get("battleId").asLong();
+        db.sql("UPDATE battle SET deadline = ? WHERE id = ?").params(clock.now - 700_000, old).update();
+        tx.executeWithoutResult(s -> {
+            db.sql("SELECT id FROM battle WHERE id = ? FOR UPDATE").param(good).query(Long.class).single();
+            CompletableFuture.runAsync(battles::tidy).orTimeout(10, TimeUnit.SECONDS).join();
+        });
+        assertEquals(0, count("battle WHERE id = ?", old));
+        assertEquals(1, count("battle WHERE id = ?", good));
+    }
+
+    /** Another server has just begun to delete the same battles: this one holds nothing while it waits, and finds nothing left. */
+    @Test
+    void severalServersCleanAtOnce() {
+        Player me = new Player();
+        me.greatArmy();
+        long old = offer(me).get("battleId").asLong();
+        db.sql("UPDATE battle SET state = 'settled', settled_at = ? WHERE id = ?").params(clock.now - 31 * DAY, old).update();
+        CompletableFuture<Void> later = tx.execute(s -> {
+            db.sql("SELECT id FROM battle WHERE id = ? FOR UPDATE").param(old).query(Long.class).single();
+            CompletableFuture<Void> it = CompletableFuture.runAsync(() -> all(battles::tidyOld));
+            assertThrows(java.util.concurrent.TimeoutException.class, () -> it.get(1, TimeUnit.SECONDS));
+            db.sql("DELETE FROM battle WHERE id = ?").param(old).update();
+            return it;
+        });
+        later.orTimeout(10, TimeUnit.SECONDS).join();
+        assertEquals(0, count("battle WHERE id = ?", old));
+    }
+
+    /** Medals are added up while somebody comes or leaves: both take the alliance first and the note after it. */
+    @Test
+    void medalsAreAddedUpWhileSomebodyComes() {
+        Player leader = alliance(1).get(0);
+        long alliance = db.sql("SELECT alliance_id FROM alliance_member WHERE account_id = ?").param(leader.id).query(Long.class).single();
+        Alliances.note(db, List.of(alliance));
+        CompletableFuture<Void> sums = tx.execute(s -> {
+            db.sql("SELECT id FROM alliance WHERE id = ? FOR UPDATE").param(alliance).query(Long.class).single();
+            CompletableFuture<Void> all = CompletableFuture.runAsync(() -> {
+                while (alliances.addUpOne()) {
+                    // one more
+                }
+            });
+            try {
+                all.get(1, TimeUnit.SECONDS);
+            } catch (java.util.concurrent.TimeoutException e) {
+                // it waits for the alliance
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+            Alliances.note(db, List.of(alliance));
+            return all;
+        });
+        sums.orTimeout(10, TimeUnit.SECONDS).join();
+        while (alliances.addUpOne()) {
+            // what was noted at the end
+        }
+        assertEquals(0, count("medal_note"));
+    }
+
     /** A battle can be watched for thirty days, orders and all. Then it leaves, and with it what was booked. */
     @Test
     void battlesLeaveAfterThirtyDays() {
@@ -83,6 +153,38 @@ class KeepTest extends OnServer {
         assertEquals(0, count("ledger WHERE battle_id = ?", id));
         assertFalse(battles.tidyOld());
         assertFalse(battles.tidyBooks());
+    }
+
+    /** A replay that was shown to the alliance late does not stand on its board for longer than it can be watched. */
+    @Test
+    void whatStandsAboutAReplayLeavesWithIt() {
+        List<Player> us = alliance(2);
+        Player me = us.get(0);
+        long[] ids = new long[2];
+        for (int i = 0; i < 2; i++) {
+            me.greatArmy();
+            JsonNode offer = offer(me);
+            List<Order> orders = assault(start(me, offer));
+            clock.forward(190_000);
+            ids[i] = offer.get("battleId").asLong();
+            ok(me.post("/v1/battles/" + ids[i] + "/finish", new Api.OrderBatch(0, orders, null)));
+            clock.forward(i == 0 ? 25 * DAY : 3_600_000);
+            ok(membership(me, "share", "target", ids[i]));
+            clock.forward(3_600_000);
+        }
+        ok(membership(me, "chat", "name", "Look at that")); // its number stands where that of a battle would
+        clock.forward(5 * DAY);
+        all(battles::tidyOld);
+        List<Long> left = new ArrayList<>();
+        board(us.get(1)).forEach(n -> {
+            if (n.get("kind").asText().equals("replay")) {
+                left.add(n.get("n").asLong());
+            }
+        });
+        assertEquals(List.of(ids[1]), left);
+        assertEquals(404, us.get(1).get("/v1/battles/" + ids[0] + "/replay").status());
+        assertEquals(200, us.get(1).get("/v1/battles/" + ids[1] + "/replay").status());
+        assertEquals("chat", board(us.get(1)).get(0).get("kind").asText());
     }
 
     private JsonNode offer(Player p) {
@@ -141,6 +243,24 @@ class KeepTest extends OnServer {
         assertEquals(0, count("live_player WHERE event_id = 770001") + count("live_event WHERE id = 770001"));
         assertEquals(0, count("letter_done WHERE letter_id = 770001") + count("letter WHERE id = 770001"));
         db.sql("DELETE FROM account WHERE id >= ?").param(first).update();
+    }
+
+    /** Whoever has applied and was never answered can do it again. */
+    @Test
+    void applicationsLeaveAfterThirtyDays() {
+        Player leader = alliance(1).get(0);
+        ok(membership(leader, "edit", "doors", "ask"));
+        long id = leader.town().get("membership").get("id").asLong();
+        Player p = lord();
+        membership(p, "join", "target", id);
+        clock.forward(29 * DAY);
+        alliances.tidy(clock.now);
+        assertEquals(1, count("alliance_ask WHERE account_id = ?", p.id));
+        clock.forward(2 * DAY);
+        alliances.tidy(clock.now);
+        assertEquals(0, count("alliance_ask WHERE account_id = ?", p.id));
+        membership(p, "join", "target", id);
+        assertEquals(1, count("alliance_ask WHERE account_id = ?", p.id));
     }
 
     @Test

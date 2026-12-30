@@ -17,6 +17,10 @@ namespace Astra.Game
         /// <summary>The server was asked, so no war means that there has never been one.</summary>
         private bool asked;
 
+        /// <summary>So many attacks of the log are shown at first, and so many more each time somebody asks for older ones: a large war has two hundred.</summary>
+        private const int LogPage = 40;
+        private int logged = LogPage;
+
         private async Task LoadWar()
         {
             try
@@ -52,18 +56,19 @@ namespace Astra.Game
 
             RectTransform score = Shelf(column, 92, Kit.Night);
             Emblem(score, us.emblem, 60);
-            Words(score, us.name, us.percent + "%");
+            Words(score, us.name, Destroyed(us));
             Kit.Size(Kit.Label(score, us.stars + " : " + them.stars, 40, TextAnchor.MiddleCenter, Kit.Gold), 160, 70);
             RectTransform right = Kit.Size(Kit.Column(score, 1, TextAnchor.MiddleRight), -1, -1, 1);
             right.GetComponent<VerticalLayoutGroup>().childForceExpandWidth = true;
             Kit.Label(right, them.name, 20, TextAnchor.MiddleRight);
-            Kit.Label(right, them.percent + "%", 15, TextAnchor.MiddleRight, Kit.Dim);
+            Kit.Label(right, Destroyed(them), 15, TextAnchor.MiddleRight, Kit.Dim);
             Emblem(score, them.emblem, 60);
 
             Slide(column, us, them, over);
             Text state = Kit.Size(Kit.Label(column, "", 19, TextAnchor.MiddleCenter, Kit.Gold), -1, 34);
             if (over) state.text = Texts.Get("war.result." + us.result, us.gloryChange.ToString("+0;-0;0"), us.xpGain);
             else app.Windows.Live(() => state.text = Texts.Get("war.state." + war.state, Texts.Time(war.until - Client.Now)));
+            if (!over) Note(column, Texts.Get("war.stake", war.win.ToString("+0;-0;0"), war.loss.ToString("+0;-0;0")), 26);
             if (over && war.place > 0 && !waits) Won(column);
             if (!over && war.place == 0) Note(column, Texts.Get("war.watching"), 26);
             else if (war.state == Planning) Preparing(column, us.spots[war.place - 1]);
@@ -74,14 +79,24 @@ namespace Astra.Game
             foreach (WarSpot s in us.spots) Spot(column, s, false, over);
             if (!over) TakePart(column);
             if (war.attacks.Count > 0) Note(column, Texts.Get("log"), 34, Kit.Gold);
-            foreach (WarAttack a in war.attacks.Take(40))
+            foreach (WarAttack a in war.attacks.Take(logged))
             {
                 RectTransform row = Shelf(column, 50);
                 string by = war.sides[a.side].spots[a.place - 1].name, on = war.sides[1 - a.side].spots[a.target - 1].name;
-                Kit.Size(Kit.Label(row, Texts.Get("war.attack", by, on, a.stars, a.percent), 17, TextAnchor.MiddleLeft, a.side == war.side ? Kit.Ink : Kit.Bad), -1, 38, 1);
+                Kit.Size(Kit.Label(row, Texts.Get("war.attack", by, on, a.stars, a.percent, Texts.Time(a.seconds * 1000L)), 17, TextAnchor.MiddleLeft, a.side == war.side ? Kit.Ink : Kit.Bad), -1, 38, 1);
                 Kit.Size(Kit.Button(row, Texts.Get("replay"), () => app.WatchReplay(a.battleId, () => Open("war")), null, null, 16), 100, 38);
             }
+            if (war.attacks.Count > logged)
+                Kit.Size(Kit.Button(column, Texts.Get("log.older", war.attacks.Count - logged), () =>
+                {
+                    logged += LogPage;
+                    app.Windows.Rebuild(false);
+                }, Kit.Plain, null, 18), -1, 50).name = "Button older";
         }
+
+        /// <summary>What decides when the stars are even: first the destruction, then the time of the best attacks.</summary>
+        private static string Destroyed(WarSide side) =>
+            Texts.Percent(Texts.Tenth(side.tenths)) + (side.seconds == 0 ? "" : "\n" + Texts.Get("war.time", Texts.Time(side.seconds * 1000L)));
 
         // ---------------------------------------------------------------- the War Chests
 
@@ -95,7 +110,7 @@ namespace Astra.Game
             bar.name = "Button war chests";
             RectTransform track = Kit.Fill(Kit.Box(bar.transform, "Track"), 24, 28, 24, 28);
             Kit.Fill(Kit.Panel(track, new Color(0, 0, 0, 0.4f), false).rectTransform);
-            float lead = us.stars != them.stars ? (us.stars - them.stars) / (float)Math.Max(us.stars, them.stars) : 0.2f * Math.Sign(us.percent - them.percent);
+            float lead = us.stars != them.stars ? (us.stars - them.stars) / (float)Math.Max(us.stars, them.stars) : 0.2f * Math.Sign(us.tenths - them.tenths);
             if (over) lead = us.result == "win" ? 1 : us.result == "loss" ? -1 : 0;
             RawImage chest = Kit.Picture(bar.transform, Icons.Of("sign/" + Conqueror));
             Kit.Pin(chest, 0.5f - 0.44f * lead, 0.5f, 0, 0, 58, 58); // one's own side is on the left
@@ -235,7 +250,7 @@ namespace Astra.Game
                 Lay(0);
                 app.Windows.Rebuild(false);
             }), 100, 50);
-            List<(Pic look, int n, string from)> there = ally.troops.Select(g => (Nations.UnitPicture(ally.nation, g.unit, g.level), g.count, g.from))
+            List<(Pic look, int n, string from)> there = ally.troops.Select(g => (Nations.UnitPicture(g.nation, g.unit, g.level), g.count, g.from))
                 .Concat(ally.tactics.Select(t => (Loot.Tactic(Content.Tactic(t.Key)), t.Value, ""))).ToList();
             for (int i = 0; i < there.Count; i += 8)
             {
@@ -249,7 +264,7 @@ namespace Astra.Game
                 }
             }
             int place = ally.place;
-            Shop(column, ally.room - space, ally.tacticRoom - tactics, int.MaxValue, (unit, n) => Client.AllianceDo("reinforce", new AllianceRequest { target = place, unit = unit, count = n }));
+            Shop(column, ally.room - space, ally.tacticRoom - tactics, int.MaxValue, (unit, n, crowns) => Client.AllianceDo("reinforce", new AllianceRequest { target = place, unit = unit, count = n, crowns = crowns }));
         }
     }
 
@@ -264,22 +279,22 @@ namespace Astra.Game
             foreach (Content.PlacedDef p in layout)
             {
                 Content.BuildingDef def = app.Client.Content.Building(p.type);
-                Body b = Nations.PutBuilding(nation, def, p.level, p.turn, v.transform, new Vector3(p.x + def.size / 2f, 0, p.y + def.size / 2f), foe);
-                if (p.busy)
+                Vector3 at = new(p.x + def.size / 2f, 0, p.y + def.size / 2f);
+                (Body b, Body scaffold) = p.busy ? Nations.PutWorks(nation, def, p.level, p.begun, p.turn, v.transform, at, foe) : (Nations.PutBuilding(nation, def, p.level, p.turn, v.transform, at, foe), null);
+                if (scaffold != null)
                 {
-                    Body scaffold = Body.Put("scene/scaffold", def.size, def.size, v.transform, new Vector3(p.x + def.size / 2f, 0, p.y + def.size / 2f));
                     scaffold.Lift = 2;
                     scaffold.Sort();
                 }
                 if (def.Is("wall")) Body.Enter(walls, def, p.turn, p.x, p.y, b);
             }
             Body.JoinAll(walls);
-            Folk.Make(app, v.transform).Live(new Hometown(app.Client.Content, nation, layout.Select(p => (p.type, p.level, p.x, p.y, p.turn))));
+            Folk.Make(app, v.transform).Live(new Hometown(app.Client.Content, nation, layout.Select(p => (p.type, p.begun ? 0 : p.level, p.x, p.y, p.turn))));
             RectTransform canvas = Kit.Canvas("Visit HUD", 12, true);
             canvas.SetParent(v.transform, false);
             RectTransform hud = Kit.SafeArea(canvas);
             string under = (app.Client.Content.Nation(nation)?.name ?? Texts.Get("nation.none")) + (about.Length > 0 ? "\n" + about : "");
-            Image head = Kit.Panel(hud, Kit.Night);
+            Image head = Kit.Panel(hud, Kit.Cover); // the town lies behind it
             Kit.Pin(Kit.OneLine(Kit.Label(head.transform, title, 22, TextAnchor.MiddleLeft, Kit.Gold)), 0, 1, 14, -8, 314, 30);
             Text facts = Kit.Label(head.transform, under, 17, TextAnchor.UpperLeft, Kit.Dim);
             float high = 52 + Mathf.Ceil(Kit.High(facts, 316)); // some languages need a line more
@@ -290,7 +305,7 @@ namespace Astra.Game
                 RectTransform row = Kit.Pin(Kit.Row(hud, 6), 0, 1, 12, -20 - high, 500, 78);
                 foreach (KeyValuePair<string, int> g in generals)
                 {
-                    Image cell = Kit.Size(Kit.Panel(row, Kit.Night, false), 66, 78);
+                    Image cell = Kit.Size(Kit.Panel(row, Kit.Cover, false), 66, 78);
                     Kit.Pin(Kit.Picture(cell.transform, Icons.Of("unit/" + g.Key)), 0.5f, 1, 0, -2, 56, 56);
                     Kit.Pin(Kit.Label(cell.transform, g.Value.ToString(), 17, TextAnchor.MiddleCenter, Kit.Gold), 0.5f, 0, 0, 2, 60, 22);
                 }
@@ -307,6 +322,6 @@ namespace Astra.Game
         public void Drag(Vector2 screen) { }
         public void Drop() { }
         public void Tap(Vector2 screen) { }
-        public void Hold(Vector2 screen, float seconds) { }
+        public bool Hold(Vector2 screen, float seconds) => false;
     }
 }

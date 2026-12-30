@@ -75,6 +75,8 @@ namespace Astra.Art
         public Dictionary<string, float[]> sides = new();
         /// <summary>Sheet, x, y (from the bottom), width, height, and the lower left corner as seen from the pivot.</summary>
         public float[][] frames = Array.Empty<float[]>();
+        /// <summary>For the pictures of what is built the cells of a coarse grid in which something is seen, row by row from the bottom, a bit each. See Hits.</summary>
+        public Dictionary<int, string> edges = new();
         public Dictionary<string, List<Look>> looks = new();
         public Dictionary<string, int[]> icons = new();
         public Dictionary<string, Weapon> weapons = new();
@@ -90,6 +92,18 @@ namespace Astra.Art
 
         /// <summary>The file of a sheet. What stands in the world has a folder of its own, for AstraImport treats the two differently.</summary>
         public string File(int sheet) => "Art/" + (world[sheet] ? "World/" : "Screen/") + sheets[sheet] + ".png";
+
+        /// <summary>Whether a finger hits what a picture shows, at so many of its points to the right of its pivot and above it.</summary>
+        public bool Hits(int frame, float x, float y)
+        {
+            const int Wide = 24, High = 16;
+            float[] f = frames[frame];
+            float across = (x - f[5]) / f[3], up = (y - f[6]) / f[4];
+            if (across < 0 || across >= 1 || up < 0 || up >= 1) return false;
+            if (!edges.TryGetValue(frame, out string cells)) return true;
+            int cell = (int)(up * High) * Wide + (int)(across * Wide);
+            return (Convert.FromBase64String(cells)[cell / 8] & 128 >> cell % 8) != 0;
+        }
 
         /// <summary>The sheets on which a look is painted.</summary>
         public HashSet<int> Sheets(Look look)

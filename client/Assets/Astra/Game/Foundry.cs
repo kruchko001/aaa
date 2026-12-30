@@ -173,11 +173,11 @@ namespace Astra.Game
         {
             Button go = Kit.Size(Kit.Button(row, Texts.Get(piece == 0 ? "manufactory.manufacture" : "upgrade"), () =>
             {
-                int come = Village.nextId;
-                app.Try(new PlayerAction { type = "forge", target = kind, building = piece }, () =>
+                PlayerAction make = new PlayerAction { type = "forge", target = kind, building = piece };
+                app.Try(make, () =>
                 {
                     App.Sound.Play("done");
-                    if (piece == 0) Details(kind, come);
+                    if (piece == 0) Details(kind, make.made);
                 });
             }, Kit.Go, null, 17), width, height);
             go.name = "Button make " + kind;
@@ -341,7 +341,7 @@ namespace Astra.Game
                     else Open(Production);
                 }, Kit.Go), 150, 60).name = "Button produce " + id;
                 RectTransform buy = TownWindows.Shelf(column, Sign(Goods.CROWNS), 80);
-                TownWindows.Words(buy, Texts.Get("manufactory.buy"), Texts.Get("crowns.have", Texts.Number(Village.Amount(Goods.CROWNS))));
+                TownWindows.Words(buy, Texts.Get("manufactory.buy"), app.Haste.Purse());
                 foreach (int n in new[] { 1, 10, (int)((open.Or(id, 0) + Def.batch - 1) / Def.batch) }.Where(n => n > 0).Distinct().OrderBy(n => n))
                 {
                     int count = n;
@@ -361,10 +361,13 @@ namespace Astra.Game
             Ui.Show(b);
         }, Kit.Go), 320, 60);
 
-        /// <summary>Everything that is made of it.</summary>
+        /// <summary>Everything that is made of it, and everybody whose higher levels take some.</summary>
         private void Users(RectTransform column, string id)
         {
             TownWindows.Heading(column, Texts.Get("manufactory.for"));
+            string levels = string.Join(", ", Content.units.Where(u => u.levels.Exists(l => l.researchCost.ContainsKey(id))).Select(u => Ui.NameOf(u.id))
+                .Concat(Content.buildings.Where(b => b.levels.Exists(l => l.cost.ContainsKey(id))).Select(b => b.name)).Distinct());
+            if (levels.Length > 0) TownWindows.Note(column, Texts.Get("manufactory.for.levels", levels));
             IEnumerable<string> all = Def.components.Where(c => c.ingredients.ContainsKey(id)).Select(c => c.id).Concat(Def.munitions.Where(m => m.recipes.Exists(r => r.ContainsKey(id))).Select(m => m.id));
             Exhibits.Lay(column, all, Quarter, 58, (row, what) =>
             {
@@ -538,9 +541,12 @@ namespace Astra.Game
             return text.Length == 0 ? text : char.ToUpper(text[0]) + text.Substring(1);
         }
 
+        /// <summary>What one step of a munition gives, in tenths: a law adds a point where it is about hitpoints, damage or speed.</summary>
+        private int Step(Content.GainDef g) => g.tenths + (Content.Verb(g.kind).plain ? 10 * Rules.laws.Sum(Village, "munitions") : 0);
+
         /// <summary>All that a munition of this level gives him, added up.</summary>
         private string Sum(Village.Piece p, string who) =>
-            string.Join(", ", Content.Munition(p.kind).gives.Where(g => g.level <= p.level).GroupBy(g => g.kind).Select(g => Gives(g.Key, who, g.Sum(x => x.tenths))).Where(g => g.Length > 0));
+            string.Join(", ", Content.Munition(p.kind).gives.Where(g => g.level <= p.level).GroupBy(g => g.kind).Select(g => Gives(g.Key, who, g.Sum(Step))).Where(g => g.Length > 0));
 
         /// <summary>A munition of the town, or the schematic of one: what every level gives, and all that can be done with it.</summary>
         private void Details(string kind, int id = 0)
@@ -589,7 +595,7 @@ namespace Astra.Game
                     bool has = g.level <= level;
                     RectTransform one = Kit.Size(Kit.Plate(row, 44, 8, has ? null : Kit.Shut), Half, 44);
                     Kit.Size(Kit.Label(one, g.level.ToString(), 18, TextAnchor.MiddleCenter, has ? Kit.Gold : Kit.Dim), 28, 34);
-                    string gives = Gives(g.kind, who, g.tenths);
+                    string gives = Gives(g.kind, who, Step(g));
                     Kit.Size(Kit.Label(one, gives.Length > 0 ? gives : Texts.Get("manufactory.nothing"), 15, TextAnchor.MiddleLeft, has ? Kit.Ink : Kit.Dim), Half - 60, 40);
                 });
                 if (p == null) return;
@@ -690,6 +696,7 @@ namespace Astra.Game
                 Look(row, p.kind, id, 78);
                 RectTransform words = TownWindows.Words(row, Content.Munition(p.kind).name + "   " + Texts.Get("level", p.level), Sum(p, who));
                 if (!able) Kit.Label(words, Texts.Get("manufactory.needs", Asks(p.kind, who)), 15, TextAnchor.MiddleLeft, Kit.Bad);
+                else if (twice && !here) Kit.Label(words, Texts.Reason(VillageRules.TWICE), 15, TextAnchor.MiddleLeft, Kit.Bad);
                 if (p.on.Length > 0 && !here) Kit.Label(words, Texts.Get("manufactory.on", Bearer(p.on)), 15, TextAnchor.MiddleLeft, Kit.Gold);
                 Button b = Kit.Size(Kit.Button(row, Texts.Get(here ? "manufactory.unassign" : "manufactory.assign"), () =>
                 {

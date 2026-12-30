@@ -3,11 +3,12 @@ package com.astra.server;
 import com.astra.content.Content;
 import com.astra.rules.Raids;
 import com.astra.rules.RecordBuilder;
+import com.astra.rules.Village;
 import com.astra.rules.VillageRules;
 import com.astra.sim.BattleRecord;
 import com.fasterxml.jackson.annotation.JsonInclude;
-import java.time.Clock;
 import java.util.List;
+import java.util.Locale;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
@@ -16,6 +17,7 @@ import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
 import org.springframework.boot.web.embedded.tomcat.TomcatServletWebServerFactory;
 import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.context.annotation.Bean;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 @SpringBootApplication
@@ -26,6 +28,7 @@ public class AstraServer {
     static final int LINE_BUFFER = 1024;
 
     public static void main(String[] args) {
+        Locale.setDefault(Locale.ROOT); // whatever language this computer speaks: in Arabic or Persian a number in a query would get digits that MySQL cannot read
         System.setProperty("org.apache.tomcat.websocket.DEFAULT_BUFFER_SIZE", "" + LINE_BUFFER);
         SpringApplication.run(AstraServer.class, args);
     }
@@ -59,15 +62,23 @@ public class AstraServer {
      */
     public record Unit(int number, String file, String key, int players) {}
 
-    /** Said only about the few buildings that are being upgraded, not about each one that is not. */
+    /** Said only about the few buildings that are being upgraded, not about each one that is not; and what only the campaign has stands in no town that travels. */
     private abstract static class Seldom {
         @JsonInclude(JsonInclude.Include.NON_DEFAULT)
         public boolean busy;
+        @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+        public String outpost;
+    }
+
+    /** Few towns have bought the second place at the Blacksmith, and a town travels often. */
+    private abstract static class Bought {
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public Village.Study secondStudy;
     }
 
     @Bean
     Jackson2ObjectMapperBuilderCustomizer shorter() {
-        return b -> b.mixIn(Content.PlacedDef.class, Seldom.class).mixIn(BattleRecord.StructureStat.class, Seldom.class);
+        return b -> b.mixIn(Content.PlacedDef.class, Seldom.class).mixIn(BattleRecord.StructureStat.class, Seldom.class).mixIn(Village.class, Bought.class);
     }
 
     /** Most requests have 300 bytes and most answers less. With Tomcat's own 8 KB each way, 24,000 connections that wait would hold 400 MB. */
@@ -106,7 +117,9 @@ public class AstraServer {
 
     /** The only time authority. No time from a device is ever used. */
     @Bean
-    Clock clock() {
-        return Clock.systemUTC();
+    Onward clock(JdbcClient db) {
+        Onward clock = new Onward(System::currentTimeMillis, System::nanoTime);
+        clock.notBefore(db.sql("SELECT COALESCE(MAX(clock), 0) FROM server_here").query(Long.class).single());
+        return clock;
     }
 }

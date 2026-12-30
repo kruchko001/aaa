@@ -19,14 +19,18 @@ namespace Astra.Rules
         /// <summary>The wonder that adds an exhibit to each hall and sends a chest from time to time.</summary>
         public const string HERMITAGE = "hermitage";
         /// <summary>Without it there are no World Wars.</summary>
-        private const string ALLIES = "alliancegate";
+        internal const string ALLIES = "alliancegate";
         /// <summary>Every artifact has so many benefits; a Mythical one has one more.</summary>
         internal const int BENEFITS = 5;
         /// <summary>The tiers of Legendary and Mythical artifacts come after the three of all others.</summary>
         private const int MYTHICAL_TIER = 5;
         private const int THREE_STARS = 3;
         private const string OIL = "oil";
+        /// <summary>The day on which an artifact was last crafted for Mysterious Fragments by itself, and many at once.</summary>
+        private const string CRAFTED_ONE = "craftDay";
+        private const string CRAFTED_MANY = "craftManyDay";
         private const long HOUR_MS = 3_600_000L;
+        private const long DAY_MS = 24 * HOUR_MS;
 
         private readonly Content content;
         private readonly MuseumDef def;
@@ -97,15 +101,17 @@ namespace Astra.Rules
             return kind == "" ? 0 : Worth(kind, Tier(f, at), level);
         }
 
-        /// <summary>What it gives in this town. In the World War Hall something that was learned makes Legendary artifacts stronger.</summary>
+        /// <summary>What it gives in this town. A law adds a point to every percentage, and in the World War Hall something that was learned adds one to all that Legendary artifacts give, but not to Mythical ones.</summary>
         public int WorthIn(Village v, Village.Find f, int at, int level) {
-            int more = Precious(f) && HallOf(f) == Growth.WAR ? rules.growth.Learned(v, "warhall") : 0;
-            return (int)VillageRules.Portion(WorthAt(f, at, level), 100 + more / 10);
+            string kind = Benefit(f, at);
+            int more = kind == "" || content.Benefit(kind).counted ? 0 : 10 * rules.laws.Sum(v, "artifacts");
+            more += Precious(f) && !f.mythical && HallOf(f) == Growth.WAR ? rules.growth.Learned(v, "warhall") : 0;
+            return WorthAt(f, at, level) + more;
         }
 
         // ------------------------------------------------------------------ what it all adds up to
 
-        /// <summary>Everything on display in this hall, and what is chosen in its Showcase, in percent. A law makes it more.</summary>
+        /// <summary>Everything on display in this hall, and what is chosen in its Showcase, in percent.</summary>
         public int Sum(Village v, string kind, string hall) {
             int tenths = 0;
             foreach (Village.Find f in v.finds) {
@@ -113,7 +119,7 @@ namespace Astra.Rules
                     tenths += Given(v, f, kind);
                 }
             }
-            return tenths == 0 ? 0 : (int)((VillageRules.Portion(tenths, 100 + rules.laws.Sum(v, "artifacts")) + 5) / 10);
+            return tenths / 10;
         }
 
         /// <summary>What an artifact on display gives of this kind, in tenths of a percent.</summary>
@@ -391,15 +397,19 @@ namespace Astra.Rules
         private Bag Cheaper(Village v, Bag price) {
             Bag less = new();
             foreach (KeyValuePair<string, long> e in price) {
-                int off = Math.Min(Growth.MOST_OFF, rules.growth.Sum(v, "museum:" + e.Key, false));
-                less[e.Key] = Math.Max(1, VillageRules.Portion(e.Value, 100 - off));
+                less[e.Key] = Math.Max(1, Fewer(v, e.Key, e.Value));
             }
             return less;
         }
 
-        /// <summary>Mysterious Fragments for so many artifacts.</summary>
-        public long CraftPrice(Village v, int count) {
-            return VillageRules.Portion(count == 1 ? def.craft : def.manyCost, 100 - Math.Min(Growth.MOST_OFF, rules.growth.Sum(v, "cost:craft", false)));
+        private long Fewer(Village v, string what, long amount) {
+            return VillageRules.Portion(amount, 100 - Math.Min(Growth.MOST_OFF, rules.growth.Sum(v, "museum:" + what, false)));
+        }
+
+        /// <summary>Mysterious Fragments for so many artifacts. Some have learned to need fewer for the first one of a day, and for the first time they craft many at once.</summary>
+        public long CraftPrice(Village v, int count, long now) {
+            bool first = v.stats.Or(count == 1 ? CRAFTED_ONE : CRAFTED_MANY, 0) < now / DAY_MS;
+            return (count == 1 ? def.craft : def.manyCost) - (first ? rules.growth.Sum(v, count == 1 ? "craft:one" : "craft:many", false) : 0);
         }
 
         /// <summary>The same in Crowns.</summary>
@@ -417,7 +427,7 @@ namespace Astra.Rules
         }
 
         /// <summary>target is what it is paid with, Mysterious Fragments or Crowns, count one or so many at once. Chance says for which hall it is.</summary>
-        internal string Craft(Village v, PlayerAction a) {
+        internal string Craft(Village v, PlayerAction a, long now) {
             if (!(a.target == FRAGMENTS || a.target == Goods.CROWNS) || a.count != 1 && a.count != def.many) {
                 return VillageRules.BAD_REQUEST;
             }
@@ -427,9 +437,12 @@ namespace Astra.Rules
             if (Waiting(v) + a.count > Storage(v)) {
                 return VillageRules.LIMIT_REACHED;
             }
-            string gate = rules.growth.PayIn(v, a.target, a.target == FRAGMENTS ? CraftPrice(v, a.count) : CraftCrowns(a.count));
+            string gate = rules.growth.PayIn(v, a.target, a.target == FRAGMENTS ? CraftPrice(v, a.count, now) : CraftCrowns(a.count));
             if (gate != VillageRules.OK) {
                 return gate;
+            }
+            if (a.target == FRAGMENTS) {
+                v.Most(a.count == 1 ? CRAFTED_ONE : CRAFTED_MANY, now / DAY_MS);
             }
             for (int i = 0; i < a.count; i++) {
                 Arrive(v, "", SomeHall(v), 0);
@@ -581,12 +594,12 @@ namespace Astra.Rules
             int level = f.levels[at];
             PolishDef next = def.levels[level - 1];
             Bag price = new();
-            price[BLUEPRINTS] = (long)def.blueprints * level;
+            price[BLUEPRINTS] = Fewer(v, BLUEPRINTS, next.blueprints);
             string own = content.Find(f.kind).pays;
             string pays = own == "" ? Type(TypeOf(f)).pays : own;
             pays = content.eras[rules.Era(v) - 1].crown.ContainsKey(pays) ? pays : "gold"; // before there is any oil
-            price[pays] = pays == OIL ? next.oil : next.plain;
-            return Cheaper(v, price);
+            price[pays] = Fewer(v, pays, pays == OIL ? next.oil : next.plain);
+            return price;
         }
 
         /// <summary>x is the benefit.</summary>
@@ -604,7 +617,6 @@ namespace Astra.Rules
             string gate = rules.Pay(v, LevelPrice(v, f, a.x), 1);
             if (gate == VillageRules.OK) {
                 v.Count("crafted", 1);
-                v.keptXp += def.levels[f.levels[a.x] - 1].xp;
                 rules.Keeping(v, now, () => f.levels[a.x] = f.levels[a.x] + 1);
             }
             return gate;
@@ -644,19 +656,21 @@ namespace Astra.Rules
         /// <summary>What an artifact is sold for.</summary>
         public Bag Price(Village v, Village.Find f) {
             Bag gets = new();
+            long levels = 0;
+            long tenths = 0; // of a point: what all its benefits give, open or not
+            for (int i = 0; i < f.levels.Count; i++) {
+                levels += i < f.rank ? f.levels[i] : 0;
+                tenths += Precious(f) ? WorthIn(v, f, i, f.levels[i]) : 0;
+            }
             if (Precious(f)) {
-                foreach (KeyValuePair<string, long> e in def.sellRare) {
-                    gets[e.Key] = e.Value * f.rank;
+                foreach (RareSaleDef s in def.sellsRare) {
+                    gets[s.id] = s.least + (s.point * tenths + 10 * s.level * levels) / 1000;
                 }
                 return gets;
             }
-            long spent = 0;
-            foreach (int level in f.levels) {
-                spent += (long)def.blueprints * level * (level - 1) / 2;
+            foreach (SaleDef s in def.sells) {
+                gets[s.id] = s.level * levels * s.stars[f.rank - 1] / 10 * (100 + rules.growth.Sum(v, "sale:" + s.id, false)) / 100; // cut off twice
             }
-            long blueprints = def.sellBlueprints + (long)def.sellMore * f.rank;
-            gets[FRAGMENTS] = VillageRules.Portion((long)def.sellFragments * f.rank, 100 + rules.growth.Sum(v, "sale:fragments", false));
-            gets[BLUEPRINTS] = VillageRules.Portion(blueprints, 100 + rules.growth.Sum(v, "sale:blueprints", false)) + VillageRules.Portion(spent, def.sellBack);
             return gets;
         }
 
@@ -743,12 +757,12 @@ namespace Astra.Rules
 
         /// <summary>How long a wonder takes to send the next one.</summary>
         public long ChestMs(Village v) {
-            return Math.Max(1, def.chestHours - rules.growth.Sum(v, "chest:sooner", false)) * HOUR_MS * (100 - Math.Min(Growth.MOST_OFF, rules.growth.Sum(v, "wonders:time", false))) / 100;
+            return def.chestHours * HOUR_MS * (100 - Math.Min(Growth.MOST_OFF, rules.growth.Sum(v, "wonders:time", false))) / 100;
         }
 
         /// <summary>Whether there is something to do in the Museum.</summary>
         public bool Waits(Village v, long now) {
-            return Level(v) > 0 && (v.Amount(FRAGMENTS) >= CraftPrice(v, 1) && Waiting(v) < Storage(v) || Sender(v) != "" && v.chestAt <= now);
+            return Level(v) > 0 && (v.Amount(FRAGMENTS) >= CraftPrice(v, 1, now) && Waiting(v) < Storage(v) || Sender(v) != "" && v.chestAt <= now);
         }
     }
 }

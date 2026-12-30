@@ -12,13 +12,15 @@ namespace Astra.Game
     internal static class Medals
     {
         /// <summary>One for every share that has to be destroyed, one for a quick victory, and one for the Town Center.</summary>
-        public static List<(Pic picture, string name, bool won)> Of(Content content, BattleResult r)
+        public static List<(Pic picture, string name, bool won)> Of(Content content, BattleResult r) => Of(content, r.percent, r.quick, r.coreFelled);
+
+        public static List<(Pic picture, string name, bool won)> Of(Content content, int percent, bool quick, bool coreFelled)
         {
             Content.RulesDef rules = content.rules;
             List<(Pic, string, bool)> all = rules.starShares.Select((share, i) =>
-                (Icons.Of("sign/medal-" + Math.Min(i + 1, 3)), share == 100 ? Texts.Get("medal.all") : Texts.Get("medal.share", share), r.percent >= share)).ToList();
-            if (rules.quickSeconds > 0) all.Add((Icons.Of("sign/medal-quick"), Texts.Get("medal.quick"), r.quick));
-            all.Add((Icons.Of("sign/medal-core"), content.buildings.Find(b => b.category == "core").name, r.coreFelled));
+                (Icons.Of("sign/medal-" + Math.Min(i + 1, 3)), share == 100 ? Texts.Get("medal.all") : Texts.Get("medal.share", share), percent >= share)).ToList();
+            if (rules.quickSeconds > 0) all.Add((Icons.Of("sign/medal-quick"), Texts.Get("medal.quick"), quick));
+            all.Add((Icons.Of("sign/medal-core"), content.buildings.Find(b => b.category == "core").name, coreFelled));
             return all;
         }
     }
@@ -26,7 +28,7 @@ namespace Astra.Game
     /// <summary>What lies over the field: on the left what the player has and how the battle stands, on the right whose town it is, and below them everybody who can be sent.</summary>
     internal sealed partial class BattleScene
     {
-        /// <summary>Something to give an order with: troops, a detachment, a tactic, the drone, one of its directives, or the rally.</summary>
+        /// <summary>Something to give an order with: troops, all donated ones together, a detachment, a tactic, the drone, one of its directives, or a rally, for everybody or for the detachment with that number.</summary>
         private sealed class Slot
         {
             public string kind, shown, name;
@@ -34,8 +36,10 @@ namespace Astra.Game
             public Key button;
             public Text count;
             public GameObject glow;
-            /// <summary>A detachment that has been called: it comes out by itself.</summary>
+            /// <summary>A detachment that has been called: it comes out by itself. Planes that have flown home wait for the next call.</summary>
             public bool called;
+            /// <summary>Lies on the card of a detachment that is out: now it calls them to a rally of their own.</summary>
+            public GameObject calls;
         }
 
         /// <summary>How far everything stays away from the edge of the screen, how wide the column on the left is, and how large a star.</summary>
@@ -52,7 +56,9 @@ namespace Astra.Game
         private List<bool> won = new();
         private RawImage[] stars;
         private float[] wonAt;
-        private RectTransform hud, side;
+        private RectTransform hud, side, cards;
+        /// <summary>So much room there was from the left to the right when the cards were laid.</summary>
+        private float laidFor;
         private Image gauge;
         private GameObject loot, open, shut, quick;
         private Text clock, percent, how;
@@ -64,7 +70,7 @@ namespace Astra.Game
             RectTransform canvas = Kit.Canvas("Battle HUD", 12, true);
             canvas.SetParent(transform, false);
             RectTransform dusk = Kit.Part(canvas, "dusk").rectTransform; // it gets darker towards the lower edge, where the sentence stands
-            (dusk.anchorMax, dusk.offsetMax) = (new Vector2(1, 0), new Vector2(0, 116));
+            (dusk.anchorMax, dusk.offsetMax) = (new Vector2(1, 0), new Vector2(0, 116 + Kit.Below));
             hud = Kit.SafeArea(canvas);
             bool watching = phase == Phase.Replay;
             BattleRecord r = runner.battle.record;
@@ -182,7 +188,7 @@ namespace Astra.Game
             if (r.rallyPause > 0)
             {
                 rally = new Slot { kind = Order.RALLY };
-                Card(rally, Kit.Pin(Kit.Box(hud, "Rally"), 1, 1, -Edge, -144, 72, 84), Rally, Icons.Of("sign/rally"), Texts.Get("battle.rally"), TextAnchor.MiddleCenter, 26);
+                Card(rally, Kit.Pin(Kit.Box(hud, "Rally"), 1, 1, -Edge, -144, 72, 84), () => Pick(rally), Icons.Of("sign/rally"), Texts.Get("battle.rally"), TextAnchor.MiddleCenter, 26);
             }
             BattleRecord.DroneStat drone = r.drones.Find(d => d.side == Battle.ATTACKER);
             if (drone == null) return;
@@ -212,20 +218,22 @@ namespace Astra.Game
             Content content = app.Client.Content;
             List<int> detachments = r.army.Where(a => a.detachment > 0).Select(a => a.detachment).Distinct().OrderBy(n => n).ToList();
             BattleRecord.DroneStat drone = r.drones.Find(d => d.side == Battle.ATTACKER);
-            int kinds = r.army.Count(a => a.detachment == 0) + detachments.Count + r.tactics.Count + (drone != null ? 1 : 0);
+            List<int> guests = runner.guests;
+            int kinds = r.army.Count(a => a.detachment == 0) - Math.Max(0, guests.Count - 1) + detachments.Count + r.tactics.Count + (drone != null ? 1 : 0);
             // late ages bring many kinds: what does not fit into one row stands in two, the first kinds in the upper one
-            float room = 720f * Screen.safeArea.width / Screen.height - 2 * Edge;
+            float room = Kit.Wide - 2 * Edge;
             bool two = room / Mathf.Max(1, kinds) < 74;
             int across = two ? (kinds + 1) / 2 : Mathf.Max(1, kinds);
             slotWidth = Mathf.Clamp(room / across - 6, 40, 90);
             slotHeight = two ? 86 : 116;
             float high = two ? 2 * slotHeight + 6 : slotHeight;
-            RectTransform rows = Kit.Pin(Kit.Column(hud, 6, TextAnchor.LowerLeft), 0, 0, Edge, Below, room, high), row = null;
+            RectTransform rows = cards = Kit.Pin(Kit.Column(hud, 6, TextAnchor.LowerLeft), 0, 0, Edge, Below, room, high), row = null;
+            laidFor = room;
             Slot Add(string kind, int index, Pic picture, string what, string name, Color? c = null, Skin skin = null)
             {
                 if (slots.Count % across == 0) row = Kit.Size(Kit.Row(rows, 6, TextAnchor.LowerLeft), room, slotHeight);
                 Slot s = new() { kind = kind, index = index, name = name };
-                Card(s, Kit.Size(Kit.Box(row, "Slot"), slotWidth, slotHeight), () => Choose(s), picture, "slot " + what, TextAnchor.LowerRight, slotWidth < 60 ? 17 : 23, skin);
+                Card(s, Kit.Size(Kit.Box(row, "Slot"), slotWidth, slotHeight), () => Pick(s), picture, "slot " + what, TextAnchor.LowerRight, slotWidth < 60 ? 17 : 23, skin);
                 s.count.color = c ?? Kit.Ink;
                 slots.Add(s);
                 return s;
@@ -235,13 +243,21 @@ namespace Astra.Game
                 BattleRecord.UnitStat first = r.unitStats[r.army.First(a => a.detachment == n).stat];
                 Slot s = Add(Order.DETACH, n, Nations.UnitPicture(r.attackerNation, first.type, first.level), "detachment " + n, Detachments.Name(n - 1), null, Kit.Steel);
                 Kit.Pin(Kit.Whole(s.button.Face, Icons.Of("sign/detachment-" + n)), 0, 1, 2, -2, slotWidth * 0.42f, slotWidth * 0.46f);
+                s.calls = Kit.Pin(Kit.Whole(s.button.Face, Icons.Of("sign/rally")), 0, 0, 2, 4, slotWidth * 0.5f, slotWidth * 0.5f).gameObject;
+                s.calls.SetActive(false);
             }
             for (int i = 0; i < r.army.Count; i++)
             {
-                if (r.army[i].detachment > 0) continue;
+                if (r.army[i].detachment > 0 || guests.Contains(i)) continue;
                 BattleRecord.UnitStat u = r.unitStats[r.army[i].stat];
-                bool special = r.army[i].guest || content.Unit(u.type).general; // sent by an ally, or the general
+                bool special = r.army[i].guest || content.Unit(u.type).general; // sent by a coalition, or the general
                 Add(Order.DEPLOY, i, Nations.UnitPicture(r.attackerNation, u.type, u.level), u.type, Nations.UnitName(content, r.attackerNation, u.type, u.level), special ? Kit.Gold : null);
+            }
+            if (guests.Count > 0) // whatever allies have donated comes with one tap
+            {
+                BattleRecord.UnitStat first = r.unitStats[r.army[guests[0]].stat];
+                Slot s = Add(BattleRunner.GUESTS, 0, Nations.UnitPicture(Nations.Worn(r, r.army[guests[0]]), first.type, first.level), "guests", Texts.Get("facility.guests"), Kit.Gold);
+                Kit.Pin(Kit.Whole(s.button.Face, Icons.Of("sign/allies")), 0, 1, 2, -2, slotWidth * 0.42f, slotWidth * 0.42f);
             }
             for (int i = 0; i < r.tactics.Count; i++)
             {
@@ -266,6 +282,13 @@ namespace Astra.Game
 
         private void Choose(Slot s)
         {
+            if (s != null && Alone(s)) // it happens around him: nobody has to say where
+            {
+                if (phase != Phase.Fighting) return;
+                Battle.Unit does = General(s);
+                if (does == null || !runner.Give(Order.INVOKE, s.index, does.x, does.y)) App.Sound.Play("no");
+                return;
+            }
             chosen = s;
             if (phase == Phase.Replay) return;
             foreach (Slot other in rally == null ? slots : slots.Append(rally)) other.glow.SetActive(other == s);
@@ -277,20 +300,33 @@ namespace Astra.Game
         {
             if (phase == Phase.Replay) return;
             string name = $"<color={Golden}>{chosen?.name}</color>";
-            how.text = chosen != null && chosen.kind == Order.RALLY ? Texts.Get("battle.rally.how") : !slots.Exists(s => Left(s) > 0) ? Texts.Get("battle.how.all") : chosen == null ? Texts.Get("battle.how.card")
-                : chosen.kind == Order.FLY ? Texts.Get("battle.how.fly") : Texts.Get(chosen.kind == Order.INVOKE ? "battle.how.use" : chosen.kind == Order.DETACH ? "battle.how.call" : "battle.how", name);
+            how.text = chosen != null && chosen.kind == Order.RALLY ? Texts.Get(chosen == rally ? "battle.rally.how" : "battle.rally.own", name) : !slots.Exists(s => s.kind != Order.RALLY && Left(s) > 0) ? Texts.Get("battle.how.all") : chosen == null ? Texts.Get("battle.how.card")
+                : chosen.kind == Order.FLY ? Texts.Get("battle.how.fly") : Texts.Get(chosen.kind == Order.INVOKE ? "battle.how.use" : chosen.kind is Order.DETACH or BattleRunner.GUESTS ? "battle.how.call" : "battle.how", name);
         }
 
-        /// <summary>The next tap says where everybody goes. Pressed once more, it is taken back.</summary>
-        private void Rally()
+        /// <summary>A card was pressed. After a rally the next tap says where they go; pressed once more, it is taken back.</summary>
+        private void Pick(Slot s)
         {
-            if (chosen == rally)
+            if (s.kind == Order.RALLY && s == chosen)
             {
-                Choose(before);
+                AsBefore();
                 return;
             }
-            before = chosen;
-            Choose(rally);
+            if (s.kind == Order.RALLY && chosen?.kind != Order.RALLY) before = chosen;
+            Choose(s);
+        }
+
+        /// <summary>After a rally, to what was chosen before it.</summary>
+        private void AsBefore() => Choose(before?.kind == Order.RALLY ? null : before);
+
+        /// <summary>The card of a detachment sends it. Once nobody of it is left to come, the same card calls those who are out to a rally of their own.</summary>
+        private void Turn(Slot s)
+        {
+            string kind = ToCome(s) > 0 || runner.battle.rallyAt.Length <= s.index ? Order.DETACH : Order.RALLY;
+            if (kind == s.kind) return;
+            (s.kind, s.left) = (kind, -1);
+            s.calls.SetActive(kind == Order.RALLY);
+            if (chosen == s) NextKind(); // the next tap sends somebody else, it does not call
         }
 
         // ---------------------------------------------------------------- on the left: the way out, and the time
@@ -319,8 +355,11 @@ namespace Astra.Game
                     Add(Texts.Get("battle.retreat"), AskToEnd, Kit.Warn, 52);
                     break;
             }
-            Head("battle.time");
-            Clock();
+            if (!runner.battle.record.untimed) // the first age knows no clock
+            {
+                Head("battle.time");
+                Clock();
+            }
             if (phase != Phase.Fighting || runner.battle.record.quickTicks == 0) return;
             RectTransform hurry = Kit.Size(Kit.Box(side, "Quick"), Column, 62), meter = Kit.Pin(Kit.Box(hurry, "Meter"), 0.5f, 0, 0, 0, Column, 38);
             quick = hurry.gameObject;
@@ -335,11 +374,9 @@ namespace Astra.Game
         /// <summary>The next opponent costs as much as this one did.</summary>
         private void Next(Key b)
         {
-            long fee = app.Client.Content.rules.searchCost[app.Client.Rules.Era(app.Client.Shown) - 1];
             Kit.Fill(b.GetComponentInChildren<Text>().rectTransform, 4, 24, 4, 0);
             RectTransform price = Kit.Pin(Kit.Row(b.Face, 6, TextAnchor.MiddleCenter), 0.5f, 0, 0, 0, 140, 25);
-            Loot.Row(price, app.Client.Content, new Bag { ["gold"] = fee }, 25);
-            b.interactable = app.Client.Shown.Amount("gold") >= fee;
+            Loot.Row(price, app.Client.Content, app.Fee, 25, app.Client.Rules.haste.Missing(app.Client.Shown, app.Fee, 1).Count > 0 ? Kit.Bad : null);
         }
 
         /// <summary>A replay can be left, seen from its start once more, stopped, and shown faster.</summary>
@@ -377,6 +414,7 @@ namespace Astra.Game
 
         private void ShowScore()
         {
+            if (cards != null) cards.localScale = Vector3.one * Mathf.Min(1, (Kit.Wide - 2 * Edge) / laidFor); // a phone that is unfolded meanwhile has less room beside each other
             Battle b = runner.battle;
             if (b.Tick() != shownTick)
             {
@@ -398,17 +436,17 @@ namespace Astra.Game
                 }
             }
             long left = phase == Phase.Scouting ? Math.Max(0, offer.expiresAt - app.Client.Now) / 1000 : (b.record.maxTicks - b.Tick()) * (long)b.record.tickMs / 1000;
-            if (phase != Phase.Scouting && b.record.untimed) clock?.gameObject.SetActive(false); // the first age knows no clock
-            else if (clock != null && left != shownSeconds) clock.text = Texts.Clock(shownSeconds = (int)left);
+            if (clock != null && left != shownSeconds) clock.text = Texts.Clock(shownSeconds = (int)left);
             for (int i = 0; i < stars.Length; i++) stars[i].transform.localScale = Vector3.one * (1 + Mathf.Max(0, 1 - (Time.unscaledTime - wonAt[i]) / Pop));
             bool spent = false;
             foreach (Slot s in slots)
             {
-                int now = Left(s), wait = s.kind == Order.FLY ? Seconds(Drone().readyAt) : 0;
+                if (s.calls != null) Turn(s);
+                int now = Left(s), wait = s.kind == Order.FLY ? Seconds(Drone().readyAt) : s.kind == Order.RALLY ? Seconds(b.rallyAt[s.index]) : s.kind == Order.INVOKE ? Seconds(b.tacticsReady[s.index]) : 0; // missiles are not ready at once, and a general has to rest
                 if (now == s.left && wait == s.wait) continue;
                 spent |= now == 0;
                 (s.left, s.wait) = (now, wait);
-                s.count.text = s.kind != Order.FLY ? now.ToString() : now == 0 ? "-" : wait > 0 ? wait.ToString() : "";
+                s.count.text = s.kind is not (Order.FLY or Order.RALLY) ? wait > 0 ? wait + " " + Texts.Get("time.s") : now.ToString() : now == 0 ? "-" : wait > 0 ? wait.ToString() : "";
                 s.button.interactable = now > 0 && wait == 0;
             }
             if (spent && phase == Phase.Fighting && chosen != rally && chosen != null && Left(chosen) == 0) NextKind();
@@ -423,7 +461,7 @@ namespace Astra.Game
                 if (c != tasks[i].plate.color) tasks[i].plate.color = c;
             }
             if (rally == null) return;
-            int pause = Seconds(b.rallyAt);
+            int pause = Seconds(b.rallyAt[0]);
             string call = phase != Phase.Fighting ? "" : pause > 0 ? pause.ToString() : " ";
             if (call == rally.shown) return;
             rally.shown = call;
@@ -431,8 +469,8 @@ namespace Astra.Game
             rally.button.interactable = call == " ";
         }
 
-        /// <summary>From now until that step, rounded up.</summary>
-        private int Seconds(int tick) => (Mathf.Max(0, tick - runner.battle.Tick()) * runner.battle.record.tickMs + 999) / 1000;
+        /// <summary>From now until that step, rounded up; less than one step more is not another second.</summary>
+        private int Seconds(int tick) => (Mathf.Max(0, tick - runner.battle.Tick()) * runner.battle.record.tickMs + 1000 - runner.battle.record.tickMs) / 1000;
 
         private Battle.Drone Drone() => runner.battle.drones.Find(d => d.stat.side == Battle.ATTACKER);
 
@@ -461,15 +499,29 @@ namespace Astra.Game
             switch (s.kind)
             {
                 case Order.DEPLOY: return b.armyLeft[s.index];
-                case Order.INVOKE: return b.tacticsLeft[s.index] - runner.OnTheWay(s.index);
+                case Order.INVOKE: return Alone(s) && General(s) == null ? 0 : b.tacticsLeft[s.index] - runner.OnTheWay(s.index);
                 case Order.FLY: return Drone().up || Drone().readyAt == 0 ? 1 : 0; // one that has been shot down does not come back
-                case Order.RALLY: return 1;
+                case Order.RALLY: return s == rally || b.units.Exists(u => u.Alive() && u.side == Battle.ATTACKER && !u.stat.plane && b.DetachmentOf(u) == s.index) ? 1 : 0;
+                case BattleRunner.GUESTS: return runner.guests.Sum(i => b.armyLeft[i]);
             }
+            int left = ToCome(s);
+            s.called &= left > 0; // everybody is out
+            return s.called ? 0 : left;
+        }
+
+        /// <summary>How many of a detachment are not on the field.</summary>
+        private int ToCome(Slot s)
+        {
+            Battle b = runner.battle;
             int left = 0;
             for (int i = 0; i < b.armyLeft.Length; i++)
                 if (b.record.army[i].detachment == s.index) left += b.armyLeft[i];
-            return s.called ? 0 : left;
+            return left;
         }
+
+        /// <summary>Whether only one general can do this, and he himself while he is on the field.</summary>
+        private bool Alone(Slot s) => s.kind == Order.INVOKE && runner.battle.record.tactics[s.index].by >= 0;
+        private Battle.Unit General(Slot s) => runner.battle.units.Find(u => u.side == Battle.ATTACKER && u.slot == runner.battle.record.tactics[s.index].by && u.Alive());
 
         /// <summary>How it ended, in large letters over the field, while the server counts.</summary>
         private void Banner()

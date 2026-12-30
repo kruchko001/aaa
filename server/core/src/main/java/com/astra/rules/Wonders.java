@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
-/** What can be fetched from some wonders once a day and from the Drone Factory once a week, and how one wonder takes the place of another. */
+/** What can be fetched from some wonders once a day and from the Drone Factory once a week, the peace of the Eiffel Tower, and how one wonder takes the place of another. */
 public final class Wonders {
     /** Not something that is fetched: the gifts of all other wonders are ready at once. */
     public static final String OTHERS = "wonders";
@@ -19,8 +19,14 @@ public final class Wonders {
     public static final String LOTUS = "lotus";
     public static final String LOTUS_PEACE = "lotuspeace";
     public static final String DIRECTIVE = "directive";
+    /** Since when a Drone Factory waits that has never had a chest. */
+    static final long NO_CHEST = -1;
     /** A chest with one Charged Directive. */
     public static final String DIRECTIVE_CHEST = "glory-directive";
+    /** Something that was learned speaks only of the wonders before this age. */
+    private static final int ATOMIC = 11;
+    private static final long HOUR_MS = 3_600_000L;
+    private static final long DAY_MS = 24 * HOUR_MS;
     private static final String GOODS = "goods";
     private static final String NATIONAL = "national";
 
@@ -36,9 +42,12 @@ public final class Wonders {
         return !def.daily.isEmpty();
     }
 
-    /** Nothing comes of a wonder before its last stage. */
-    public boolean stands(Village.Building b) {
-        return b.level > 0 && (content.building(b.type).group == 0 || rules.growth.complete(b));
+    /**
+     * Nothing comes of a wonder before its last stage, and no chest to a Drone Factory before somebody has learned where to get one. Where it stood before
+     * that was asked, the chests go on coming.
+     */
+    public boolean stands(Village v, Village.Building b) {
+        return b.level > 0 && (content.building(b.type).group > 0 ? rules.growth.complete(b) : b.since != NO_CHEST || rules.growth.sum(v, "drone:chest", false) > 0);
     }
 
     /** When there is something to fetch again. */
@@ -48,12 +57,16 @@ public final class Wonders {
 
     /** From one gift to the next. */
     public long wait(Village v, BuildingDef def) {
-        return def.group == 0 ? def.giftSeconds * 1000L : VillageRules.portion(def.giftSeconds * 1000L, 100 - Math.min(Growth.MOST_OFF, rules.growth.sum(v, "wonders:time", false)));
+        if (def.group == 0) {
+            return def.giftSeconds * 1000L;
+        }
+        long ms = def.giftSeconds * 1000L - (def.group < ATOMIC ? HOUR_MS * rules.growth.sum(v, "wonders:hours", false) : 0);
+        return VillageRules.portion(ms, 100 - Math.min(Growth.MOST_OFF, rules.growth.sum(v, "wonders:time", false)));
     }
 
     /** What it was is noted in the cargo. {@code peace}: whether a Peace Treaty is running, which a town does not know by itself. */
     String fetch(Village v, Village.Building b, boolean peace, long now) {
-        if (!stands(b) || now < readyAt(v, b)) {
+        if (!stands(v, b) || now < readyAt(v, b)) {
             return VillageRules.NOTHING_THERE;
         }
         if (b.job != null) {
@@ -110,12 +123,42 @@ public final class Wonders {
     private boolean hasten(Village v, Village.Building needle, long now) {
         boolean any = false;
         for (Village.Building b : v.buildings) {
-            if (b.id != needle.id && stands(b) && content.building(b.type).group > 0 && gives(content.building(b.type)) && readyAt(v, b) > now) {
+            if (b.id != needle.id && stands(v, b) && content.building(b.type).group > 0 && gives(content.building(b.type)) && readyAt(v, b) > now) {
                 b.since = 0;
+                any = true;
+            }
+            if (content.building(b.type).truceHours > 0 && treatyAt(v, content.building(b.type)) > now) {
+                v.towerAt = 0;
                 any = true;
             }
         }
         return any;
+    }
+
+    /** From one Peace Treaty of the Eiffel Tower to the next: of the days a part is taken off first, and then the hours of a lesson. */
+    public long treatyWait(Village v, BuildingDef def) {
+        return VillageRules.portion(def.truceDays * DAY_MS, 100 - Math.min(Growth.MOST_OFF, rules.growth.sum(v, "wonders:time", false))) - HOUR_MS * rules.growth.sum(v, "truce:sooner", false);
+    }
+
+    /** When it can start the next one. */
+    public long treatyAt(Village v, BuildingDef def) {
+        return v.towerAt == 0 ? 0 : v.towerAt + treatyWait(v, def);
+    }
+
+    /** The Eiffel Tower starts one. The server refuses it while there is peace that the town knows of, like all others: see {@link Goods#signs}. */
+    String treaty(Village v, Village.Building b, long now) {
+        if (b == null || content.building(b.type).truceHours == 0) {
+            return VillageRules.BAD_REQUEST;
+        }
+        if (!stands(v, b)) {
+            return VillageRules.NOTHING_THERE;
+        }
+        if (treatyAt(v, content.building(b.type)) > now) {
+            return VillageRules.NOT_DONE;
+        }
+        v.truceMs += content.building(b.type).truceHours * HOUR_MS;
+        v.towerAt = now;
+        return VillageRules.OK;
     }
 
     /** The armies that the Mercenary Camp has in this age, as far as there is room for them beside what else is sent. */
@@ -135,8 +178,8 @@ public final class Wonders {
     }
 
     /** Nothing as long as it is not finished. */
-    public Map<String, Long> replacePrice(Village.Building wonder) {
-        return wonder.level < content.building(wonder.type).levels.size() ? new TreeMap<>() : content.rules.replaceCost;
+    public Map<String, Long> replacePrice(Village v, Village.Building wonder) {
+        return wonder.level < content.building(wonder.type).levels.size() ? new TreeMap<>() : rules.cheaper(content.rules.replaceCost, rules.growth.sum(v, "cost:wonder", false));
     }
 
     /** {@code target} takes the place of the wonder {@code building}, with as many stages as that one had. */
@@ -153,10 +196,10 @@ public final class Wonders {
         if (!rules.free(v, def, b.turn, b.x, b.y, b.id)) {
             return VillageRules.NO_ROOM;
         }
-        if (rules.busyCitizens(v) + content.rules.replaceCitizens > rules.citizens(v)) {
+        if (!rules.hands(v, content.rules.replaceCitizens)) {
             return VillageRules.NO_CITIZEN;
         }
-        String gate = rules.pay(v, replacePrice(b), 1);
+        String gate = rules.pay(v, replacePrice(v, b), 1);
         if (!gate.equals(VillageRules.OK)) {
             return gate;
         }
@@ -166,7 +209,7 @@ public final class Wonders {
             b.type = def.id;
             rules.museum.tidy(v);
         });
-        b.since = now;
+        b.since = gives(old) ? b.since : now; // whoever has waited for a gift goes on waiting
         return VillageRules.OK;
     }
 }

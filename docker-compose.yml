@@ -35,6 +35,8 @@ services:
       ASTRA_KEEP_DAYS: ${ASTRA_KEEP_DAYS:-30}
       ASTRA_TOWN_MEMORY_MB: ${ASTRA_TOWN_MEMORY_MB:-192}
       JAVA_TOOL_OPTIONS: ${ASTRA_JAVA_OPTIONS:-}
+    # after a crash the players are back by themselves within a minute
+    restart: unless-stopped
     # every player who is there holds two connections
     ulimits: {nofile: 200000}
     # the game data: after a change, content/build_content.py and "docker compose restart server" bring them to every device

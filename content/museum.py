@@ -128,7 +128,10 @@ def bases():
 AMOUNTS = bases()
 # Only Legendary artifacts have what the lists of the research do not have with all three tiers
 RARE = {k for k, b in AMOUNTS.items() if b[3:] != sorted(b[2:])[1:]} | {growth(tag) for tag, mod in F["allResearchModifiers"].items() if growth(tag) and not set(TIERS) <= set(mod["base"])}
+COUNTED = {"sends:mercenarycamp", "sends:castle", "heirs:apc", "raiders"}  # so many who come, and no percent
 AT_HOME_ONLY = {"luck:national"} | {k for k in AMOUNTS if k.split(":")[0] in ("rate", "yield", "loot", "refund", "won", "vault", "cost", "library", "university")}
+
+IN_WAR_ONLY = {k for k in AMOUNTS if k.endswith(":coalition")}  # those troops only come to World Wars
 
 
 def pool(*verbs):
@@ -137,7 +140,7 @@ def pool(*verbs):
 
 STRIKE = pool("damage", "foe:strength", "foe:guns", "foe:pace")
 COVER = pool("hp", "strength", "guns", "guard:hp", "guard:damage", "pace", "foe:hp", "foe:damage")
-POOLS = dict(home=dict(weapon=STRIKE, armor=COVER, jewelry=["rate:food", "rate:gold", "rate:oil", "yield:fruittree", "yield:goldmine", "yield:game", "loot", "loot:food", "loot:gold", "loot:oil",
+POOLS = dict(home=dict(weapon=[k for k in STRIKE if k not in IN_WAR_ONLY], armor=[k for k in COVER if k not in IN_WAR_ONLY], jewelry=["rate:food", "rate:gold", "rate:oil", "yield:fruittree", "yield:goldmine", "yield:game", "loot", "loot:food", "loot:gold", "loot:oil",
                                                             "won:fragments", "refund"],
                        pottery=["vault", "vault:interest", "cost:clear", "cost:library", "library:food", "library:gold", "library:oil", "library:time", "university:time", "cost:training",
                                 "cost:training:barracks", "cost:training:factory"]),
@@ -160,6 +163,7 @@ THEMES = dict(
     shield=["foe:damage:barracks", "foe:hp:factory", "guard:damage:all", "foe:damage:airstrip", "foe:hp:barracks", "foe:damage:factory", "foe:hp:generals", "foe:hp:airstrip"],
     gold=["rate:gold", "loot", "yield:goldmine", "rate:food", "vault", "refund", "loot:gold", "vault:interest"],
     learning=["library:time", "cost:library", "university:time", "won:fragments", "cost:training", "rate:oil", "yield:game", "cost:clear"])
+INSTEAD = {"damage:coalition": "damage:factory"}  # in the Main Hall
 
 # How the kinds are called that nothing else in Astra gives
 ECONOMY = {"harvest": "+{0}% from hunting and gathering", "refund": "{0}% of what attackers take comes back", "rate:fragments": "+{0}% Mysterious Fragments from your Museum",
@@ -211,7 +215,7 @@ def artifacts():
         out += [artifact(n, type, hall) for type, text in CRAFTED[hall].items() for n in listed(text)]
         for one in listed(LEGENDARY[hall]):
             theme, name = one.split(": ", 1)
-            all, mythical = THEMES[theme], name.endswith("*")
+            all, mythical = [INSTEAD.get(k, k) if hall == "home" else k for k in THEMES[theme]], name.endswith("*")
             at = turn[theme] % len(all)
             turn[theme] += 1
             gives = (all[at:] + all[:at])[:6 if mythical else 5]
@@ -245,7 +249,7 @@ def museum(units, buildings):
     return dict(
         types=[dict(id=id, name=name, pays=pays, homeAt=home, warAt=war, homePool=POOLS["home"].get(id, []), warPool=POOLS["war"].get(id, [])) for id, name, pays, home, war in TYPES],
         # what the first level of a benefit gives in percent, by tier: three for artifacts that can be crafted, one for Legendary and one for Mythical ones. Every level adds one
-        benefits=[dict(kind=k, bases=b, era=since(k)) for k, b in AMOUNTS.items()],
+        benefits=[dict(kind=k, bases=b, era=since(k), **(dict(counted=True) if k in COUNTED else {})) for k, b in AMOUNTS.items()],
         # places in the Showcase of each hall, by level of the Museum
         showcaseAt=[2, 4, 6],
         loadouts=F["loadouts"],
@@ -256,13 +260,15 @@ def museum(units, buildings):
         starOdds=craft["starOdds"][:3], tierOdds=[60, 30, 10],
         # one benefit of an artifact can be drawn again and again; the odds are better then
         rerollCrowns=F["rerollCrowns"], rerollOdds=[30, 45, 25],
-        # what the second, the third ... star asks for. The last one is there for Mythical artifacts only
-        unlocks=[dict(seconds=u["seconds"], cost={k: v for k, v in u.items() if k != "seconds"}) for u in F["unlocks"]],
-        # levels of a benefit: what the second, the third ... takes of food or gold or, instead, of oil; what XP it brings; and one more of the Blueprints every time
-        levels=[dict(plain=c["foodOrGold"], oil=c["oil"], xp=c["xp"]) for c in F["levelCost"].values()], blueprints=1,
-        # selling: Mysterious Fragments for each star; Blueprints for the artifact and more for each star, and so many percent of those that went into it; for a Legendary or a
-        # Mythical one Museum Resources for each star instead
-        sellFragments=25, sellBlueprints=4, sellMore=2, sellBack=50, sellRare=dict(supplies=400, researchers=30, benefactors=25),
+        # what the second, the third ... star asks for: a price belongs to the state that an artifact leaves, and the first one of the research to those without a star, which nobody
+        # finds here. The sixth star is there for Mythical artifacts only and has no price in the research: it asks for as much as the fifth
+        unlocks=[dict(seconds=u["seconds"], cost={k: v for k, v in u.items() if k != "seconds"}) for u in [*F["unlocks"][1:], F["unlocks"][-1]]],
+        # levels of a benefit: what the second, the third ... takes of food or gold or, instead, of oil; and its Blueprints (the research calls that column xp)
+        levels=[dict(plain=c["foodOrGold"], oil=c["oil"], blueprints=c["xp"]) for c in F["levelCost"].values()],
+        # selling: tenths of a Mysterious Fragment and of a Blueprint for every level of the open benefits, so many times as the stars say; for a Legendary or a Mythical one Museum
+        # Resources instead: some for the artifact, and hundredths for every point that its benefits give and for every level of the open ones
+        sells=[dict(id=id, level=round(F["sale"][id]["perLevel"] * 10), stars=F["sale"][id]["byStars"]) for id in ("fragments", "blueprints")],
+        sellsRare=[dict(id=id, least=s["base"], point=round(s["perPoint"] * 100), level=round(s["perLevel"] * 100)) for id, s in F["sale"]["rare"].items()],
         # room in the storage, and more of it
         room=room["base"], roomCrowns=room["crowns"], roomEach=room["each"], roomMost=(room["most"] - room["base"]) // room["each"],
         # Mysterious Fragments for a battle by its stars, and how many of a hundred if the town was of an age below or above; none if it was further below

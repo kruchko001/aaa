@@ -12,8 +12,8 @@ namespace Astra.Game
         void Drag(Vector2 screen);
         void Drop();
         void Tap(Vector2 screen);
-        /// <summary>Every frame while a finger rests on one spot.</summary>
-        void Hold(Vector2 screen, float seconds);
+        /// <summary>Every frame while a finger rests on one spot. False if that means nothing here: then it is still a tap or a drag.</summary>
+        bool Hold(Vector2 screen, float seconds);
     }
 
     /// <summary>
@@ -25,7 +25,9 @@ namespace Astra.Game
         /// <summary>Spent: the finger that stays after a pinch does nothing until it is lifted.</summary>
         private enum Mode { Idle, Pressed, Holding, Taken, Camera, Pinch, Spent }
 
-        private const float HoldAfter = 0.28f;
+        private const float HoldAfter = 0.5f;
+        /// <summary>A finger is never quite still: so many pixels are still a tap on a screen of this many dots an inch, and fewer on a finer one.</summary>
+        private const float Slack = 25, Dots = 264;
         private const int Mouse = -1;
         private readonly List<RaycastResult> under = new();
         /// <summary>
@@ -112,13 +114,14 @@ namespace Astra.Game
             if (mode == Mode.Spent) return;
             Move(at);
             since += Time.unscaledDeltaTime;
-            if (mode == Mode.Pressed && since > HoldAfter) mode = Mode.Holding;
-            if (mode == Mode.Holding) user.Hold(at, Time.unscaledDeltaTime);
+            if (mode is not (Mode.Pressed or Mode.Holding) || since <= HoldAfter) return;
+            bool rests = user.Hold(at, Time.unscaledDeltaTime);
+            if (mode != Mode.Idle) mode = rests ? Mode.Holding : Mode.Pressed; // or another scene has come with it
         }
 
         private void Move(Vector2 at)
         {
-            float slack = Screen.dpi > 0 ? Screen.dpi * 0.08f : 10;
+            float slack = Screen.dpi > 0 ? Mathf.Round(Slack * Dots / Screen.dpi) : Slack;
             if (mode == Mode.Pressed && (at - start).magnitude > slack) mode = Mode.Camera;
             if (mode == Mode.Taken) user.Drag(at);
             else if (mode == Mode.Camera) rig.Pan(last, at);
@@ -133,7 +136,7 @@ namespace Astra.Game
             else if (i == 0 && mode != Mode.Spent)
             {
                 Move(at);
-                if (mode == Mode.Pressed && taps) user.Tap(at);
+                if (mode is Mode.Pressed or Mode.Holding && taps) user.Tap(at); // also after a rest, however long
                 else if (mode == Mode.Taken) user.Drop();
                 if (fingers.Count > 0) // the next one was a little too early
                 {

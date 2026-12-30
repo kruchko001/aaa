@@ -144,12 +144,14 @@ public final class Laws {
         return VillageRules.OK;
     }
 
-    /** How often in a hundred a contribution counts once, twice and so on in this Parliament. What was learned takes from the first and adds to the second. */
+    /** How often in a hundred a contribution counts once, twice and so on in this Parliament. What was learned takes from the first and adds to the one it speaks of. */
     public List<Integer> odds(Village v, int parliament) {
         List<Integer> odds = new ArrayList<>(def.odds.get(Math.min(def.odds.size(), Math.max(1, parliament)) - 1));
-        int luck = Math.min(odds.get(0), rules.growth.sum(v, "law:luck", false));
-        odds.set(0, odds.get(0) - luck);
-        odds.set(1, odds.get(1) + luck);
+        for (int i = 1; i < odds.size(); i++) {
+            int luck = Math.min(odds.get(0), rules.growth.sum(v, "law:luck:" + def.times.get(i), false));
+            odds.set(0, odds.get(0) - luck);
+            odds.set(i, odds.get(i) + luck);
+        }
         return odds;
     }
 

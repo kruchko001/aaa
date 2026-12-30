@@ -30,9 +30,9 @@ namespace Astra.Game
 
         private readonly Dictionary<string, Kind> kinds = new()
         {
-            ["smoke"] = new(110, 0.45f, 1.25f, 0.15f, order: Body.Above + 1), ["puff"] = new(70, 0.4f, 1.1f, 0.1f, order: Body.Above - 2), ["fire"] = new(60, 0.5f, 1.15f, 0.35f),
+            ["smoke"] = new(110, 0.45f, 1.25f, 0.15f, order: Body.Above + 1), ["chimney"] = new(20, 0.35f, 1.1f, 0.25f, order: Body.Above - 2, like: "smoke"), ["puff"] = new(70, 0.4f, 1.1f, 0.1f, order: Body.Above - 2), ["fire"] = new(60, 0.5f, 1.15f, 0.35f),
             ["flame"] = new(240, 1, 0.4f, 0.4f, true), ["blast"] = new(30, 0.4f, 1.15f, 0.5f), ["spark"] = new(60, 0.5f, 1, 0.35f, true), ["star"] = new(60, 0.75f, 1.1f, 0.3f, true),
-            ["shrapnel"] = new(40, 1, 0.7f, 0.5f, true), ["scorch"] = new(24, 1, 1, 0.6f, order: Body.OnFloor + 1), ["cross"] = new(50, 0.7f, 1, 0.5f), ["glow"] = new(90, 0.6f, 1.3f, 0.25f, true),
+            ["shrapnel"] = new(40, 1, 0.7f, 0.5f, true), ["scorch"] = new(24, 1, 1, 0.6f, order: Body.OnFloor + 1), ["cross"] = new(80, 0.7f, 1, 0.5f), ["glow"] = new(90, 0.6f, 1.3f, 0.25f, true),
             ["sparkle"] = new(50, 0.6f, 1, 0.4f, true), ["chip"] = new(90, 1, 0.9f, 0.8f, pull: 9, turns: 2), ["splinter"] = new(90, 1, 0.9f, 0.8f, pull: 9, turns: 2),
             ["scrap"] = new(40, 1, 0.9f, 0.8f, pull: 9, turns: 3), ["leaf"] = new(50, 1, 1, 0.7f, pull: 2.2f), ["confetti"] = new(150, 1, 0.9f, 0.7f, pull: 2.4f),
             ["ember"] = new(210, 1, 0.45f, 0.45f, true, 1.8f, like: "sparkle"),
@@ -44,10 +44,10 @@ namespace Astra.Game
             Rubble = new(0.74f, 0.69f, 0.6f, 0.75f), Dirt = new(0.72f, 0.62f, 0.46f, 0.38f), Balm = new(0.55f, 1, 0.62f), Burnt = new(0.09f, 0.07f, 0.06f, 0.6f),
             Fume = new(0.17f, 0.16f, 0.16f, 0.95f), Glimmer = new(1, 0.5f, 0.16f, 0.5f), White = Color.white;
         private static readonly Color[] Festive = { new(1, 0.4f, 0.35f), new(1, 0.82f, 0.3f), new(0.45f, 0.75f, 1), new(0.55f, 0.95f, 0.5f), new(0.95f, 0.6f, 1) };
-        private const int Budget = 60, WeakBudget = 14;
+        private const int Budget = 60, WeakBudget = 14, Spare = 16;
         private static readonly int GlowId = Shader.PropertyToID("_Glow");
         private Material plain, glowing;
-        private int left;
+        private int left, spare = Spare;
         private float speed = 1;
 
         public static Effects Make() => new GameObject("Effects").AddComponent<Effects>();
@@ -101,6 +101,7 @@ namespace Astra.Game
         public void Blast(Vector3 at, float radius)
         {
             float size = Mathf.Clamp(radius, 0.4f, 2.2f);
+            Lend(4);
             Put("blast", at + Vector3.up * 0.2f, Vector3.zero, 0.32f, size * 1.25f, White, Random.Range(0, 360));
             Put("fire", at + Vector3.up * 0.3f, Vector3.up * 0.9f, 0.6f, size * 0.85f, White, Random.Range(-25, 25));
             Put("smoke", at + Vector3.up * 0.4f, Vector3.up * 0.8f, 1, size, Soot, Random.Range(0, 360));
@@ -113,6 +114,7 @@ namespace Astra.Game
         public void Devastate(Vector3 at, float radius)
         {
             float size = Mathf.Clamp(radius, 1, 4);
+            Lend(14);
             Put("glow", at + Vector3.up * 0.5f, Vector3.zero, 0.7f, size * 2.4f, new Color(1, 0.86f, 0.62f));
             Put("star", at + Vector3.up * 0.5f, Vector3.zero, 0.22f, size * 1.7f, White, Random.Range(0, 360));
             Put("scorch", at, Vector3.zero, 9, size * 1.35f, Burnt);
@@ -227,6 +229,12 @@ namespace Astra.Game
                 Put("sparkle", at + Aside() * size * 0.5f + Vector3.up * Random.Range(0.1f, 1.2f), Vector3.up * Random.Range(0.5f, 1.3f), Random.Range(0.5f, 1), Random.Range(0.3f, 0.7f), Flash);
         }
 
+        /// <summary>Smoke out of a chimney, asked for in every picture: one cloud after the other goes up and a little aside, behind the signs over the houses.</summary>
+        public void Smoulder(Vector3 chimney)
+        {
+            if (Random.value * (Device.Weak ? 0.6f : 0.25f) < Time.deltaTime) Put("chimney", chimney, new Vector3(0.1f, 0.7f, -0.1f), 2.2f, 0.5f, Powder, Random.Range(0, 360));
+        }
+
         /// <summary>One rocket of a firework bursts at this height: a ball of embers in one colour, and confetti of all colours that sinks out of it.</summary>
         public void Firework(Vector3 at)
         {
@@ -308,6 +316,14 @@ namespace Astra.Game
             return true; // it is never played: one that has nothing in the air costs nothing then
         }
 
-        private void LateUpdate() => left = Device.Weak ? WeakBudget : Budget;
+        private void LateUpdate() => (left, spare) = (Device.Weak ? WeakBudget : Budget, Spare);
+
+        /// <summary>Those whom a great explosion kills come before it and may have used up the budget. It gets what it needs most from a little that is kept for it.</summary>
+        private void Lend(int needs)
+        {
+            int more = Mathf.Clamp(needs - left, 0, spare);
+            left += more;
+            spare -= more;
+        }
     }
 }

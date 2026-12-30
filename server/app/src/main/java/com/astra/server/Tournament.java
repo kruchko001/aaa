@@ -117,15 +117,18 @@ public class Tournament {
         db.sql("UPDATE alliance SET fades_at = 0, gauntlet_wars = gauntlet_wars + 1 WHERE id = ?").param(alliance).update();
     }
 
+    /** What an outcome changes for an alliance that has so much glory now and has won so many wars in a row; it can have less now than when the war began, which is what {@code mine} and {@code theirs} are about. */
+    int change(String result, int stake, int glory, int mine, int theirs, int streak) {
+        return Math.max(Math.min(glory, ladder.from(1)) - glory, ladder.worth(result, stake, mine, theirs, result.equals("win") ? streak + 1 : 0));
+    }
+
     /** Books the outcome: win, draw or loss, with what the war was about and the glory both sides had when it began. Returns what it changed. */
     int warEnds(long alliance, String result, int stake, int mine, int theirs, long now) {
         bringUpToDate(alliance, now);
         Standing s = standing(alliance);
-        int streak = result.equals("win") ? s.streak + 1 : 0;
-        int change = ladder.worth(result, stake, mine, theirs, streak);
-        change = Math.max(Math.min(s.glory, ladder.from(1)) - s.glory, change); // it can have less now than when the war began
+        int change = change(result, stake, s.glory, mine, theirs, s.streak);
         db.sql("UPDATE alliance SET glory = ?, streak = ?, best_star = GREATEST(best_star, ?), fades_at = ? WHERE id = ?")
-                .params(s.glory + change, streak, ladder.star(s.glory + change), now + def.idleDays * DAY, alliance).update();
+                .params(s.glory + change, result.equals("win") ? s.streak + 1 : 0, ladder.star(s.glory + change), now + def.idleDays * DAY, alliance).update();
         return change;
     }
 

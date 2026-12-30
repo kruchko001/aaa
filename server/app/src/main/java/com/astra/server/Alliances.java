@@ -4,7 +4,6 @@ import com.astra.content.Content;
 import com.astra.content.Content.AllianceDef;
 import com.astra.content.Content.TacticDef;
 import com.astra.content.Content.UnitDef;
-import com.astra.rules.Goods;
 import com.astra.rules.Village;
 import com.astra.rules.VillageRules;
 import com.astra.rules.WarBase;
@@ -37,7 +36,10 @@ public class Alliances {
     private static final long DAY_MS = 86_400_000L;
     /** An alliance in which nobody has been for so long is no longer recommended. */
     private static final long QUIET_MS = 5 * DAY_MS;
-    private static final Pattern NAME = Pattern.compile("[\\p{L}\\p{N}](?:[\\p{L}\\p{N} '\\-]{1,22})[\\p{L}\\p{N}]");
+    /** Letters and pictures of which nothing can be seen. */
+    private static final String BLANK = "\\u115F\\u1160\\u2800\\u3164\\uFFA0";
+    private static final Pattern SEEN = Pattern.compile("[\\p{L}\\p{N}\\p{P}\\p{S}&&[^" + BLANK + "]]");
+    private static final Pattern NAME = Pattern.compile("(?!.*[" + BLANK + "])[\\p{L}\\p{N}](?:[\\p{L}\\p{N} '\\-]{1,22})[\\p{L}\\p{N}]");
     /** A message, as long as the field in the app allows; and so many of one member within so long a time. */
     private static final int LONGEST_CHAT = 160, MOST_CHATS = 5, LONGEST_MOTTO = 80;
     private static final Pattern LANGUAGE = Pattern.compile("[a-z]{2}|");
@@ -47,7 +49,7 @@ public class Alliances {
     private static final String ROW = "id, name, emblem, doors, min_rating, xp, members, glory, wins, medals, motto, language";
 
     /** After these every ally's town has something else to say of the alliance: calls, requests, letters, laws, standing, its name. */
-    private static final java.util.Set<String> COUNTED = java.util.Set.of("leave", "mail", "call", "send", "law", "askHelp", "help", "accept", "refuse", "edit", "raise", "lower", "handover", "search", "stopSearch");
+    private static final java.util.Set<String> COUNTED = java.util.Set.of("leave", "mail", "call", "send", "law", "askHelp", "help", "accept", "refuse", "edit", "raise", "lower", "handover", "remove", "search", "stopSearch");
 
     /** The last request for troops, kept with the town while it is in no alliance. */
     private static final String CALL = "call";
@@ -137,7 +139,7 @@ public class Alliances {
             case "send" -> send(account, me, name, q, now);
             case "reinforce" -> reinforce(account, me, name, q, now);
             case "askTroops" -> wars.askTroops(account, me.alliance, name, now);
-            case "law" -> parliament.contribute(account, me.alliance, name, q.name(), q.unit(), now);
+            case "law" -> parliament.contribute(account, me.alliance, name, q.name(), q.unit(), q.crowns(), now);
             case "highlight" -> {
                 need(me, CO_LEADER);
                 parliament.highlight(me.alliance, name, q.name(), now);
@@ -152,7 +154,7 @@ public class Alliances {
                 need(me, LEADER);
                 edit(me.alliance, q);
             }
-            case "raise", "lower", "remove", "handover" -> rank(account, me, verb, q.target(), name, now);
+            case "raise", "lower", "remove", "handover" -> rank(account, me, verb, q.target(), q.count() - 1, name, now);
             case "search" -> {
                 need(me, CO_LEADER);
                 wars.search(me.alliance, q.count(), now);
@@ -274,13 +276,18 @@ public class Alliances {
         Towns.Held h = towns.lock(account);
         rules.settle(h.village, now);
         needGate(h.village);
+        towns.topUp(h, alliances.foundingCost, q.crowns(), false, now);
         towns.pay(h, alliances.foundingCost, "alliance", now);
         towns.save(h);
-        enter(id, account, LEADER, now);
+        enter(id, account, LEADER, false, now);
         wars.news(id, now, "founded", nameOf(account), "", 0);
     }
 
-    private void enter(long alliance, long account, int standing, long now) {
+    /**
+     * @param asked whether somebody has said yes to a request of theirs. It has to be there still. Looked at only now, after the member: two alliances that say yes at the same moment would
+     *              otherwise wait for each other, each with one request in its hands.
+     */
+    private void enter(long alliance, long account, int standing, boolean asked, long now) {
         try {
             db.sql("INSERT INTO alliance_member (account_id, alliance_id, standing, joined_at) VALUES (?, ?, ?, ?)")
                     .params(account, alliance, standing, now).update();
@@ -290,9 +297,16 @@ public class Alliances {
         if (db.sql("UPDATE alliance SET members = members + 1 WHERE id = ? AND members < ?").params(alliance, alliances.members).update() == 0) {
             throw ApiException.conflict("ALLIANCE_FULL");
         }
+        if (asked && db.sql("DELETE FROM alliance_ask WHERE alliance_id = ? AND account_id = ?").params(alliance, account).update() == 0) {
+            throw ApiException.conflict("NOTHING_THERE");
+        }
         db.sql("DELETE FROM alliance_ask WHERE account_id = ?").param(account).update();
         Towns.Held h = towns.lock(account);
         rules.settle(h.village, now);
+        if (h.village.stats.getOrDefault("joined", 0L) == 0) {
+            rules.gift(h.village, alliances.firstGift);
+            towns.book(account, null, "first-alliance", alliances.firstGift, 1, now);
+        }
         h.village.count("joined", 1);
         Long called = h.village.helpAt.remove(CALL);
         towns.save(h); // from now on the laws of the alliance count
@@ -316,7 +330,7 @@ public class Alliances {
             throw ApiException.conflict("RATING_TOO_LOW");
         }
         if (d.doors.equals("open")) {
-            enter(alliance, account, ALLY, now);
+            enter(alliance, account, ALLY, false, now);
             wars.news(alliance, now, "joined", me.name, "", 0);
         } else {
             db.sql("INSERT IGNORE INTO alliance_ask (alliance_id, account_id, at) VALUES (?, ?, ?)").params(alliance, account, now).update();
@@ -325,13 +339,12 @@ public class Alliances {
     }
 
     private void answer(long alliance, long account, boolean yes, String by, long now) {
-        if (db.sql("DELETE FROM alliance_ask WHERE alliance_id = ? AND account_id = ?").params(alliance, account).update() == 0) {
-            throw ApiException.conflict("NOTHING_THERE");
-        }
         if (yes) {
-            enter(alliance, account, ALLY, now);
+            enter(alliance, account, ALLY, true, now);
             towns.tell(account);
             wars.news(alliance, now, "joined", nameOf(account), by, 0);
+        } else if (db.sql("DELETE FROM alliance_ask WHERE alliance_id = ? AND account_id = ?").params(alliance, account).update() == 0) {
+            throw ApiException.conflict("NOTHING_THERE");
         }
     }
 
@@ -362,14 +375,23 @@ public class Alliances {
         note(db, List.of(alliance));
     }
 
-    /** Whoever stands higher can raise, lower and remove, but nobody raises anybody above themselves, and there is one leader. */
-    private void rank(long account, Place me, String verb, long target, String name, long now) {
+    /**
+     * Whoever stands higher can raise, lower and remove, but nobody raises anybody above themselves, and there is one leader.
+     * {@code wanted}: the standing that whoever raises or lowers has in mind. Their list may be from before somebody else has done it; below 0 it was not said.
+     */
+    private void rank(long account, Place me, String verb, long target, int wanted, String name, long now) {
         Integer theirs = db.sql("SELECT standing FROM alliance_member WHERE account_id = ? AND alliance_id = ? FOR UPDATE").params(target, me.alliance)
                 .query(Integer.class).optional().orElse(null);
         if (theirs == null || target == account) {
             throw ApiException.conflict("NOTHING_THERE");
         }
         int next = verb.equals("raise") ? theirs + 1 : verb.equals("lower") ? theirs - 1 : theirs;
+        if (next != theirs && wanted >= 0 && wanted != next) {
+            if (wanted == theirs) {
+                return;
+            }
+            throw ApiException.conflict("NOTHING_THERE");
+        }
         if (me.standing <= theirs || (verb.equals("raise") && next >= LEADER) || next < 0
                 || (verb.equals("handover") && me.standing != LEADER)) {
             throw ApiException.conflict("NOT_ALLOWED");
@@ -402,10 +424,11 @@ public class Alliances {
         wars.news(me.alliance, now, "say", name, "", which);
     }
 
-    /** One line of plain text: without control characters, without signs that turn the direction of writing, and without towers of accents. */
+    /** One line of plain text: without control characters, without signs that turn the direction of writing, and without towers of accents. Empty if there is nothing to be seen in it. */
     static String plain(String text) {
-        return text == null ? "" : text.replaceAll("[\\p{Cntrl}\\p{Zl}\\p{Zp}\\s]+", " ").replaceAll("[\\p{Cs}\\p{Cn}\\p{Co}\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]", "")
+        String line = text == null ? "" : text.replaceAll("[\\p{Cntrl}\\p{Zl}\\p{Zp}\\s]+", " ").replaceAll("[\\p{Cs}\\p{Cn}\\p{Co}\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]", "")
                 .replaceAll("(\\p{M}{3})\\p{M}+", "$1").strip();
+        return SEEN.matcher(line).find() ? line : "";
     }
 
     private void chat(long account, Place me, String name, String text, long now) {
@@ -455,10 +478,17 @@ public class Alliances {
                 .params(message, account, s.writer, me.alliance, s.words, s.at, now).update();
     }
 
-    /** News are kept for thirty days, what was written as well, and complaints about it for ninety. */
+    /**
+     * News are kept for thirty days, what was written as well, and complaints about it for ninety. Whom nobody has answered for thirty days can ask again: these leave one by
+     * one, because along the index of the times this would wait for the next one, which somebody may just be answering.
+     */
     void tidy(long now) {
         db.sql("DELETE FROM alliance_news WHERE at < ? ORDER BY at LIMIT 5000").param(now - 30 * DAY_MS).update();
         db.sql("DELETE FROM chat_report WHERE at < ? LIMIT 5000").param(now - 90 * DAY_MS).update();
+        for (long[] ask : db.sql("SELECT alliance_id, account_id, at FROM alliance_ask WHERE at < ? ORDER BY at LIMIT 500").param(now - 30 * DAY_MS)
+                .query((r, n) -> new long[] {r.getLong(1), r.getLong(2), r.getLong(3)}).list()) {
+            db.sql("DELETE FROM alliance_ask WHERE alliance_id = ? AND account_id = ? AND at = ?").params(ask[0], ask[1], ask[2]).update();
+        }
     }
 
     // ------------------------------------------------------------------ troops for each other
@@ -473,9 +503,9 @@ public class Alliances {
 
     /**
      * Donated troops cost what it costs to train them, less with the perks of the alliance, and nobody leaves the donor's
-     * own army. Returns the level they fight with: that of the donor, or that of an age the alliance vouches for.
+     * own army. For so many Crowns the donor has said yes to what is missing for that. Returns the level they fight with: that of the donor, or that of an age the alliance vouches for.
      */
-    private int equip(Towns.Held giver, UnitDef u, int count, int allianceLevel, long now) {
+    private int equip(Towns.Held giver, UnitDef u, int count, int allianceLevel, long crowns, long now) {
         Village v = giver.village;
         if (u.era > rules.era(v)) {
             throw ApiException.conflict("ERA_REQUIRED");
@@ -485,6 +515,7 @@ public class Alliances {
         }
         Map<String, Long> price = new TreeMap<>();
         rules.trainPrice(v, u.id).forEach((r, n) -> price.put(r, VillageRules.portion(n, 100 - alliances.perk(allianceLevel, "refund")) * count));
+        towns.topUp(giver, price, crowns, true, now);
         towns.pay(giver, price, "donation", now);
         int level = lent(v, u, allianceLevel);
         v.count("sent", (long) count * u.spaceAt(level)); // the room they take
@@ -497,7 +528,7 @@ public class Alliances {
 
     private UnitDef donable(Api.AllianceRequest q) {
         UnitDef u = content.unit(q.unit());
-        if (q.count() < 1 || q.count() > 500 || (u != null && !u.trainable)) {
+        if (q.count() < 1 || q.count() > 500 || (u != null && !u.donated)) { // some fight only for those who have trained them
             throw ApiException.badRequest();
         }
         return u;
@@ -528,7 +559,7 @@ public class Alliances {
         if (u == null || q.target() == account) {
             throw ApiException.badRequest();
         }
-        int open = db.sql("SELECT call_open FROM alliance_member WHERE account_id = ? AND alliance_id = ? FOR UPDATE").params(q.target(), me.alliance)
+        int open = db.sql("SELECT call_open FROM alliance_member WHERE account_id = ? AND alliance_id = ? AND call_at > ? FOR UPDATE").params(q.target(), me.alliance, now - callMs())
                 .query(Integer.class).optional().orElse(0);
         Towns.Held low = towns.lock(Math.min(account, q.target()));
         Towns.Held high = towns.lock(Math.max(account, q.target()));
@@ -546,7 +577,7 @@ public class Alliances {
         if (before + q.count() > alliances.donorMost) { // refused before anything is paid
             throw ApiException.conflict("DONATION_LIMIT");
         }
-        host(taker.guests, u.id, equip(giver, u, q.count(), level, now), q.count(), name);
+        host(taker.guests, u.id, equip(giver, u, q.count(), level, q.crowns(), now), q.count(), name, giver.village.nation);
         taker.count("received", q.count());
         towns.save(low);
         towns.save(high);
@@ -555,6 +586,11 @@ public class Alliances {
         db.sql("UPDATE alliance_member SET call_open = call_open - ?, call_given = JSON_SET(COALESCE(call_given, JSON_OBJECT()), ?, ?) WHERE account_id = ?")
                 .params(space, mine, before + q.count(), q.target()).update();
         wars.news(me.alliance, now, "sent", name, nameOf(q.target()), q.count());
+    }
+
+    /** So long a request for troops is open. */
+    private long callMs() {
+        return alliances.callHours * 3_600_000L;
     }
 
     /** How many troops the donor at this path has given for the call of a member. */
@@ -568,7 +604,7 @@ public class Alliances {
     private void reinforce(long account, Place me, String name, Api.AllianceRequest q, long now) {
         UnitDef u = donable(q);
         TacticDef t = u != null ? null : content.tactic(q.unit());
-        if (u == null && (t == null || !t.facility.equals(Goods.STRONGHOLD))) { // mercenaries fight for whoever pays them, and for nobody else
+        if (u == null && (t == null || !t.donated)) { // mercenaries fight for whoever pays them, and for nobody else
             throw ApiException.badRequest();
         }
         Wars.Base base = wars.base(me.alliance, q.target(), now);
@@ -585,7 +621,7 @@ public class Alliances {
             if (wars.space(all) + space > wars.room(owner, level)) {
                 throw ApiException.conflict("CAPACITY");
             }
-            host(all.troops(), u.id, equip(giver, u, q.count(), level, now), q.count(), name);
+            host(all.troops(), u.id, equip(giver, u, q.count(), level, q.crowns(), now), q.count(), name, giver.village.nation);
         } else {
             int left = giver.village.inStock(t.id) - q.count();
             if (left < 0) {
@@ -605,9 +641,9 @@ public class Alliances {
         wars.news(me.alliance, now, "war-sent", name, base.owner().name(), q.count());
     }
 
-    static void host(List<Village.Guest> guests, String unit, int level, int count, String from) {
+    static void host(List<Village.Guest> guests, String unit, int level, int count, String from, String nation) {
         for (Village.Guest g : guests) {
-            if (g.unit.equals(unit) && g.level == level && g.from.equals(from)) {
+            if (g.unit.equals(unit) && g.level == level && g.from.equals(from) && g.nation.equals(nation)) {
                 g.count += count;
                 return;
             }
@@ -617,6 +653,7 @@ public class Alliances {
         g.level = level;
         g.count = count;
         g.from = from;
+        g.nation = nation;
         guests.add(g);
     }
 
@@ -701,10 +738,12 @@ public class Alliances {
     /** One alliance with members whose Medals have changed. */
     @Transactional
     public boolean addUpOne() {
-        Long alliance = db.sql("SELECT alliance_id FROM medal_note LIMIT 1 FOR UPDATE SKIP LOCKED").query(Long.class).optional().orElse(null);
+        Long alliance = db.sql("SELECT alliance_id FROM medal_note LIMIT 1").query(Long.class).optional().orElse(null);
         if (alliance == null) {
             return false;
         }
+        // the alliance first and then the note, as everybody who comes or leaves does
+        db.sql("SELECT id FROM alliance WHERE id = ? FOR UPDATE").param(alliance).query(Long.class).optional();
         db.sql("DELETE FROM medal_note WHERE alliance_id = ?").param(alliance).update();
         List<Integer> ratings = db.sql("SELECT v.rating FROM alliance_member m JOIN village v ON v.account_id = m.account_id WHERE m.alliance_id = ? ORDER BY v.rating DESC")
                 .param(alliance).query(Integer.class).list();
@@ -721,6 +760,14 @@ public class Alliances {
             throw new ApiException(HttpStatus.NOT_FOUND, "NO_ALLIANCE");
         }
         return all;
+    }
+
+    /** A page of what came to the board before the news with this number, the newest first. Only whoever scrolls back to it asks for it. */
+    public List<Api.News> older(long account, long before) {
+        long alliance = db.sql("SELECT alliance_id FROM alliance_member WHERE account_id = ?").param(account).query(Long.class).optional()
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "NO_ALLIANCE"));
+        return db.sql("SELECT id, at, kind, who, other, n, words FROM alliance_news WHERE alliance_id = ? AND id < ? ORDER BY id DESC LIMIT 100").params(alliance, before)
+                .query((r, n) -> new Api.News(r.getLong(1), r.getLong(2), r.getString(3), r.getString(4), r.getString(5), r.getLong(6), r.getString(7))).list();
     }
 
     /** For several players at once; null for whoever is in no alliance. */
@@ -754,11 +801,11 @@ public class Alliances {
         long[] leader = {now};
         List<Api.Member> members = db.sql("""
                 SELECT a.id, a.name, m.standing, v.era, v.rating, v.nation, m.sent, m.war_ready AND v.post,
-                  COALESCE(s.seen_at, 0), m.call_open, """ + GIVEN + """
+                  COALESCE(s.seen_at, 0), IF(m.call_at > ?, m.call_open, 0), """ + GIVEN + """
 
                 FROM alliance_member m JOIN account a ON a.id = m.account_id JOIN village v ON v.account_id = a.id
                 LEFT JOIN session s ON s.account_id = a.id
-                WHERE m.alliance_id = ? ORDER BY m.standing DESC, v.rating DESC, a.id""").params(given(account), me.alliance)
+                WHERE m.alliance_id = ? ORDER BY m.standing DESC, v.rating DESC, a.id""").params(now - callMs(), given(account), me.alliance)
                 .query((r, n) -> {
                     leader[0] = r.getInt(3) == LEADER ? r.getLong(9) : leader[0];
                     return new Api.Member(r.getLong(1), r.getString(2), r.getInt(3), r.getInt(4), r.getInt(5), r.getString(6), r.getInt(7),

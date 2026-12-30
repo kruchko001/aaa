@@ -248,6 +248,29 @@ class AgendaTest {
         }
     }
 
+    /** The story of an age goes on in a town whose stores are full: its shipments wait in the inventory, and of anything else comes in what has room. */
+    @Test
+    void theStoryNeverWaitsForRoom() {
+        for (int era : new int[] {2, 3, 5, 9}) {
+            Village v = hungry(era);
+            for (QuestDef g : CONTENT.quests.stream().filter(g -> g.main && g.era == era).toList()) {
+                CONTENT.resources.forEach(r -> v.resources.put(r.id, RULES.storage(v, r.id)));
+                Map<String, Long> full = new TreeMap<>(v.resources);
+                Map<String, Integer> bag = new TreeMap<>(v.bag);
+                reach(v, g);
+                assertEquals("OK", claim(v, g.id), g.id);
+                for (Content.NamedDef r : CONTENT.resources) {
+                    assertEquals(full.get(r.id), v.amount(r.id), g.id + ": what does not fit is lost");
+                    assertFalse(era > 2 && g.reward.containsKey(r.id), g.id + " brings it in a shipment");
+                }
+                g.items.forEach((id, n) -> assertEquals(bag.getOrDefault(id, 0) + n, v.bag.get(id), g.id + " " + id));
+            }
+            assertEquals(AGENDA.all(era, true), AGENDA.done(v, era, true));
+        }
+        assertEquals(Map.of("ship-bronze-small-gold", 1), CONTENT.quest("3m2").items);
+        assertEquals(Map.of("ship-national-trade-good", 1), CONTENT.quest("6m2").items);
+    }
+
     /** What does not fit stays where it is, and the others come in. */
     @Test
     void whatFindsNoRoomWaits() {

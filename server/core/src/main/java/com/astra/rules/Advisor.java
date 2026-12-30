@@ -16,6 +16,7 @@ public final class Advisor {
         public int building;
         public int level;
         public int rank;
+        /** Where the player can choose what to pay with: whatever the town has rather enough of. */
         public Map<String, Long> price;
         /** What it cost without the laws, Blessings, wonders and nation of this town. */
         public Map<String, Long> list;
@@ -32,7 +33,7 @@ public final class Advisor {
     }
 
     /** Everything there is to build now, one line for each kind of building and for each age of wonders. */
-    public List<Tip> tips(Village v) {
+    public List<Tip> tips(Village v, long now) {
         List<Tip> sorted = new ArrayList<>();
         int era = rules.era(v);
         int group = 0;
@@ -40,7 +41,7 @@ public final class Advisor {
             if (def.group > 0 && def.group == group) {
                 continue;
             }
-            Tip t = idea(v, def, era);
+            Tip t = idea(v, def, era, now);
             if (t != null) {
                 group = def.group;
                 t.rank = rank(v, def, t.level);
@@ -83,9 +84,9 @@ public final class Advisor {
     }
 
     /** Another one if the age allows it, otherwise a better one. Of walls and roads there can be so many that it is the other way round. */
-    private Tip idea(Village v, BuildingDef def, int era) {
+    private Tip idea(Village v, BuildingDef def, int era, long now) {
         boolean many = def.is("wall") || def.is(Land.YARD);
-        Tip better = better(v, def, era);
+        Tip better = better(v, def, era, now);
         if (better != null && many) {
             return better;
         }
@@ -105,22 +106,39 @@ public final class Advisor {
         return offer(def, 0, 1, rules.land.placePrice(v, def), rules.land.listPrice(v, def));
     }
 
-    private Tip better(Village v, BuildingDef def, int era) {
+    private Tip better(Village v, BuildingDef def, int era, long now) {
         int lowest = 0;
         int level = 0;
         for (Village.Building b : v.buildings) {
-            int now = def.is(Land.ROAD) ? v.paved : b.level; // all roads get better together
-            boolean rises = b.type.equals(def.id) && b.job == null && now < def.levels.size();
-            if (rises && (lowest == 0 || now < level)) {
+            int has = def.is(Land.ROAD) ? v.paved : b.level; // all roads get better together
+            boolean rises = b.type.equals(def.id) && b.job == null && has < def.levels.size();
+            if (rises && (lowest == 0 || has < level)) {
                 lowest = b.id;
-                level = now;
+                level = has;
             }
         }
-        boolean busy = def.is(Land.ROAD) ? v.paving != null : def.id.equals(Voyages.DOCK) && rules.voyages.busy(v);
+        boolean busy = def.is(Land.ROAD) ? v.paving != null : rules.occupied(v, def, now);
         if (lowest == 0 || busy || def.at(level + 1).era > era || def.at(level + 1).playerLevel > rules.playerLevel(v)) {
             return null;
         }
-        return offer(def, lowest, level + 1, rules.buildPrice(v, def, level + 1), def.at(level + 1).cost);
+        Map<String, Long> price = rules.buildPrice(v, def, level + 1);
+        Map<String, Long> other = rules.otherPrice(v, def, level + 1);
+        return other != null && rather(v, other, price) ? offer(def, lowest, level + 1, other, def.at(level + 1).otherCost) : offer(def, lowest, level + 1, price, def.at(level + 1).cost);
+    }
+
+    /** Of two prices for the same: whether the town lacks less for the first one, or just as much and that one is lower. */
+    private boolean rather(Village v, Map<String, Long> one, Map<String, Long> two) {
+        long less = all(rules.haste.missing(v, two, 1)) - all(rules.haste.missing(v, one, 1));
+        return less > 0 || less == 0 && all(one) < all(two);
+    }
+
+    /** Food and gold are worth the same, so they can be counted together. */
+    private static long all(Map<String, Long> price) {
+        long sum = 0;
+        for (long n : price.values()) {
+            sum += n;
+        }
+        return sum;
     }
 
     private static Tip offer(BuildingDef def, int building, int level, Map<String, Long> price, Map<String, Long> list) {

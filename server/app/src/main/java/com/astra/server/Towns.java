@@ -2,6 +2,7 @@ package com.astra.server;
 
 import com.astra.content.Content;
 import com.astra.rules.Action;
+import com.astra.rules.Goods;
 import com.astra.rules.Village;
 import com.astra.rules.VillageRules;
 import com.astra.rules.WarBase;
@@ -143,7 +144,9 @@ public class Towns {
         TreeMap<String, Integer> passed = r.laws() == null ? new TreeMap<>() : json.read(r.laws(), LEVELS);
         // laws count from the day the last of them was passed, but not before the town was last written down or its owner joined
         long since = r.laws() == null ? now : Math.min(now, Math.max(r.at(), Math.max(r.lawsAt(), r.joinedAt())));
-        h.told = tell(h.village, passed, since, h.season.step(), r.allianceStep(), h.alliance == null ? 0 : content.alliances.levelFor(r.allianceXp()), now);
+        // an alliance shares its rank with towns that take part in the season; whoever has a share of it already keeps it for as long as the rank is held
+        int shared = seasons.open(h.season, era(h)) || h.village.allianceRank > 0 ? r.allianceStep() : 0;
+        h.told = tell(h.village, passed, since, h.season.step(), shared, h.alliance == null ? 0 : content.alliances.levelFor(r.allianceXp()), now);
         return h;
     }
 
@@ -282,7 +285,7 @@ public class Towns {
             throw ApiException.badRequest();
         }
         for (Action a : actions) {
-            if (a == null || a.id == null || a.id.isEmpty() || a.id.length() > MAX_ID || a.type == null) {
+            if (a == null || !named(a.id) || a.type == null) {
                 throw ApiException.badRequest();
             }
         }
@@ -344,7 +347,10 @@ public class Towns {
         return r;
     }
 
-    /** How the last request of a session was answered: {@code last} is as far as its actions have been counted, and {@code codes} says how each was answered, empty for done. */
+    /** Before the number of the first thing a step has made, where it stands in place of an answer: done, but the device has said another number. */
+    private static final String NUMBER = "#";
+
+    /** How the last request of a session was answered: {@code last} is as far as its actions have been counted, and {@code codes} says how each was answered, empty for done; see also {@link #NUMBER}. */
     record Done(String session, long last, Map<String, String> codes) {}
 
     /** {@code refused}: what has to be noted once it is certain that it counts. */
@@ -420,6 +426,7 @@ public class Towns {
         long last = before.last;
         boolean fresh = false;
         long at = Math.min(now, Math.max(h.row.at(), now - LONGEST_AGO_MS));
+        h.village.numbered = new TreeMap<>();
         for (Action a : actions) {
             at = Math.max(at, now - Math.max(0, a.ago));
             String code = known.get(a.id);
@@ -433,15 +440,22 @@ public class Towns {
                 code = peace && rules.goods.signs(a) ? VillageRules.TREATY_RUNS : rules.apply(h.village, a, at);
                 if (!code.equals(VillageRules.OK)) {
                     refused.add(code + " " + a.type.substring(0, Math.min(40, a.type.length())));
+                } else {
+                    int number = h.village.numbered.getOrDefault(a.made, a.made);
+                    code = number == a.made ? "" : NUMBER + number;
                 }
                 fresh = true;
                 known.put(a.id, code);
             }
-            code = code.isEmpty() ? VillageRules.OK : code;
+            code = code.equals(VillageRules.OK) ? "" : code;
+            Integer made = code.startsWith(NUMBER) ? Integer.valueOf(code.substring(NUMBER.length())) : null;
+            boolean done = code.isEmpty() || made != null;
+            rules.number(h.village, a, !done ? 0 : made != null ? made : a.made); // the same again for one that is new; for one that is known this is where it comes from
             last = Math.max(last, a.seq);
-            codes.put(a.id, code.equals(VillageRules.OK) ? "" : code);
-            answers.add(new Api.ActionAnswer(a.id, code));
+            codes.put(a.id, code);
+            answers.add(new Api.ActionAnswer(a.id, done ? VillageRules.OK : code, made));
         }
+        h.village.numbered = null;
         return new Played(answers, new Done(before.session, last, fresh ? codes : before.codes), fresh, refused);
     }
 
@@ -460,16 +474,34 @@ public class Towns {
         around.forget(account);
     }
 
+    /** The name an app gives a step or a request, so that it counts once. The tables hold plain ASCII only. */
+    static boolean named(String id) {
+        return id != null && !id.isEmpty() && id.length() <= MAX_ID && id.chars().allMatch(c -> c > ' ' && c < 127);
+    }
+
     /**
      * Whether this request is new. Everything outside the ordinary actions of a town asks here first, in the transaction
      * that does the work, so a repeat changes nothing.
      */
     boolean first(long account, String request, String code) {
-        if (request == null || request.isEmpty() || request.length() > MAX_ID) {
+        if (!named(request)) {
             throw ApiException.badRequest();
         }
         return db.sql("INSERT IGNORE INTO action_log (account_id, action_id, code, at) VALUES (?, ?, ?, ?)")
                 .params(account, request, code, clock.millis()).update() > 0;
+    }
+
+    /**
+     * What the town lacks for a price that is not one of its own actions is bought first, if the player has said yes to so many Crowns for it; 0 if nobody was asked. {@code held}: no more than its stores
+     * could hold.
+     */
+    void topUp(Held h, Map<String, Long> price, long agreed, boolean held, long now) {
+        TreeMap<String, Long> came = rules.haste.missing(h.village, price, 1);
+        long had = h.village.amount(Goods.CROWNS);
+        if (agreed > 0 && rules.haste.topUp(h.village, came, agreed, held)) {
+            came.put(Goods.CROWNS, h.village.amount(Goods.CROWNS) - had);
+            book(h.id, null, "top-up", came, 1, now);
+        }
     }
 
     /** Takes the price from the stores and books it, or refuses. */
@@ -487,7 +519,7 @@ public class Towns {
     void book(long account, Long battle, String reason, Map<String, Long> amounts, int sign, long now) {
         Map<String, Long> booked = new TreeMap<>();
         amounts.forEach((what, n) -> {
-            if (n != 0) {
+            if (n != 0 && !what.startsWith(Goods.LOST)) { // what the stores had no room for never came in
                 booked.put(what, sign * n);
             }
         });

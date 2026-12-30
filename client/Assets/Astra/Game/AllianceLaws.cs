@@ -23,7 +23,8 @@ namespace Astra.Game
         private void Page(string name, Action<RectTransform> content) => app.Windows.Over(Texts.Get(name), column =>
         {
             app.Windows.Hall("chart", "wood");
-            content(column);
+            if (book == null) Note(column, Texts.Reason("NO_ALLIANCE"), 90); // thrown out while the page was open
+            else content(column);
         });
 
         private void LawTab(RectTransform column)
@@ -48,7 +49,7 @@ namespace Astra.Game
             else
             {
                 List<int> odds = Rules.laws.Odds(Village, own);
-                string chances = Texts.Get("laws.multipliers", string.Join("   ", Enumerable.Range(1, odds.Count - 1).Select(i => "x" + Content.laws.times[i] + " " + odds[i] + "%")));
+                string chances = Texts.Get("laws.multipliers", string.Join("   ", Enumerable.Range(1, odds.Count - 1).Select(i => "x" + Content.laws.times[i] + " " + Texts.Percent(odds[i]))));
                 app.Windows.Live(() => state.text = Texts.Get("laws.today", Rules.laws.Today(Village, Client.Now), Rules.laws.PerDay(), Texts.Time(DayMs - Client.Now % DayMs)) + "\n" + chances);
                 Kit.Size(Kit.Button(more, Texts.Get("laws.overview"), () => Page("laws.overview", Overview), Kit.Plain, null, 15), 210, 38);
                 Kit.Size(Kit.Button(more, Texts.Get("laws.report"), () => Page("laws.report", Report), Kit.Plain, null, 15), 210, 38);
@@ -120,26 +121,27 @@ namespace Astra.Game
             {
                 Bag price = Rules.laws.Price(Village, law, with, Client.Now);
                 if (price == null) continue; // oil, before anybody knows what it is
-                app.TownWindows.Buy(pay, Texts.Get("laws.contribute"), price, () => Contribute(law, with), 176, ways.Count > 1 ? 44 : 62, 0, ways.Count == 1);
+                app.TownWindows.Buy(pay, Texts.Get("laws.contribute"), price, () => Contribute(law, with, price), 176, ways.Count > 1 ? 44 : 62, 0, ways.Count == 1);
             }
         }
 
-        /// <summary>The last contributions of a day cost Crowns, so they are asked for.</summary>
-        private void Contribute(Content.LawDef law, string with)
+        /// <summary>The last contributions of a day cost Crowns, so they are asked for. Before that Crowns make up for what is missing, if the player says yes to it.</summary>
+        private void Contribute(Content.LawDef law, string with, Bag shown)
         {
-            int beyond = Rules.laws.Today(Village, Client.Now) - Content.laws.shares.Count;
-            if (beyond < 0) Pay(law, with);
-            else app.Windows.Ask(law.name, Texts.Get("laws.crowns", Content.laws.crowns[beyond]), Texts.Get("laws.contribute"), () => Pay(law, with), () => Open("laws"));
+            Bag price = Rules.laws.Price(Village, law, with, Client.Now);
+            if (price == null || price.ContainsKey(Goods.CROWNS) != shown.ContainsKey(Goods.CROWNS)) app.Windows.Rebuild(); // a new day has begun since this was shown, or another phone was faster
+            else if (price.TryGetValue(Goods.CROWNS, out long crowns)) app.Windows.Ask(law.name, Texts.Get("laws.crowns", crowns), Texts.Get("laws.contribute"), () => Pay(law, with, 0), () => Open("laws"));
+            else app.Haste.Afford(price, agreed => Pay(law, with, agreed), true);
         }
 
-        private void Pay(Content.LawDef law, string with) => app.Run(async () =>
+        private void Pay(Content.LawDef law, string with, long agreed) => app.Run(async () =>
         {
             int before = StateOf(law.id).level;
-            await Client.AllianceDo("law", new AllianceRequest { name = law.id, unit = with });
-            book = await Client.LoadLaws();
+            await Client.AllianceDo("law", new AllianceRequest { name = law.id, unit = with, crowns = agreed });
+            await Afterwards(async () => book = await Client.LoadLaws());
             int times = Village.lawTimes;
             App.Sound.Play(times > 1 ? "claim" : "law");
-            app.Overlay.Notice(times > 1 ? Texts.Get("laws.lucky", times, Texts.Number(Village.lawPoints)) : Texts.Get("laws.given", Texts.Number(Village.lawPoints)));
+            app.Overlay.Notice(times > 1 ? Texts.Get("laws.lucky", times, Texts.Number(Village.lawPoints)) : Texts.Count(Village.lawPoints, "laws.points", Village.lawPoints));
             if (StateOf(law.id).level > before) app.Overlay.Notice(Texts.Get("laws.passed", law.name, StateOf(law.id).level));
             Refresh();
         });
@@ -158,11 +160,15 @@ namespace Astra.Game
                 foreach (Content.LawDef law in passed)
                 {
                     RectTransform row = TownWindows.Shelf(column, Icons.Of("sign/" + law.id), 60);
-                    Words(row, law.name + "   " + StateOf(law.id).level, Texts.Get("laws.bonus", string.Join(", ", law.gives.Select(g => Texts.Gives(Content, g.kind, g.levels[StateOf(law.id).level - 1])))));
+                    Words(row, law.name + "   " + StateOf(law.id).level, Texts.Get("laws.bonus", Given(law)));
                 }
             }
             if (book.laws.All(l => l.level == 0)) Note(column, Texts.Get("laws.nothing"), 70);
         }
+
+        /// <summary>What a law gives at the level it has. Some of it comes only with a later one.</summary>
+        private string Given(Content.LawDef law) =>
+            string.Join(", ", law.gives.Select(g => (g.kind, n: g.levels[StateOf(law.id).level - 1])).Where(g => g.n != 0).Select(g => Texts.Gives(Content, g.kind, g.n)));
 
         private void Report(RectTransform column)
         {
@@ -177,7 +183,8 @@ namespace Astra.Game
                     RectTransform row = Shelf(column, 68, p == people[0] ? Kit.Plain : null);
                     Words(row, p.Key + (p == people[0] ? "   " + Texts.Get("laws.report.top") : ""),
                         string.Join(", ", p.OrderByDescending(x => x.points).Take(4).Select(x => (Content.Law(x.law)?.name ?? x.law) + " x" + x.times)), p == people[0] ? Kit.Gold : Kit.Ink);
-                    Kit.Size(Kit.Label(row, Texts.Get("laws.points", Texts.Number(p.Sum(x => x.points))), 17, TextAnchor.MiddleRight), 220, 44);
+                    int points = p.Sum(x => x.points);
+                    Kit.Size(Kit.Label(row, Texts.Count(points, "laws.points", points), 17, TextAnchor.MiddleRight), 220, 44);
                 }
             }
         }
@@ -199,7 +206,7 @@ namespace Astra.Game
                     catch (RequestFailed e) when (e.code == "NOTHING_THERE" || e.code == "ALREADY_DONE") { } // that one is done already, the others still wait
                 }
                 App.Sound.Play("help");
-                await Load();
+                await Afterwards(Load);
                 Refresh();
             }), Kit.Go), 130, 54);
 
@@ -207,7 +214,7 @@ namespace Astra.Game
             {
                 RectTransform row = TownWindows.Shelf(column, WorkPicture(h.kind, h.what, h.level), 70);
                 Text left = Words(row, h.name + "   " + WorkName(h.kind, h.what, h.level), " ").GetComponentsInChildren<Text>()[1];
-                app.Windows.Live(() => left.text = Texts.Get("help.offer", h.minutes, h.helpers, Texts.Time(h.until - Client.Now)));
+                app.Windows.Live(() => left.text = Texts.Count(h.helpers, "help.offer", h.minutes, h.helpers, Texts.Time(h.until - Client.Now)));
                 Button go = Kit.Size(Kit.Button(row, Texts.Get(h.given ? "help.done" : "help.give"), () =>
                     Do("help", new AllianceRequest { target = h.id }, "help", Texts.Get("help.given", h.name, h.minutes)), Kit.Go), 130, 52);
                 go.interactable = member && !h.given;
@@ -216,18 +223,20 @@ namespace Astra.Game
 
             TownWindows.Heading(column, Texts.Get("help.mine"));
             bool any = false;
-            void Work(string kind, int building, string what, int level, long from, long to)
+            void Work(string kind, int building, string what, int level, long from, long to, bool helped = true)
             {
                 any = true;
                 Help asked = hall.helps.Find(h => h.mine && h.kind == kind && h.what == what && h.level == level);
                 RectTransform row = TownWindows.Shelf(column, WorkPicture(kind, what, level), 78);
-                RectTransform words = Words(row, WorkName(kind, what, level), asked == null ? "" : Texts.Get("help.waiting", asked.helpers, asked.minutes));
+                RectTransform words = Words(row, WorkName(kind, what, level), asked == null ? "" : Texts.Count(asked.helpers, "help.waiting", asked.helpers, asked.minutes));
                 app.TownWindows.Countdown(words, from, to);
-                HelpButton(row, kind, building);
+                if (helped) HelpButton(row, kind, building);
             }
             foreach (Village.Building b in Village.buildings.Where(b => b.job != null)) Work(Laws.BUILDING, b.id, b.type, b.level + 1, b.job.startedAt, b.job.endsAt);
             foreach (string house in Helped.Skip(1))
-                if (Village.lessons.TryGetValue(house, out Village.Lesson l)) Work(house, 0, l.subject, Village.learned.Or(l.subject, 0) + 1, l.startedAt, l.endsAt);
+                foreach (string place in new[] { house, house + Haste.SECOND })
+                    if (Village.lessons.TryGetValue(place, out Village.Lesson l))
+                        Work(house, 0, l.subject, Village.learned.Or(l.subject, 0) + 1, l.startedAt, l.endsAt, l == Rules.laws.Lesson(Village, house)); // of two, help is for the first
             if (!any) Note(column, Texts.Get("help.idle"), 44);
 
             TownWindows.Heading(column, Content.laws.branches.Find(b => b.id == "speedups").name);
@@ -259,7 +268,7 @@ namespace Astra.Game
             if (gate != VillageRules.OK && gate != VillageRules.NOT_DONE) return;
             Button ask = Kit.Size(Kit.Button(row, Texts.Get("help.ask"), () =>
                 Do("askHelp", new AllianceRequest { unit = kind, target = building }, "horn", Texts.Get("help.asked")), Kit.Go, null, 16), 130, 54);
-            Text words = ask.GetComponentInChildren<Text>();
+            Text words = Kit.OneLine(ask.GetComponentInChildren<Text>()); // two lines here, but no third one in any language
             app.Windows.Live(() =>
             {
                 long again = Rules.laws.HelpAgain(Village, kind, Client.Now);

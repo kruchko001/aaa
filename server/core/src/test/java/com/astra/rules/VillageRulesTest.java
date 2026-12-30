@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.TreeMap;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -50,13 +51,14 @@ public class VillageRulesTest {
         v.resources.put("crowns", 10_000L);
     }
 
-    /** A Blacksmith who opens the first troops of the Stone Age. */
+    /** A Blacksmith who has opened the first troops of the Stone Age, and has studied them. */
     void smith() {
         Village.Building b = new Village.Building();
         b.id = 900;
         b.type = "blacksmith";
         b.level = 1;
         v.buildings.add(b);
+        v.unitLevels.put("archer", 1);
     }
 
     /** How long it takes to build this, without any help. */
@@ -184,6 +186,105 @@ public class VillageRulesTest {
         assertEquals("STORAGE_FULL", RULES.apply(v, act("collect", "", farm.id, 0, 0, 1), T0 + 86_400_000));
     }
 
+    /** What waits in the works when somebody begins to raise them goes into the stores, and what finds no room there waits again afterwards, whatever becomes of the work. */
+    @Test
+    void whatAFullStoreRefusesOutlastsTheWork() {
+        for (Content.BuildingDef d : CONTENT.buildings) {
+            String made = d.at(1).produces;
+            if (made.isEmpty() || d.maxByEra.get(8) == 0) {
+                continue;
+            }
+            for (String end : List.of("cancel", "finish", "wait")) {
+                v = developed(9);
+                v.buildings.removeIf(b -> b.type.equals(d.id));
+                Village.Building b = stand(v, d.id, 2);
+                long now = T0 + 86_400_000;
+                long waits = RULES.waiting(v, b, now);
+                boolean keeps = CONTENT.common(made);
+                v.resources.replaceAll((id, n) -> 90_000_000L);
+                v.resources.put(made, keeps ? RULES.storage(v, made) - 5 : 0);
+                assertEquals("OK", RULES.apply(v, act("upgrade", "", b.id, 0, 0, 1), now), d.id);
+                long rest = keeps ? waits - 5 : 0; // there is room for any number of fragments
+                assertTrue(waits > 5 && RULES.waiting(v, b, now + 1_000) == 0, "nobody can fetch it as long as they work");
+                long done = end.equals("wait") ? b.job.endsAt : now;
+                if (!end.equals("wait")) {
+                    v.resources.put("crowns", 90_000L);
+                    assertEquals("OK", RULES.apply(v, act(end, end.equals("finish") ? "building" : "", b.id, 0, 0, 1), now), d.id);
+                }
+                RULES.settle(v, done);
+                assertEquals(end.equals("cancel") ? 2 : 3, b.level);
+                assertEquals(rest, RULES.waiting(v, b, done), 1, d.id + " " + end);
+                assertTrue(RULES.waiting(v, b, done + 7_200_000) > rest, "and more comes");
+            }
+        }
+    }
+
+    /** Whoever is at work is not free, however little time the next thing takes. */
+    @Test
+    void whatTakesNoTimeNeedsCitizensAsWell() {
+        era(3);
+        v.resources.put("gold", 0L);
+        assertEquals("OK", RULES.apply(v, act("work", "", 0, v.things.get(0).id, 0, 1), T0));
+        rich();
+        for (int i = 0; i < 3; i++) {
+            assertEquals("OK", RULES.apply(v, place("wall", 21 + i, 15), T0));
+        }
+        int wall = get("wall").id;
+        assertEquals("OK", RULES.apply(v, place("tower", 27, 15), T0));
+        assertEquals(RULES.citizens(v), RULES.busyCitizens(v));
+        String before = v.digest();
+        assertEquals(0, RULES.buildMs(v, CONTENT.building("house"), 1));
+        for (Action a : List.of(place("house", 24, 18), place("wall", 24, 15), act("upgrade", "", wall, 0, 0, 1), act("upgrade", "", wall, 0, 0, 3))) {
+            assertEquals("NO_CITIZEN", RULES.apply(v, a, T0), a.type + " " + a.target + a.building);
+        }
+        assertEquals(before, v.digest());
+        long later = T0 + 600_000;
+        for (Action a : List.of(place("house", 24, 18), place("wall", 24, 15), act("upgrade", "", wall, 0, 0, 3))) {
+            assertEquals("OK", RULES.apply(v, a, later), a.type + " " + a.target);
+        }
+    }
+
+    /** Work ends by itself, so a town can only get stuck if something needs more citizens than live in it with all the Houses of that age, or a House more than there are in the beginning. */
+    @Test
+    void thereAreCitizensForEverything() {
+        Content.BuildingDef house = CONTENT.building("house");
+        assertTrue(house.workers <= CONTENT.rules.baseCitizens && CONTENT.building("towncenter").workers <= CONTENT.rules.baseCitizens);
+        for (Content.BuildingDef d : CONTENT.buildings) {
+            for (int level = 1; level <= d.levels.size(); level++) {
+                int era = Math.max(1, d.at(level).era);
+                era(era);
+                assertTrue(RULES.workers(v, d, level) <= CONTENT.rules.baseCitizens + house.maxByEra.get(era - 1) * house.at(1).citizens, d.id + " " + level);
+            }
+        }
+    }
+
+    /** What an order was refused for shall not be seen in the town. */
+    @Test
+    void aRefusedOrderLeavesNoQueueBehind() {
+        rich();
+        era(2);
+        smith();
+        assertEquals("OK", RULES.apply(v, place("barracks", 21, 15), T0));
+        v.resources.put("food", 0L);
+        String before = v.digest();
+        assertEquals("NOT_ENOUGH", RULES.apply(v, act("train", "soldier", 0, 0, 0, 1), T0));
+        assertTrue(v.queues.isEmpty());
+        assertEquals(before, v.digest());
+    }
+
+    /** What the Forbidden City adds is there once, and not in each of the stores. */
+    @Test
+    void eachStoreSaysWhatItKeepsItself() {
+        Village town = grown(9);
+        for (boolean more : new boolean[] {false, true}) {
+            if (more) {
+                stand(town, "forbiddencity");
+            }
+            long all = town.buildings.stream().filter(b -> b.level > 0).mapToLong(b -> RULES.stocked(town, "gold", CONTENT.building(b.type).at(b.level).stores.getOrDefault("gold", 0L))).sum();
+            assertEquals(more ? 10_000 : 0, RULES.storage(town, "gold") - all);
+        }
+    }
+
     @Test
     void trainingRunsWhileAwayAndRespectsRoom() {
         rich();
@@ -279,12 +380,39 @@ public class VillageRulesTest {
         assertEquals(held, v.amount("gold"));
         assertNull(v.study);
         assertEquals("NOTHING_THERE", RULES.apply(v, act("claimStudy", "", 0, 0, 0, 1), done + 5_000));
-        assertEquals("FACILITY_REQUIRED", RULES.apply(v, act("study", "archer", 0, 0, 0, 1), done + 5_000), "nothing is in the way there any more, only the level");
+        assertEquals("FACILITY_REQUIRED", RULES.apply(v, act("study", "soldier", 0, 0, 0, 1), done + 5_000), "nothing is in the way there any more, only the level");
     }
 
-    /** A tower that is being upgraded stands there and can be destroyed, but it does not shoot; its garrison still comes out. */
+    /** The level of the Blacksmith only allows new troops. Their first level is studied like all the others, and claimed: then they can be trained. */
     @Test
-    void nobodyShootsFromABuildingSite() {
+    void theFirstLevelOfNewTroopsIsAStudy() {
+        era(2);
+        rich();
+        RULES.apply(v, place("barracks", 21, 15), T0);
+        RULES.apply(v, place("blacksmith", 30, 15), T0);
+        assertEquals("FACILITY_REQUIRED", RULES.apply(v, act("train", "archer", 0, 0, 0, 1), T0 + takes("barracks", 1)));
+        assertEquals("FACILITY_REQUIRED", RULES.apply(v, act("study", "archer", 0, 0, 0, 1), T0));
+        long t = T0 + Math.max(takes("barracks", 1), takes("blacksmith", 1));
+        Content.UnitDef archer = CONTENT.unit("archer");
+        RULES.settle(v, t);
+        assertTrue(RULES.allows(v, archer) && !RULES.knows(v, archer));
+        assertEquals("LESSON_REQUIRED", RULES.apply(v, act("train", "archer", 0, 0, 0, 1), t));
+        assertEquals("OK", RULES.apply(v, act("train", "soldier", 0, 0, 0, 1), t), "these are there from the start");
+        long food = v.amount("food");
+        int xp = RULES.xp(v);
+        assertEquals("OK", RULES.apply(v, act("study", "archer", 0, 0, 0, 1), t));
+        assertEquals(List.of(1_000L, 225_000L), List.of(food - v.amount("food"), v.study.endsAt - t));
+        long done = v.study.endsAt;
+        assertEquals("LESSON_REQUIRED", RULES.apply(v, act("train", "archer", 0, 0, 0, 1), done), "it waits until somebody claims it");
+        assertEquals("OK", RULES.apply(v, act("claimStudy", "", 0, 0, 0, 1), done));
+        assertEquals(List.of(1, 45), List.of(v.unitLevels.get("archer"), RULES.xp(v) - xp));
+        assertEquals("OK", RULES.apply(v, act("train", "archer", 0, 0, 0, 1), done));
+        assertEquals("FACILITY_REQUIRED", RULES.apply(v, act("study", "archer", 0, 0, 0, 1), done), "the second level asks for more");
+    }
+
+    /** What is being upgraded stands there and can be destroyed, but it does not shoot, and nobody comes out of it. */
+    @Test
+    void nobodyShootsOrComesOutOfABuildingSite() {
         rich();
         era(3);
         for (String type : List.of("tower", "garrison")) {
@@ -307,15 +435,129 @@ public class VillageRulesTest {
                     assertEquals(busy, s.damage == 0);
                     assertEquals("defence", s.kind);
                 } else if (s.type.equals("garrison")) {
-                    assertFalse(s.guards.isEmpty());
+                    assertEquals(busy, s.guards.isEmpty());
+                    assertEquals(busy, s.endless + s.guardMost + s.guardPeriod == 0);
                 }
             }
         }
-        for (Content.BuildingDef d : CONTENT.buildings) { // planes bring nobody out who cannot follow them, except from what watches the sky
+        for (Content.BuildingDef d : CONTENT.buildings) { // planes bring nobody out who cannot follow them, except from what watches the sky; helicopters set off no trap but that one
             for (Content.BuildingLevel l : d.levels) {
-                assertTrue(l.guard.isEmpty() || l.aims.equals(d.id.equals("gciradar") ? "air" : "ground"), d.id);
+                assertTrue(l.guard.isEmpty() || l.aims.equals(d.id.equals("gciradar") ? "air+hover" : d.is("trap") ? "ground" : "ground+hover"), d.id);
             }
         }
+    }
+
+    private static com.astra.sim.BattleRecord.StructureStat of(com.astra.sim.BattleRecord r, String type) {
+        return r.structures.stream().filter(s -> s.type.equals(type)).findFirst().orElse(null);
+    }
+
+    private static Content.PlacedDef of(List<Content.PlacedDef> layout, String type) {
+        return layout.stream().filter(p -> p.type.equals(type)).findFirst().orElse(null);
+    }
+
+    private static final List<String> SITES = List.of("tower", "garrison", "spiketrap", "library", "mill", "storehouse", "commandpost", "dronefactory", "embassy", "castle");
+
+    /** A town in which all these are put up for the first time. */
+    private static Village site() {
+        Village town = developed(18);
+        for (String type : SITES) {
+            town.buildings.removeIf(b -> b.type.equals(type));
+            Village.Building b = stand(town, type, 1);
+            b.level = 0;
+            b.job = new Village.Job();
+        }
+        return town;
+    }
+
+    /** What is put up for the first time stands there with a fifth of its hitpoints. It counts for the stars, but it does nothing, and there is nothing in it. */
+    @Test
+    void whatIsPutUpForTheFirstTimeTakesAFifth() {
+        Village town = site();
+        RecordBuilder records = new RecordBuilder(CONTENT, RULES);
+        RecordBuilder.Booty booty = new RecordBuilder.Booty();
+        booty.stores.put("food", 50_000L);
+        booty.posted.put("gold", 700L);
+        booty.goods.add("t-any");
+        com.astra.sim.BattleRecord r = records.build(developed(18), RecordBuilder.layoutOf(town), "", booty, 5, new RecordBuilder.Edge());
+        for (String type : SITES) {
+            com.astra.sim.BattleRecord.StructureStat s = of(r, type);
+            if (type.equals("spiketrap")) {
+                assertNull(s, "a trap that is not finished does not go off");
+                continue;
+            }
+            Content.BuildingDef def = CONTENT.building(type);
+            assertEquals((def.begunHp == 0 ? def.at(1).hp : def.begunHp) / 5, s.hp, type);
+            assertEquals(List.of(1, true, true), List.of(s.level, s.busy, s.begun), type);
+            assertEquals(0, s.damage + s.guards.size() + s.avengers.size() + s.guardMost, type);
+            assertEquals(0, java.util.Arrays.stream(s.loot).sum() + s.wares, type);
+        }
+        assertEquals(1260 / 5, of(r, "library").hp, "it begins with less than level 1 has");
+        assertTrue(of(r, "tower").defends && new com.astra.sim.Battle(r).structures.stream().anyMatch(s -> s.stat.type.equals("tower") && s.counts()), "it has to fall like all others");
+        assertTrue(r.drones.stream().noneMatch(d -> d.house == of(r, "dronefactory").id), "no drone flies from there");
+        com.astra.sim.BattleRecord.StructureStat house = of(r, "house");
+        assertFalse(house.begun || house.busy);
+    }
+
+    /** Only somebody at work makes a building site: a ruin is not there. */
+    @Test
+    void aRuinIsNoBuildingSite() {
+        Village town = site();
+        town.buildings.stream().filter(b -> b.type.equals("embassy")).forEach(b -> b.job = null);
+        RecordBuilder records = new RecordBuilder(CONTENT, RULES);
+        assertNull(of(RecordBuilder.layoutOf(town), "embassy"));
+        assertNull(of(records.copyOf(town), "embassy"));
+        assertNull(of(records.warLayoutOf(town), "embassy"));
+    }
+
+    /** In a Strike whatever defends the town is finished, even if somebody works on it; in a World War everything is but the Embassy. */
+    @Test
+    void strikesAndWarsFinishWhatIsBegun() {
+        Village town = site();
+        Village.Building market = town.buildings.stream().filter(b -> b.type.equals("market")).findFirst().orElseThrow();
+        market.job = new Village.Job();
+        RecordBuilder records = new RecordBuilder(CONTENT, RULES);
+        List<Content.PlacedDef> strike = records.copyOf(town);
+        List<Content.PlacedDef> war = records.warLayoutOf(town);
+        for (String type : SITES) {
+            boolean ready = List.of("tower", "garrison", "spiketrap", "castle").contains(type);
+            assertEquals(List.of(1, !ready, !ready), List.of(of(strike, type).level, of(strike, type).busy, of(strike, type).begun), type);
+            boolean open = type.equals("embassy");
+            assertEquals(List.of(1, open, open), List.of(of(war, type).level, of(war, type).busy, of(war, type).begun), type);
+        }
+        assertEquals(List.of(market.level, true, false), List.of(of(strike, "market").level, of(strike, "market").busy, of(strike, "market").begun));
+        assertEquals(List.of(market.level, false, false), List.of(of(war, "market").level, of(war, "market").busy, of(war, "market").begun), "nobody works on it during a war");
+        assertEquals(CONTENT.building("tower").at(1).hp, of(records.build(developed(18), strike, "", Map.of(), 5), "tower").hp);
+        assertEquals(1, of(records.build(developed(18), war, "", Map.of(), 5), "garrison").guards.size());
+    }
+
+    /** A Wonder takes a fifth until its last stage is done, whether somebody works on it or not. */
+    @Test
+    void aWonderIsWeakUntilItIsWhole() {
+        Village town = developed(18);
+        Village.Building wonder = stand(town, "pyramids", 1);
+        Content.BuildingDef def = CONTENT.building("pyramids");
+        int whole = def.hpByAge.getLast();
+        RecordBuilder records = new RecordBuilder(CONTENT, RULES);
+        for (int level = 0; level <= def.levels.size(); level++) {
+            wonder.level = level;
+            wonder.job = level == 0 ? new Village.Job() : null;
+            assertEquals(level == def.levels.size() ? whole : whole / 5, of(records.build(developed(18), RecordBuilder.layoutOf(town), "", Map.of(), 5), "pyramids").hp, "stage " + level);
+        }
+    }
+
+    /** Hired troops, Generals and commanders are told apart like everybody else: only some shoot over whatever stands in between, and only some look out for defenders. */
+    @Test
+    void everybodySeesAndLooksAsTheResearchSays() {
+        assertEquals(List.of("petraherrera", "eradicator", "m-nubianarcher", "m-greekjavelineer", "m-chinesehandcannon", "m-tercio", "m-legionnaire", "m-irishpeacekeeper", "m-ethiopianpeacekeeper", "m-unitednationspeacekeeper"),
+                CONTENT.units.stream().filter(u -> (u.general || u.commander || u.id.startsWith("m-")) && !u.flies && !u.sighted).map(u -> u.id).toList());
+        assertEquals(List.of("archer", "machinegun", "bazooka", "sepoy", "greekfirethrower", "eaglewarrior", "kagnew", "hannibalelephant", "petraherrera", "m-nubianarcher", "m-greekjavelineer", "m-chinesehandcannon", "m-tercio"),
+                CONTENT.units.stream().filter(u -> u.looks).map(u -> u.id).toList());
+    }
+
+    /** The directive Cripple means horses and tanks that defend a town, and nobody who attacks one. */
+    @Test
+    void onlyDefendersAreCrippled() {
+        assertEquals(List.of("stabledefender", "bunkertank", "postcavalry", "chariotarcher", "t34"), CONTENT.units.stream().filter(u -> u.mounted).map(u -> u.id).toList());
     }
 
     // ---------------------------------------------------------------- nations
@@ -369,9 +611,11 @@ public class VillageRulesTest {
         for (Content.NationDef n : CONTENT.nations) {
             v.nation = n.id;
             boolean is = false;
-            is |= check(n, "capacity", 15, RULES.capacity(v, "barracks"));
+            assertEquals(n.bonus.equals("capacity") ? 16 : 15, RULES.capacity(v, "barracks")); // 16.5 are 16
+            is |= n.bonus.equals("capacity");
             assertEquals(takes("house", 1), RULES.buildMs(v, CONTENT.building("house"), 1));
-            is |= check(n, "training", 3_000, RULES.trainMs(v, "soldier")) & check(n, "training", 300_000, RULES.trainMs(v, "firstaid"));
+            is |= check(n, "training", 3_000, RULES.trainMs(v, "soldier"));
+            assertEquals(300_000, RULES.trainMs(v, "firstaid"), "War Tactics are no troops");
             is |= RULES.citizens(v) == CONTENT.rules.baseCitizens + (n.bonus.equals("citizens") ? n.percent : 0) && n.bonus.equals("citizens");
             assertEquals(CONTENT.rules.raid.most.get(1), RULES.raidable(v, 2).get("gold"));
             is |= List.of(VillageRules.BACK, VillageRules.VICTORY, VillageRules.STOLEN, "shield", "loot").contains(n.bonus); // seen in NationsTest, in battle and on the server
@@ -386,36 +630,91 @@ public class VillageRulesTest {
         return has;
     }
 
+    /** What makes more of it an hour only fills a building sooner; what gives it more room is one sum. */
+    @Test
+    void whoeverMakesMoreDoesNotKeepMore() {
+        Village late = developed(18);
+        Content.BuildingDef well = CONTENT.building("oilwell");
+        long rate = RULES.rate(late, well.at(6));
+        late.rank = CONTENT.season.ranks.size(); // food, gold and oil
+        late.learned.put("tech-advanceddrilling", 4); // and only oil
+        assertTrue(RULES.growth.sum(late, "gathering", false) > 0 && RULES.growth.sum(late, "rate:oil", false) > 0);
+        assertEquals(VillageRules.portion(well.at(6).ratePerHour, 100 + RULES.growth.sum(late, "gathering", false) + RULES.growth.sum(late, "rate:oil", false)), RULES.rate(late, well.at(6)));
+        assertTrue(RULES.rate(late, well.at(6)) > rate);
+        assertEquals(well.at(6).holds, RULES.holds(late, well, 6));
+        late.learned.putAll(Map.of("tech-advanceddrilling", 5, "tech-dividendreturns", 3, "moctezuma-b7", 10));
+        assertEquals(VillageRules.portion(well.at(6).holds, 100 + 10 + 10 + 50), RULES.holds(late, well, 6));
+    }
+
     /** What is ready does not grow or shrink by a change, and what is under way ends when it was to end. */
     @Test
     void aChangeOfNationTakesNothingAndGivesNothing() {
         era(6);
         rich();
         Village.Building farm = stand(v, "farm", 1);
+        stand(v, "barracks", 1);
+        smith();
         long now = T0 + 20 * 60_000;
-        assertEquals("OK", RULES.apply(v, spot(v, "tower"), now));
-        long ends = get("tower").job.endsAt;
+        assertEquals("OK", RULES.apply(v, act("study", "soldier", 0, 0, 0, 1), now));
+        assertEquals("OK", RULES.apply(v, act("train", "soldier", 0, 0, 0, 1), now));
+        long ends = v.study.endsAt;
         assertEquals(76, RULES.waiting(v, farm, now));
         for (String next : List.of("greece", "france", "greece")) {
             assertEquals("OK", choose(next, now));
             assertEquals(76, RULES.waiting(v, farm, now));
-            assertEquals(ends, get("tower").job.endsAt);
+            assertEquals(ends, v.study.endsAt);
+            assertEquals(3_000, v.queues.get("barracks").batches.get(0).eachMs);
         }
-        // fewer citizens than there is work: what is under way goes on
-        farm.level = 3;
-        assertEquals("OK", choose("china", now));
-        assertEquals("OK", RULES.apply(v, act("upgrade", "", farm.id, 0, 0, 1), now));
-        v.resources.put("food", 0L); // room for what they bring
-        v.resources.put("gold", 0L);
-        while (RULES.busyCitizens(v) < RULES.citizens(v)) {
-            assertEquals("OK", RULES.apply(v, act("work", "", 0, v.things.stream().filter(t -> t.errand == null).findFirst().orElseThrow().id, 0, 1), now));
-        }
-        int busy = RULES.busyCitizens(v);
+    }
+
+    /** The first nation can be chosen at any time. To change it everybody has to be free, which costs them no time; without that nothing happens. */
+    @Test
+    void aChangeOfNationNeedsAllCitizens() {
+        era(6);
         rich();
-        assertEquals("OK", choose("rome", now));
-        assertEquals("NO_CITIZEN", RULES.apply(v, place("tower", 27, 15), now));
-        assertEquals(busy, RULES.busyCitizens(v));
-        assertTrue(RULES.citizens(v) < busy);
+        assertEquals("OK", RULES.apply(v, spot(v, "tower"), T0));
+        assertEquals("OK", choose("greece", T0), "the first choice");
+        String before = v.digest();
+        assertEquals("NO_CITIZEN", choose("france", T0));
+        assertEquals(before, v.digest());
+        long done = get("tower").job.endsAt;
+        assertEquals("NO_CITIZEN", choose("france", done - 1));
+        assertEquals("OK", choose("france", done));
+        assertEquals(0, RULES.busyCitizens(v));
+        assertEquals(10_000 - CONTENT.rules.nationChangeCost.get(0).get("crowns"), v.amount("crowns"));
+    }
+
+    // ---------------------------------------------------------------- what an age brings, and what a town makes of its producers
+
+    /** Whoever reaches an age is given Crowns: when the Town Center has risen, and only once. */
+    @Test
+    void everyNewAgeBringsCrowns() {
+        List<Long> given = new ArrayList<>();
+        Village.Building center = v.buildings.get(0);
+        long t = T0;
+        while (RULES.era(v) < CONTENT.eras.size()) {
+            center.job = new Village.Job();
+            center.job.endsAt = t + 60_000;
+            RULES.settle(v, t);
+            long crowns = v.amount("crowns");
+            RULES.settle(v, t + 59_999);
+            assertEquals(crowns, v.amount("crowns"), "not before it is reached");
+            t += 60_000;
+            RULES.settle(v, t);
+            given.add(v.amount("crowns") - crowns);
+        }
+        assertEquals(List.of(50L, 50L, 50L, 50L, 50L, 100L, 100L, 150L, 150L, 300L, 300L, 300L, 300L, 400L, 400L, 500L, 500L), given);
+        assertEquals(3_750, given.stream().mapToLong(n -> n).sum());
+    }
+
+    @Test
+    void lessThanAWholePieceInAnHourIsCutOff() {
+        v.learned.put("tech-croprotation", 2); // 5 % more
+        List<Long> yields = new ArrayList<>();
+        for (int level = 1; level <= 5; level++) {
+            yields.add(RULES.rate(v, CONTENT.building("farm").at(level)));
+        }
+        assertEquals(List.of(241L, 393L, 617L, 840L, 1_076L), yields, "of 241.5, 393.75, 617.4, 840 and 1,076.25");
     }
 
     // ---------------------------------------------------------------- land, player level, quests without an end
@@ -594,16 +893,19 @@ public class VillageRulesTest {
                 assertEquals(u.facility.equals("barracks") ? "blacksmith" : u.facility, RULES.teacherOf(u), u.id);
                 Village town = Village.create(CONTENT, T0);
                 town.buildings.get(0).level = CONTENT.eras.size();
-                assertEquals(u.era == 1, RULES.knows(town, u), u.id);
+                assertEquals(u.era == 1, RULES.allows(town, u), u.id);
                 Village.Building b = new Village.Building();
                 b.type = RULES.teacherOf(u);
                 b.level = Math.max(1, u.at(1).researchLevel);
                 town.buildings.add(b);
+                assertTrue(RULES.allows(town, u), u.id);
+                assertEquals(u.era == 1 || !b.type.equals("blacksmith"), RULES.knows(town, u), u.id + " comes with the level of its own house, or is studied");
+                town.unitLevels.put(u.id, 1);
                 assertTrue(RULES.knows(town, u), u.id);
                 assertEquals(b.level, RULES.researchLevel(town, b.type), u.id);
                 assertTrue(u.era == 1 || CONTENT.building(b.type).at(b.level).era <= u.era, u.id + " can be had in its age");
                 b.level--;
-                assertEquals(u.era == 1, RULES.knows(town, u), u.id);
+                assertEquals(u.era == 1, RULES.allows(town, u), u.id);
             }
         }
         assertEquals(List.of(1, 2, 3), Stream.of("archer", "rangedcav", "cavalry").map(id -> CONTENT.unit(id).era - 1).toList(), "Slinger, Horse Raider, Horseman: Blacksmith 1, 2, 3");
@@ -631,6 +933,91 @@ public class VillageRulesTest {
         assertEquals(0, v.amount("gold"));
     }
 
+    /** Walls, Gates and Bastions take just as much food instead of gold; what makes food go further helps with it, and Crowns make up for the food that is missing. */
+    @Test
+    void wallsTakeFoodAsWell() {
+        for (Content.BuildingDef def : CONTENT.buildings) {
+            for (Content.BuildingLevel l : def.levels) {
+                Map<String, Long> usual = new TreeMap<>(l.cost);
+                if (def.is("wall") && (!def.id.equals("bastion") || l != def.at(1))) { // the first Bastion has only the one price
+                    usual.put("food", usual.remove("gold"));
+                    assertEquals(usual, l.otherCost, def.id);
+                } else {
+                    assertTrue(l.otherCost.isEmpty(), def.id);
+                }
+            }
+        }
+        era(3);
+        rich();
+        for (int i = 0; i < 6; i++) {
+            assertEquals("OK", RULES.apply(v, place("wall", 21 + i, 15), T0));
+        }
+        long food = v.amount("food");
+        long gold = v.amount("gold");
+        long each = CONTENT.building("wall").at(2).cost.get("gold");
+        assertEquals(1_000_000 - 6 * CONTENT.building("wall").at(1).cost.get("gold"), gold, "a new piece is paid in gold");
+        assertEquals(1_000_000, food);
+        int first = get("wall").id;
+        assertEquals("OK", RULES.apply(v, act("upgrade", "food", first, 0, 0, 1), T0));
+        assertEquals("OK", RULES.apply(v, act("upgrade", "food", first + 1, 0, 0, 3), T0));
+        assertEquals(food - 4 * each, v.amount("food"));
+        assertEquals(gold, v.amount("gold"));
+        stand(v, "tower", 1);
+        assertEquals("BAD_REQUEST", RULES.apply(v, act("upgrade", "food", get("tower").id, 0, 0, 1), T0), "nothing else does");
+        v.learned.put("tech-compartmentalizedproduction", 2); // 5 % less food for buildings, and nothing else yet
+        assertEquals(Map.of("food", each - each / 20), RULES.otherPrice(v, CONTENT.building("wall"), 2));
+        assertEquals(Map.of("gold", each), RULES.buildPrice(v, CONTENT.building("wall"), 2));
+        v.resources.put("food", each - each / 20 - 1);
+        Action a = act("upgrade", "food", first + 4, 0, 0, 1);
+        assertEquals("NOT_ENOUGH", RULES.apply(v, a, T0));
+        a.crowns = true;
+        assertEquals("OK", RULES.apply(v, a, T0));
+        assertEquals(List.of(0L, gold, 9_999L), List.of(v.amount("food"), v.amount("gold"), v.amount("crowns")));
+    }
+
+    /** Whoever has chosen pieces of a wall raises just those, for one price; Crowns make up for what is missing of the whole. */
+    @Test
+    void chosenWallsAreRaisedTogether() {
+        era(3);
+        rich();
+        for (int i = 0; i < 6; i++) {
+            assertEquals("OK", RULES.apply(v, place("wall", 21 + i, 15), T0));
+        }
+        int first = get("wall").id;
+        long lacks = 500;
+        long crowns = v.amount("crowns") - RULES.haste.worth(v, Map.of("food", lacks));
+        v.resources.put("food", 3 * CONTENT.building("wall").at(2).cost.get("gold") - lacks);
+        Action a = act("upgrade", "food", first + 1, 0, 0, 3);
+        a.item = first + 3 + "," + (first + 5);
+        assertEquals("NOT_ENOUGH", RULES.apply(v, a, T0));
+        a.crowns = true;
+        assertEquals("OK", RULES.apply(v, a, T0));
+        assertEquals(List.of(1, 2, 1, 2, 1, 2), v.buildings.stream().filter(b -> b.type.equals("wall")).map(b -> b.level).toList());
+        assertEquals(List.of(0L, crowns), List.of(v.amount("food"), v.amount("crowns")));
+    }
+
+    /** They may have been put up a moment ago. Then below zero stands the number the device has given to each, and here it may have another one, or be nobody at all. */
+    @Test
+    void wallsThatAreHardlyThereAreRaisedTogether() {
+        era(3);
+        rich();
+        for (int i = 0; i < 4; i++) {
+            assertEquals("OK", RULES.apply(v, place("wall", 21 + i, 15), T0));
+        }
+        List<Integer> ids = v.buildings.stream().filter(b -> b.type.equals("wall")).map(b -> b.id).toList();
+        v.numbered = new TreeMap<>(Map.of(7_001, ids.get(1), 7_002, ids.get(2), ids.get(3), VillageRules.NOBODY));
+        Action a = act("upgrade", "", -7_001, 0, 0, 4);
+        a.item = ids.get(0) + ",-7002,-" + ids.get(3);
+        assertEquals("OK", RULES.apply(v, a, T0));
+        assertEquals(List.of(2, 2, 2, 1), v.buildings.stream().filter(b -> b.type.equals("wall")).map(b -> b.level).toList());
+        v.numbered = null;
+        era(4);
+        a = act("upgrade", "", ids.get(0), 0, 0, 4);
+        a.item = "nobody,-" + ids.get(1) + ",7;";
+        assertEquals("OK", RULES.apply(v, a, T0), "what cannot be read names nobody");
+        assertEquals(List.of(3, 3, 2, 1), v.buildings.stream().filter(b -> b.type.equals("wall")).map(b -> b.level).toList());
+    }
+
     /** A quest is done once; what begins anew are the daily goals. */
     @Test
     void warSpoilsWaitUntilThereIsRoom() {
@@ -645,6 +1032,29 @@ public class VillageRulesTest {
         v.warLoot.put("gold", 100L);
         assertEquals("OK", RULES.apply(v, act("fetch", "", 0, 0, 0, 1), T0));
         assertTrue(v.warLoot.isEmpty());
+    }
+
+    /** The Alliance Gate has room for so many Rubies. What comes on top of that is lost, or stays in the Command Post; but nobody loses what they have already. */
+    @Test
+    void theAllianceGateKeepsTheRubies() {
+        era(16);
+        assertEquals(2_700, RULES.storage(v, "rubies"), "before there is one");
+        Village.Building gate = stand(v, "alliancegate", 1);
+        List<Long> room = new ArrayList<>();
+        for (; gate.level < CONTENT.building("alliancegate").levels.size(); gate.level++) {
+            room.add(RULES.storage(v, "rubies"));
+        }
+        room.add(RULES.storage(v, "rubies"));
+        assertEquals(List.of(2_700L, 2_835L, 2_970L, 3_105L, 3_240L, 3_375L, 3_510L, 3_645L, 3_780L, 3_915L, 4_050L), room);
+        v.resources.put("rubies", 4_000L);
+        v.warLoot.put("rubies", 80L);
+        assertEquals("OK", RULES.apply(v, act("fetch", "", 0, 0, 0, 1), T0));
+        assertEquals(List.of(4_050L, 30L), List.of(v.amount("rubies"), v.warLoot.get("rubies")));
+        v.resources.put("rubies", 9_000L); // from the time without a limit
+        assertEquals("STORAGE_FULL", RULES.apply(v, act("fetch", "", 0, 0, 0, 1), T0));
+        assertEquals(Map.of("rubies", 5L), RULES.goods.spills(v, Map.of("rubies", 5L, "crowns", 5L)), "whoever asks before is told");
+        RULES.stock(v, "rubies", 5);
+        assertEquals(9_000, v.amount("rubies"));
     }
 
     // ---------------------------------------------------------------- parity with C#
@@ -760,7 +1170,7 @@ public class VillageRulesTest {
     /** A town with everything that lives on its land. */
     static Village living(int era) {
         Village v = busy(era);
-        for (String house : List.of("temple", "storehouse", "vault", "archive", "barracks")) {
+        for (String house : List.of("temple", "storehouse", "vault", "archive", "barracks", Growth.PENTAGON)) {
             stand(v, house);
         }
         v.lost.put("soldier", 5);
@@ -771,6 +1181,27 @@ public class VillageRulesTest {
             RULES.emissary.send(v, "event-" + day, CONTENT.events.list.get(0).drops, T0 + day * 24 * 3_600_000L, T0);
         }
         return v;
+    }
+
+    /** Two upgrades at once, and a general who still recovers: whoever does not want to wait for them pays. */
+    private static Village impatient(Village v) {
+        v.desks.add(VillageRules.BLACKSMITH);
+        v.study = upgrade("soldier", 12);
+        v.secondStudy = upgrade("archer", 20);
+        Village.General alexander = v.generals.computeIfAbsent("alexander", g -> new Village.General());
+        alexander.level = Math.max(1, alexander.level);
+        alexander.restUntil = T0 + 30 * 24 * 3_600_000L;
+        stand(v, "eiffeltower");
+        return v;
+    }
+
+    private static Village.Study upgrade(String unit, int days) {
+        Village.Study s = new Village.Study();
+        s.unit = unit;
+        s.startedAt = T0;
+        s.endsAt = T0 + days * 24 * 3_600_000L;
+        s.paid.put("food", 1_000L);
+        return s;
     }
 
     /** A newcomer with rich and learned parents, who grows up from one age to the next, and has just bought a first house. */
@@ -791,7 +1222,8 @@ public class VillageRulesTest {
     /** Roads, trees, game, blessings, shipments, the Vault, and Crowns for everything. */
     private static Action onTheLand(Village v, Random random) {
         Village.Building b = any(random, v.buildings);
-        List<String> works = new ArrayList<>(List.of("building", "land", "paving", "study", "queue:barracks", "queue:waracademy"));
+        List<String> works = new ArrayList<>(List.of("building", "land", "paving", "study", "study+", "queue:barracks", "queue:waracademy"));
+        v.generals.keySet().forEach(g -> works.add("rest:" + g));
         works.addAll(v.lessons.keySet());
         List<Village.Building> yards = v.buildings.stream().filter(x -> CONTENT.building(x.type).is(Land.YARD)).toList();
         Village.Building yard = yards.isEmpty() ? b : any(random, yards);
@@ -846,7 +1278,7 @@ public class VillageRulesTest {
                 a.item = v.generals.isEmpty() ? "" : any(random, new ArrayList<>(v.generals.keySet()));
                 return a;
             case 21:
-                return random.nextBoolean() ? act("desk", any(random, List.of("library", "university", "castle")), 0, 0, 0, 1) : act("treaty", "", 0, random.nextInt(5) - 1, 0, 1);
+                return random.nextBoolean() ? act("desk", any(random, List.of("library", "university", "castle", "blacksmith")), 0, 0, 0, 1) : act("treaty", "", 0, random.nextInt(5) - 1, 0, 1);
             case 22:
                 return act("retrain", "", 0, 0, 0, 1);
             default:
@@ -993,12 +1425,15 @@ public class VillageRulesTest {
             case 24:
                 return act("detach", any(random, CONTENT.units.stream().filter(u -> u.trainable).toList()).id, random.nextInt(9), 0, 0, random.nextInt(30));
             case 23:
-                return act("appoint", v.commanders.isEmpty() || random.nextInt(4) == 0 ? "" : any(random, new ArrayList<>(v.commanders.keySet())), random.nextInt(10), 0, 0, 1);
+                List<String> leaders = new ArrayList<>(v.commanders.keySet());
+                leaders.addAll(v.generals.keySet());
+                return random.nextInt(4) == 0 ? act("station", general, 0, 0, 0, 1)
+                        : act("appoint", leaders.isEmpty() || random.nextInt(4) == 0 ? "" : any(random, leaders), random.nextInt(10), 0, 0, 1);
             case 22:
                 return act("loadout", "", 0, random.nextInt(5) - 1, 0, 1);
             case 21:
             case 20:
-                return act("direct", random.nextInt(4) == 0 ? "" : any(random, CONTENT.drones.directives).id, 0, random.nextInt(7), 0, 1);
+                return act("direct", random.nextInt(3) == 0 ? "" : any(random, CONTENT.drones.directives).id, 0, random.nextInt(7), 0, 1);
             case 19:
                 return act("goalChest", "", 0, 0, 0, 1);
             case 18:
@@ -1056,16 +1491,21 @@ public class VillageRulesTest {
     /** A restless player who tries everything, sensible or not. */
     static List<Step> play(Village v, long seed, int steps) {
         Random random = new Random(seed);
+        Random numbers = new Random(-seed);
+        Random errands = new Random(seed * 3);
         List<Step> log = new ArrayList<>();
+        List<Integer> named = new ArrayList<>();
+        v.numbered = new TreeMap<>();
         long now = T0;
         for (int n = 0; n < steps; n++) {
             now += random.nextInt(10) == 0 ? random.nextInt(9_000_000) : random.nextInt(60_000);
             Village.Building any = v.buildings.get(random.nextInt(v.buildings.size()));
             int dice = random.nextInt(100);
             Action a;
-            if (n > 0 && log.get(n - 1).action.type.equals("train") && log.get(n - 1).code.equals("OK") && random.nextInt(3) == 0) {
-                now = log.get(n - 1).now + 1_000;
-                a = act("untrain", CONTENT.unit(log.get(n - 1).action.target) != null ? "barracks" : "waracademy", 0, 0, 0, 1 + random.nextInt(3));
+            Step last = log.isEmpty() ? null : log.get(log.size() - 1);
+            if (last != null && last.action.type.equals("train") && last.code.equals("OK") && random.nextInt(3) == 0) {
+                now = last.now + 1_000;
+                a = act("untrain", CONTENT.unit(last.action.target) != null ? "barracks" : "waracademy", 0, 0, 0, 1 + random.nextInt(3));
             } else if (v.things.stream().anyMatch(t -> !t.brings.isEmpty()) && random.nextInt(8) == 0) {
                 a = act("work", "", 0, v.things.stream().filter(t -> !t.brings.isEmpty()).findFirst().orElseThrow().id, 0, 1);
             } else if (RULES.achievements.waiting(v) > 0 && random.nextInt(9) == 0) {
@@ -1095,7 +1535,7 @@ public class VillageRulesTest {
             } else if (dice < 88) {
                 a = act("study", CONTENT.units.get(random.nextInt(CONTENT.units.size())).id, 0, 0, 0, 1);
             } else if (dice < 89) {
-                a = act(v.study != null && v.study.endsAt <= now ? "claimStudy" : "cancelStudy", "", 0, 0, 0, 1);
+                a = act(RULES.studied(v, now) ? "claimStudy" : "cancelStudy", v.secondStudy != null && random.nextBoolean() ? v.secondStudy.unit : "", 0, 0, 0, 1);
             } else if (dice < 91 && random.nextInt(4) == 0) {
                 a = random.nextInt(5) == 0 ? act("cancelLand", "", 0, v.clearings.isEmpty() ? 3 : v.clearings.get(0).plot, 0, 1) : act("fetch", "", 0, 0, 0, 1);
             } else if (dice < 91 && random.nextInt(2) == 0) {
@@ -1113,14 +1553,50 @@ public class VillageRulesTest {
             } else {
                 a = act("move", "", any.id, 8 + random.nextInt(38), 8 + random.nextInt(38), 1);
             }
-            Step s = new Step();
-            s.now = now;
-            s.action = a;
-            s.code = RULES.apply(v, a, now);
-            s.digest = Golden.fnv(v.digest());
+            if (numbers.nextInt(3) == 0) { // as a device has numbered it, which knows some things too few or too many
+                a.made = Math.max(0, v.nextId - numbers.nextInt(4) + numbers.nextInt(3));
+                a.more = numbers.nextInt(12) == 0 ? numbers.nextInt(12) : 0;
+            }
+            if (VillageRules.names(a) && a.building > 0 && !named.isEmpty() && numbers.nextInt(20) == 0) { // and it goes on with what it has made
+                a.building = -named.get(named.size() - 1 - numbers.nextInt(Math.min(6, named.size())));
+            }
+            if (a.type.equals("upgrade") && v.at(a.building) != null && CONTENT.building(v.at(a.building).type).is("wall") && errands.nextBoolean()) {
+                a.target = VillageRules.FOOD;
+            }
+            Step s = step(v, a, now);
             log.add(s);
+            if (a.type.equals("sail") && s.code.equals("OK") && errands.nextInt(3) > 0) { // the ship comes home for Crowns
+                log.add(step(v, act("finish", Haste.VOYAGE, a.x, 0, 0, 1), now));
+            }
+            Village.Building of = RULES.eventBuildings.standing(v);
+            if (of != null && RULES.eventBuildings.readyAt(of) <= now && errands.nextInt(6) == 0) { // whatever the building of an event has
+                log.add(step(v, act("collect", "", of.id, 0, 0, 1), now));
+            }
+            Village.Building tower = v.buildings.stream().filter(b -> b.type.equals("eiffeltower") && RULES.wonders.stands(v, b)).findFirst().orElse(null);
+            if (tower != null && RULES.wonders.treatyAt(v, CONTENT.building(tower.type)) <= now) { // peace, whenever it can be had
+                log.add(step(v, act("treaty", "", tower.id, 0, 0, 1), now));
+            }
+            if (a.type.equals("work") && s.code.equals("OK") && errands.nextInt(3) > 0) { // whoever has just set out is brought home for Crowns, or called back
+                int out = a.building == 0 ? a.x : a.building;
+                log.add(step(v, errands.nextBoolean() ? act("finish", Haste.ERRAND, out, 0, 0, 1) : act("cancelWork", "", out, 0, 0, 1), now));
+                if (a.building != 0) { // a tree would rest now
+                    log.add(step(v, act("finish", Haste.RIPENING, out, 0, 0, 1), now));
+                }
+            }
+            if (a.made > 0 && (s.code.equals("OK") && a.type.equals("place") || numbers.nextInt(400) == 0)) {
+                named.add(a.made + numbers.nextInt(a.more + 1));
+            }
         }
         return log;
+    }
+
+    private static Step step(Village v, Action a, long now) {
+        Step s = new Step();
+        s.now = now;
+        s.action = a;
+        s.code = RULES.apply(v, a, now);
+        s.digest = Golden.fnv(v.digest());
+        return s;
     }
 
     @Test
@@ -1128,7 +1604,7 @@ public class VillageRulesTest {
         File file = Golden.dir().resolve("rules.json").toFile();
         List<Run> runs = List.of(run(Village.create(CONTENT, T0), 11, 2500), run(Village.create(CONTENT, T0), 12, 2500),
                 run(Village.create(CONTENT, T0), 13, 2500), run(grown(), 14, 2500), run(developed(18), 15, 4000),
-                run(developed(9), 16, 4000), run(busy(7), 17, 4000), run(busy(18), 18, 4000), run(living(7), 19, 4000), run(living(13), 20, 4000),
+                run(developed(9), 16, 4000), run(busy(7), 17, 4000), run(busy(18), 18, 4000), run(living(7), 19, 4000), run(impatient(living(13)), 20, 4000),
                 run(young(), 21, 3000));
         if (Golden.WRITE) {
             Golden.JSON.writeValue(file, runs);
@@ -1147,11 +1623,16 @@ public class VillageRulesTest {
         }
         for (String type : List.of("place", "upgrade", "collect", "train", "untrain", "study", "cancelStudy", "claimStudy", "claim", "claimSides", "cancel", "move", "nation", "land", "fetch", "learn", "cancelLesson", "lead", "craft", "arrange", "display", "pick",
                 "unlock", "levelUp", "reroll", "sell", "extend", "museumChest", "invite", "fuse", "exchange", "welcome", "milestone", "seat", "dismiss", "forge", "wear", "raze", "sail", "unload", "nextOffer", "use", "trade", "form", "plan", "copyPlan",
-                "clearPlan", "usePlan", "goalChest", "achieve", "moreStrikes", "strikeChest", "boat", "detach", "appoint", "loadout", "direct",
-                "work", "toll", "bless", "buyGoods", "ship", "deposit", "withdraw", "finish", "speed", "desk", "treaty", "retrain")) {
+                "clearPlan", "usePlan", "goalChest", "achieve", "moreStrikes", "strikeChest", "boat", "detach", "appoint", "station", "loadout", "direct",
+                "work", "cancelWork", "toll", "bless", "buyGoods", "ship", "deposit", "withdraw", "finish", "speed", "desk", "treaty", "retrain")) {
             assertTrue(codes.contains(type + ":OK"), "never got through: " + type + " in " + codes);
         }
         assertTrue(runs.stream().anyMatch(r -> r.steps.stream().anyMatch(s -> s.code.equals("OK") && s.action.type.equals("train") && s.action.target.startsWith("h-"))), "nobody hired mercenaries");
+        for (String work : List.of("study+", "rest:alexander", Haste.ERRAND, Haste.RIPENING, Haste.VOYAGE)) {
+            assertTrue(runs.stream().anyMatch(r -> r.steps.stream().anyMatch(s -> s.code.equals("OK") && s.action.target.equals(work))), "nobody paid for " + work);
+        }
+        assertTrue(runs.stream().anyMatch(r -> r.steps.stream().anyMatch(s -> s.code.equals("OK") && s.action.type.equals("upgrade") && s.action.target.equals(VillageRules.FOOD))), "no wall was paid for in food");
+        assertTrue(runs.stream().anyMatch(r -> r.steps.stream().anyMatch(s -> s.code.equals("OK") && s.action.type.equals("treaty") && s.action.building > 0)), "the Eiffel Tower started no peace");
         Village lives = living(13);
         play(lives, 20, 4000);
         assertTrue(lives.stats.getOrDefault("fetched", 0L) > 5, "somebody fetched something from the buildings of an event");

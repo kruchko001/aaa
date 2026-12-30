@@ -9,12 +9,12 @@ using UnityEngine.UI;
 namespace Astra.Game
 {
     /// <summary>
-    /// Loadouts for attacks: three Detachments in each, with a Commander in front and up to three kinds of troops behind. They are drawn up side by side in
+    /// Loadouts for attacks: three Detachments in each, with a Commander or a General in front and up to three kinds of troops behind. They are drawn up side by side in
     /// the yard. The strip below shows who does not belong to any, or what can be done about the place that was tapped.
     /// </summary>
     internal sealed class Detachments
     {
-        /// <summary>The place of the Commander, and one that is still free. Every other one is called by its unit.</summary>
+        /// <summary>The place of whoever leads, and one that is still free. Every other one is called by its unit.</summary>
         private const string Leader = "leader", Free = "";
         /// <summary>From this age on the yard is made of concrete.</summary>
         private const int Concrete = 9;
@@ -89,6 +89,9 @@ namespace Astra.Game
 
         private Pic Look(string unit) => Nations.UnitPicture(Village.nation, unit, Village.UnitLevel(unit));
 
+        /// <summary>The level of a Commander or a General, 0 for anybody else.</summary>
+        private int Level(string leader) => Village.commanders.TryGetValue(leader, out int level) ? level : Village.generals.TryGetValue(leader, out Village.General g) ? g.level : 0;
+
         private void Tap(int number, string what)
         {
             tapped = tapped == (number, what) ? null : (number, what); // once more, and it is let go
@@ -108,21 +111,26 @@ namespace Astra.Game
             Kit.Part(panel, "squad-rim").color = rim;
             Kit.Pin(Kit.Whole(panel, Shield(number)), 1, 1, -6, 2, 100, 106);
 
-            bool led = Village.commanders.TryGetValue(d.leader, out int level);
+            int level = Level(d.leader);
+            bool led = level > 0;
             RectTransform cell = Kit.Pin(Kit.Box(panel, "Leader"), 0.5f, 1, 0, -18, 112, 142);
             Key front = Place(cell, number, Leader, led ? Icons.Of("unit/" + d.leader) : null, "leader " + (char)('A' + number));
             if (!led) Kit.Fill(Kit.Whole(front.Face, Icons.Of("sign/l-leadership")), 18, 18, 18, 18).GetComponentInChildren<RawImage>().color = new Color(1, 0.93f, 0.35f, 0.4f);
             Text name = Kit.Pin(Kit.OneLine(Kit.Over(panel, led ? Content.Unit(d.leader).name : Texts.Get("detachment.nobody"), 19, TextAnchor.UpperCenter, led ? Kit.Ink : Kit.Dim)), 0.5f, 1, 0, -164, panel.rect.width - 24, 26);
             name.fontStyle = FontStyle.Bold;
-            if (led) Kit.Pin(Kit.OneLine(Kit.Over(panel, Texts.Get("level", level), 16, TextAnchor.UpperCenter, Kit.Gold)), 0.5f, 1, 0, -189, panel.rect.width - 24, 22);
+            bool stays = led && Village.generals.ContainsKey(d.leader) && !Client.Rules.growth.Riders(Village).Contains(d.leader); // then nobody leads it in a battle
+            if (led) Kit.Pin(Kit.OneLine(Kit.Over(panel, stays ? Texts.Get("detachment.stays") : Texts.Get("level", level), 16, TextAnchor.UpperCenter, stays ? Kit.Bad : Kit.Gold)), 0.5f, 1, 0, -189, panel.rect.width - 24, 22);
 
-            float wide = Mathf.Min(92, (panel.rect.width - 24) / Def.kinds - 6), space = 0;
+            float wide = Mathf.Min(92, (panel.rect.width - 24) / Def.kinds - 6);
+            int space = 0, most = Command.RoomOf(Village), room = most;
             RectTransform row = Kit.Pin(Kit.Row(panel, 6, TextAnchor.LowerCenter), 0.5f, 0, 0, 42, panel.rect.width - 16, wide * 1.28f);
             foreach (KeyValuePair<string, int> e in d.troops)
             {
-                int there = (int)Math.Min(e.Value, Math.Max(0, Village.InStock(e.Key) - sent.Or(e.Key, 0)));
+                int each = Client.Rules.SpaceOf(Village, e.Key);
+                int there = (int)Math.Min(Math.Min(e.Value, Command.Fitting(Village, e.Key, room)), Math.Max(0, Village.InStock(e.Key) - sent.Or(e.Key, 0)));
                 sent[e.Key] = sent.Or(e.Key, 0) + there;
-                space += e.Value * app.Client.Rules.SpaceOf(Village, e.Key);
+                room -= there * each;
+                space += e.Value * each;
                 Key card = Place(Kit.Size(Kit.Box(row, "Troops"), wide, wide * 1.28f), number, e.Key, Look(e.Key), e.Key + " " + (char)('A' + number));
                 Number(card, there < e.Value ? there + "/" + e.Value : e.Value.ToString(), there < e.Value ? Kit.Bad : Kit.Ink);
             }
@@ -132,7 +140,7 @@ namespace Astra.Game
                 if (i == d.troops.Count) Kit.Fill(Kit.Whole(Place(cell, number, Free, null, "add " + (char)('A' + number)).Face, Icons.Part("add")), 20, 20, 20, 20);
                 else Kit.Panel(cell, Kit.Night, false);
             }
-            Text foot = Kit.Pin(Kit.OneLine(Kit.Over(panel, Texts.Get("detachment.space", space), 17, TextAnchor.LowerCenter, Kit.Gold)), 0.5f, 0, 0, 14, panel.rect.width - 24, 24);
+            Text foot = Kit.Pin(Kit.OneLine(Kit.Over(panel, Texts.Get("detachment.space", space, most), 17, TextAnchor.LowerCenter, space > most ? Kit.Bad : Kit.Gold)), 0.5f, 0, 0, 14, panel.rect.width - 24, 24);
             foot.fontStyle = FontStyle.Bold;
         }
 
@@ -175,11 +183,16 @@ namespace Astra.Game
 
         // ---------------------------------------------------------------- the strip below: what it shows, and its title
 
-        /// <summary>Nothing is tapped: whoever marches with the army by itself.</summary>
+        /// <summary>Nothing is tapped: whoever marches with the army by itself, first every Commander and General who leads none of them.</summary>
         private string Left(RectTransform strip, Bag sent)
         {
             RectTransform row = null;
             long all = 0;
+            foreach (string id in Village.commanders.Keys.Concat(Client.Rules.growth.Riders(Village)).Where(id => !Enumerable.Range(0, Def.each).Any(n => Drawn(n).leader == id)))
+            {
+                all++;
+                Card(row ??= Kit.Strip(strip), Icons.Of("unit/" + id), Level(id).ToString(), Content.Unit(id).name, null);
+            }
             foreach (Content.UnitDef u in Content.units.Where(u => u.trainable))
             {
                 long left = Village.InStock(u.id) - sent.Or(u.id, 0);
@@ -194,25 +207,25 @@ namespace Astra.Game
         /// <summary>Who can lead it.</summary>
         private string Leaders(RectTransform strip, int number)
         {
-            if (Village.commanders.Count == 0) Say(strip, Texts.Get("detachment.appoint.how") + "\n" + Texts.Get("detachment.commanders"));
+            if (Village.commanders.Count + Village.generals.Count == 0) Say(strip, Texts.Get("detachment.appoint.how") + "\n" + Texts.Get("detachment.commanders"));
             else
             {
                 RectTransform row = Kit.Strip(strip);
                 void Add(string id, Pic look, string number_, string name) => Card(row, look, number_, name, () => app.Try(new PlayerAction { type = "appoint", building = At(number), target = id }, () => tapped = null)).name = "Button appoint " + id;
-                foreach (KeyValuePair<string, int> c in Village.commanders) Add(c.Key, Icons.Of("unit/" + c.Key), c.Value.ToString(), Content.Unit(c.Key).name);
+                foreach (string id in Village.commanders.Keys.Concat(Village.generals.Keys)) Add(id, Icons.Of("unit/" + id), Level(id).ToString(), Content.Unit(id).name);
                 if (Drawn(number).leader.Length > 0) Add("", Icons.Of("sign/cancel"), "", Texts.Get("detachment.nobody"));
             }
-            return Texts.About(Name(number), Texts.Get("commander"));
+            return Texts.About(Name(number), Texts.Get("detachment.leader"));
         }
 
-        /// <summary>Every kind of troops that is not in it yet, first those of which there are some.</summary>
+        /// <summary>Every kind of troops on the ground that is not in it yet, first those of which there are some.</summary>
         private string Fresh(RectTransform strip, int number)
         {
             RectTransform row = Kit.Strip(strip);
-            foreach (Content.UnitDef u in Content.units.Where(u => u.trainable && Client.Rules.Knows(Village, u) && !Troops(number).ContainsKey(u.id)).OrderBy(u => Village.InStock(u.id) > 0 ? 0 : 1))
+            foreach (Content.UnitDef u in Content.units.Where(u => u.trainable && u.facility != "airstrip" && Client.Rules.Knows(Village, u) && !Troops(number).ContainsKey(u.id)).OrderBy(u => Village.InStock(u.id) > 0 ? 0 : 1))
             {
                 string id = u.id;
-                int most = Command.MostOf(Village, u), have = Village.InStock(id);
+                int most = Command.MostOf(Village, At(number), u), have = Village.InStock(id);
                 Key k = Card(row, Look(id), have.ToString(), app.TownWindows.NameOf(id), () => Want(number, id, Mathf.Clamp(have, 1, most), () => tapped = (number, id)));
                 k.name = "Button choose " + id;
                 k.interactable = most > 0;
@@ -223,13 +236,13 @@ namespace Astra.Game
         /// <summary>How many of this kind belong to it.</summary>
         private string Few(RectTransform strip, int number, string unit, Bag sent)
         {
-            int wanted = Troops(number)[unit], most = Command.MostOf(Village, Content.Unit(unit)), have = Village.InStock(unit);
+            int wanted = Troops(number)[unit], most = Command.MostOf(Village, At(number), Content.Unit(unit)), have = Village.InStock(unit);
             RectTransform row = Kit.Row(strip, 8);
             RectTransform words = TownWindows.Words(row, app.TownWindows.NameOf(unit), Texts.Get("detachment.most", have, most));
             if (sent.Or(unit, 0) < Enumerable.Range(0, Def.each).Sum(n => Troops(n).TryGetValue(unit, out int n2) ? n2 : 0)) Kit.Label(words, Texts.Get("detachment.short"), 16, TextAnchor.MiddleLeft, Kit.Bad);
             foreach (int more in new[] { -5, -1, 1, 5 })
             {
-                Key b = Kit.Size(Kit.Button(row, more > 0 ? "+" + more : more.ToString(), () => Want(number, unit, Mathf.Clamp(wanted + more, 1, most)), more > 0 ? Kit.Go : Kit.Plain, null, 24), 78, 64);
+                Key b = Kit.Size(Kit.Button(row, more > 0 ? "+" + more : more.ToString(), () => Want(number, unit, Mathf.Clamp(wanted + more, 1, Math.Max(1, most))), more > 0 ? Kit.Go : Kit.Plain, null, 24), 78, 64);
                 b.interactable = more < 0 ? wanted > 1 : wanted < most;
             }
             Kit.Size(Kit.Button(row, Texts.Get("detachment.remove"), () => Want(number, unit, 0), Kit.Warn, null, 19), 150, 64);

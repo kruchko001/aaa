@@ -209,14 +209,14 @@ namespace Astra.Rules
             if (Missing(v, a.target).Count > 0) {
                 return VillageRules.INCOMPLETE;
             }
-            rules.land.Book(v, now);
-            foreach (Village.Building b in v.buildings) {
-                int spot = v.plans.Get(a.target)[b.id];
-                b.x = TileX(spot);
-                b.y = TileY(spot);
-                b.turn = TurnAt(spot);
-            }
-            rules.land.MakeRoom(v);
+            rules.Moving(v, now, () => {
+                foreach (Village.Building b in v.buildings) {
+                    int spot = v.plans.Get(a.target)[b.id];
+                    b.x = TileX(spot);
+                    b.y = TileY(spot);
+                    b.turn = TurnAt(spot);
+                }
+            });
             return VillageRules.OK;
         }
 

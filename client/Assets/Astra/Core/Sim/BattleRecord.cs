@@ -8,7 +8,7 @@ namespace Astra.Sim
     /// nothing else: no live content, no live village, no clock (research C10 rule 6).</summary>
     public sealed class BattleRecord {
         /// <summary>Raise when any simulation rule changes. Records of a version that is not known are refused, never guessed at: raise the protocol too.</summary>
-        public const int SIM_VERSION = 10;
+        public const int SIM_VERSION = 11;
         /// <summary>Whoever walks stays on the way that was found, even if a wall falls somewhere else. Before, everybody looked for a new one.</summary>
         public const int KEEPS_WAY = 6;
         /// <summary>From this version on a general counts as returned only who never came onto the field.</summary>
@@ -17,6 +17,8 @@ namespace Astra.Sim
         public const int DOCUMENTED = 9;
         /// <summary>From this version on gunners get out of a carrier with every wave, and archers come with a wave only if there is one.</summary>
         public const int ACCOMPANIED = 10;
+        /// <summary>From this version on whoever is there takes part: guards come out where there is a way for them, planes are repaired while they wait, and given ones do what others do who were given.</summary>
+        public const int TAKING_PART = 11;
         /// <summary>Records from this version on are still played as they were.</summary>
         public const int OLDEST = 5;
 
@@ -55,6 +57,8 @@ namespace Astra.Sim
         /// <summary>Steps between two rallies, and how many percent faster everybody goes there.</summary>
         public int rallyPause;
         public int rallySpeed;
+        /// <summary>Since version 11: the same pause for the rally of each detachment, which calls nobody else. The first is that of detachment 1.</summary>
+        public int[] rallyPauses = new int[0];
         /// <summary>For so many steps they are faster; 0 as long as they are on the way.</summary>
         public int rallyFor;
         /// <summary>So many steps it still counts as called after it has arrived.</summary>
@@ -88,13 +92,16 @@ namespace Astra.Sim
         public TacticSlot towerCast;
         public TacticSlot decoyCast;
         public TacticSlot landingCast;
-        /// <summary>Troops of coalitions that help the defender: they come from the edge of the map, one after the other, as soon as one of the attackers stands on the ground.</summary>
+        /// <summary>Troops of coalitions that help the defender: they come from the edge of the map, one after the other, as soon as one of the attackers stands on the ground. Since version 11
+        /// helicopters count as well, and Paratroopers do not.</summary>
         public List<GuardGroup> rescuers = new();
         /// <summary>The land that belongs to the town, as numbers of plots, and how many tiles one of them is wide: elsewhere every step costs twice as much. Empty: everything is alike.</summary>
         public int[] land = new int[0];
         public int plot;
         /// <summary>So many tiles around it belong to nobody.</summary>
         public int margin;
+        /// <summary>The plots that nobody can ever clear.</summary>
+        public int[] woods = new int[0];
         /// <summary>Nobody looks at the clock: the town is in its first age. The battle still ends after maxTicks, so that none lasts for ever.</summary>
         public bool untimed;
         /// <summary>The first wall that falls calls out everybody in the buildings within that range.</summary>
@@ -109,12 +116,18 @@ namespace Astra.Sim
             public int id;
             public string type = "";
             public int level;
-            /// <summary>It is being upgraded. Only for the pictures: that it does not shoot is in the values already.</summary>
+            /// <summary>It is being upgraded. Only for the pictures: that it does not shoot and that nobody comes out is in the values already.</summary>
             public bool busy;
+            /// <summary>It is put up for the first time. Only for the pictures as well: its level is 1 then.</summary>
+            public bool begun;
             /// <summary>core, defence, storage, wall, trap or other.</summary>
             public string kind = "other";
             /// <summary>What it is for whoever hits some things harder than others: one bit for each word in Content.traits.</summary>
             public int traits;
+            /// <summary>Since version 11: it has to fall, with all others that do, before an army comes home. Before, that was asked of the kind "defence" alone.</summary>
+            public bool defends;
+            /// <summary>Since version 11: nobody aims at it, nothing hurts it, and it does not count when somebody asks how much of the town has fallen. It is in the way like any other building, until the end.</summary>
+            public bool spared;
             /// <summary>Tactics do little to it.</summary>
             public bool resists;
             public int x;
@@ -155,10 +168,14 @@ namespace Astra.Sim
             public int guardMost;
             /// <summary>So many more come out in the first wave, if there may be so many at once.</summary>
             public int guardFirstMore;
+            /// <summary>Since version 11: whoever has not come out of it yet does when it falls. Generals always do.</summary>
+            public bool empties;
             /// <summary>It counts as a tower: something of the attacker may go off where it falls.</summary>
             public bool tower;
-            /// <summary>What it can hit: all, ground or air.</summary>
+            /// <summary>What it can hit: all, ground or air. Since version 11 helicopters are neither of the two, and there are ground+hover and air+hover.</summary>
             public string aims = "all";
+            /// <summary>Since version 11: no hit of a plane slows down its work.</summary>
+            public bool firm;
             /// <summary>A wall that opens for the town's own people.</summary>
             public bool opens;
             /// <summary>Attackers are so many percent slower where a trap has sprung, for so many steps, and over the rubble of a wall.</summary>
@@ -184,14 +201,28 @@ namespace Astra.Sim
             public int coverPlanes;
             /// <summary>Ten-thousandths of its hitpoints come back each time.</summary>
             public int mends;
-            /// <summary>Percent more against whoever is at least three tiles away.</summary>
+            /// <summary>Percent more against whoever is at least three tiles away. Since version 11 the time between two shots at somebody there; 0 if it is as ever.</summary>
             public int farRate;
             public int farDamage;
+            public int farPeriod;
+            /// <summary>Since version 11: the damage without any percent in it, and what those are, in tenths. Whatever a battle adds or takes off belongs to the same sum. 0 if there are none.</summary>
+            public int bare;
+            public int grown;
+            /// <summary>Since version 11: so many percent more against whoever is at least so far away, beside the others.</summary>
+            public int longDamage;
+            public int longReach;
+            /// <summary>Since version 11, pairs: a trait, and by how many tenths of a percent its blows hurt whoever has it more, whatever else makes them stronger.</summary>
+            public int[] harder = new int[0];
+            /// <summary>Since version 11: whoever a shot of a defense hits is so many percent slower for so many steps.</summary>
+            public int slows;
+            public int slowsFor;
             /// <summary>Who comes out when it has fallen.</summary>
             public List<GuardGroup> avengers = new();
             /// <summary>Who comes with every wave of its guards, and who with the first one only: indexes into unitStats, and how many.</summary>
             public int waveStat = -1;
             public int waveCount;
+            /// <summary>Since version 11: so many more of those who come with every wave do with every second one.</summary>
+            public int evenCount;
             public int firstStat = -1;
             public int firstCount;
             /// <summary>Once in so many steps a shot counts so many percent more.</summary>
@@ -217,7 +248,7 @@ namespace Astra.Sim
             /// <summary>Index into unitStats.</summary>
             public int stat;
             public int count;
-            /// <summary>Empty for the building's own; otherwise general, commander or donated.</summary>
+            /// <summary>Empty for the building's own; otherwise general, retinue for whoever comes along with one, commander or donated.</summary>
             public string role = "";
             /// <summary>From version 9 on, for a group that comes once: how near an attacker has to be, the time from then until the first one, and from one to the next. 0 for all at once.</summary>
             public int reach;
@@ -225,6 +256,14 @@ namespace Astra.Sim
             public int every;
             /// <summary>They come out with whoever is in front of them in the line, and take nobody's place.</summary>
             public bool along;
+            /// <summary>Since version 11: their time begins when those have come out who are so many places in front of them in the line, and nobody has to be near any more. 0 for nobody.</summary>
+            public int follows;
+            /// <summary>Since version 11: they stand beside the building as soon as the battle begins.</summary>
+            public bool ready;
+            /// <summary>Since version 11: for whom they come out, if that is not whom the building can hit.</summary>
+            public string aims = "";
+            /// <summary>Only for the pictures: whose clothes they wear, if it is not the nation of the town.</summary>
+            public string nation = "";
         }
 
         public sealed class UnitStat {
@@ -257,26 +296,57 @@ namespace Astra.Sim
             public string aims = "all";
             /// <summary>Gets over walls and through gates without breaking them.</summary>
             public bool sneaks;
+            /// <summary>Since version 11: two tiles wide or more, so that the edges of houses are in its way.</summary>
+            public bool wide;
             /// <summary>Nothing slows it.</summary>
             public bool steady;
-            /// <summary>Nobody can make it change sides.</summary>
+            /// <summary>Nobody can make it change sides. Since version 11 for some that is so only for so many steps after they have come.</summary>
             public bool loyal;
+            public int loyalFor;
             /// <summary>Who it is, as far as directives ask: from the Factory, on horses or wheels, a general.</summary>
             public bool factory;
             /// <summary>Slow to run: a rush makes them faster by less.</summary>
             public bool heavy;
             public bool mounted;
             public bool general;
-            /// <summary>Percent less from the blows of troops, and from those of buildings.</summary>
+            /// <summary>Percent less from the blows of troops, and from those of buildings: since version 11 only of defenses, and neither the Town Center nor a trap is one.</summary>
             public int coverUnits;
             public int coverGuns;
-            /// <summary>Buildings it hits take so many percent more for a while.</summary>
+            /// <summary>Since version 11: a defender on a horse or in a Heavy Tank, and by how many percent less the blows of those hurt, whatever else covers against them.</summary>
+            public bool rides;
+            public int sparedRiders;
+            /// <summary>Buildings it hits take so many percent more for a while. Since version 11 so many tenths of a percent come on top, and it multiplies whatever hits them.</summary>
             public int marks;
+            public int markTenths;
+            /// <summary>Since version 11: see StructureStat.</summary>
+            public int bare;
+            public int grown;
+            /// <summary>Since version 11: the same for the time between two blows: without any percent in it, and by how many tenths of a percent it is less.</summary>
+            public int beat;
+            public int quicker;
+            /// <summary>Since version 11: what it has for buildings instead of its usual weapon, and what it fires beside that one; null for nothing.</summary>
+            public WeaponStat rockets;
+            public WeaponStat cannon;
+            /// <summary>Since version 11, pairs: a trait of a building, and by how many percent less its shots hurt, whatever else covers against them.</summary>
+            public int[] spared = new int[0];
+            /// <summary>Since version 11: the same against troops on the ground.</summary>
+            public int sparedGround;
+            /// <summary>Since version 11: what a general who defends does for himself and everybody around him, the first time so many steps after he has come; null for nothing.</summary>
+            public TacticSlot art;
+            /// <summary>Since version 11, for whoever rams: a blow on a wall is worth so much, 0 for what any other is worth; the first one of all is felt so far around it, by everybody and everything or only by walls.</summary>
+            public int charge;
+            public int chargeReach;
+            public bool chargeAll;
             /// <summary>Whom it carries, as an index into unitStats, and how many; -1 for nobody.</summary>
             public int cargo = -1;
             public int cargoCount;
             /// <summary>A plane that drops them and flies home.</summary>
             public bool leaves;
+            /// <summary>Since version 11: it comes in from the edge, and once it is where it was sent it heals. Others of the army, of so much room altogether, can get down from it, so far away from it at most.</summary>
+            public int brings;
+            public int drops;
+            /// <summary>Since version 11: a general or a commander, for whom there is no room in it.</summary>
+            public bool leads;
             /// <summary>They stay inside until it is destroyed.</summary>
             public bool stays;
             /// <summary>Lets others out again and again: who, how many at once, how many of them there can be at the same time, steps until the first, and hundredths of a step between two.</summary>
@@ -312,8 +382,54 @@ namespace Astra.Sim
             public int bombs;
             public int runs;
             public int strafe;
+            /// <summary>From here on: since version 11. A helicopter: it flies, but is no plane.</summary>
+            public bool hovers;
+            /// <summary>It brings out nobody but Generals.</summary>
+            public bool unheard;
+            /// <summary>So many steps after a strike has begun its shot leaves: only for the pictures, for flight says when it is felt. The gun that it carries for defenders has a flight of its own.</summary>
+            public int fires;
+            public int gunFlight;
+            /// <summary>What it fires comes down where somebody stood, whether anybody is still there or not.</summary>
+            public bool bombards;
+            /// <summary>Its blows go to everybody near enough, up to an eighth of a circle to each side of whom they are meant for.</summary>
+            public bool cone;
+            /// <summary>Whoever it hits does so many percent less damage and is so many percent slower, for so many steps.</summary>
+            public int pinDamage;
+            public int pinSpeed;
+            public int pinFor;
+            /// <summary>For so many steps after it has come nobody can do that to it.</summary>
+            public int firm;
+            /// <summary>A building that it has hit works at half its pace for so many steps.</summary>
+            public int stallFor;
+            /// <summary>No shell of a building throws it back.</summary>
+            public bool rooted;
+            /// <summary>What it lobs at somebody who stands nearer than this comes down so far behind him.</summary>
+            public int minRange;
+            /// <summary>A plane that strikes a strip of ground before it instead of one place: how far that goes on from where it begins.</summary>
+            public int strip;
+            /// <summary>So many rockets leave one after the other with every blow, and so many thousandths of a tile the pattern is wide in which they come down; 0 for one shot.</summary>
+            public int volley;
+            public int volleyWide;
+            /// <summary>Every building that is no wall feels each of its shells twice.</summary>
+            public bool twice;
+            /// <summary>So far from the middle of its target a plane begins to drop its bombs.</summary>
+            public int bombsFrom;
+            /// <summary>It comes from the edge of the map for one foe, fires one missile at him and is gone. Nobody can hit it, and it is the only one that can hit a drone.</summary>
+            public bool intercepts;
             /// <summary>Null for whoever carries no munition that does more than make strong.</summary>
             public ExtraStat extra;
+        }
+
+        /// <summary>A second weapon, with damage and period as they are without any percent: whatever makes its owner stronger and quicker counts for it as well.</summary>
+        public sealed class WeaponStat {
+            /// <summary>Whose shots it looks like.</summary>
+            public string type = "";
+            public int damage;
+            public int period;
+            public int range;
+            public int flight;
+            public int splash;
+            public int[] against = new int[0];
         }
 
         /// <summary>What munitions make of somebody beside plain values: in percent if nothing else is said. Zero changes nothing.</summary>
@@ -323,6 +439,8 @@ namespace Astra.Sim
             public int breath;
             /// <summary>Ten-thousandths of the hitpoints that come back each time while he stands still.</summary>
             public int mends;
+            /// <summary>Since version 11: the same for a plane, for as long as it waits to be sent again.</summary>
+            public int homeMends;
             /// <summary>Less from every blow; from troops on the ground, and from planes; while he moves, and while he stands; from traps, S.A.M. Batteries, Air Defenses and towers.</summary>
             public int cover;
             public int coverGround;
@@ -356,18 +474,28 @@ namespace Astra.Sim
             public int farDamage;
             public int hunts;
             public int breach;
+            /// <summary>Since version 11: every blow counts so many percent more, whatever else makes it stronger; and more against whoever is at least so far away.</summary>
+            public int harder;
+            public int longDamage;
+            public int longReach;
+            /// <summary>Since version 11: when he falls, everybody on the other side so near takes so much.</summary>
+            public int blast;
+            public int blastReach;
             /// <summary>Who gets out with the others, as an index into unitStats, and how many.</summary>
             public int escort;
             public int escortCount;
-            /// <summary>Once, as soon as less than half of the hitpoints are left, and for so many steps: what comes back during them, more damage, and more strikes.</summary>
+            /// <summary>Once, as soon as less than half of the hitpoints are left, and for so many steps: what comes back during them, more damage (since version 11: only
+            /// against what he strikes best, so many percent of his usual blow), and more strikes.</summary>
             public int lastMends;
             public int lastDamage;
             public int lastRate;
             public int lastFor;
-            /// <summary>What comes back after a rally has called him, during so many steps, and how much farther he strikes then, in thousandths of a tile.</summary>
+            /// <summary>What comes back after a rally has called him, during so many steps, and how much farther he strikes then, in thousandths of a tile. Since version 11: a rally of his own detachment.</summary>
             public int rallyMends;
             public int rallyMendsFor;
             public int ralliedTiles;
+            /// <summary>Since version 11: more damage after such a rally.</summary>
+            public int apartDamage;
             /// <summary>With every star that is won: more damage until the end, what comes back at once, more speed for so many steps, and who comes, as an index into unitStats.</summary>
             public int starDamage;
             public int starMends;
@@ -405,6 +533,8 @@ namespace Astra.Sim
             public bool guest;
             /// <summary>Who sent them, for those who stay behind and come home again.</summary>
             public string from = "";
+            /// <summary>Whose clothes a guest wears; empty if they are those of the attacker.</summary>
+            public string nation = "";
             /// <summary>1, 2 or 3 for troops that come together, with one order; 0 for all others.</summary>
             public int detachment;
         }
@@ -424,15 +554,15 @@ namespace Astra.Sim
             public int other;
             /// <summary>How much faster those are who are slow to run.</summary>
             public int low;
-            /// <summary>The same for those who hear a rally better than others, and how many percent more often everybody strikes.</summary>
+            /// <summary>The same for those who hear a rally better than others, and how many percent more often everybody strikes; since version 11 what is left of the time between two blows, 0 for all of it.</summary>
             public int ultra;
             public int rate;
-            /// <summary>Troops only: who else comes, as an index into unitStats, and how many.</summary>
+            /// <summary>Troops only: who else comes, as an index into unitStats, and how many. Or who joins the general who does this.</summary>
             public int also = -1;
             public int alsoCount;
             /// <summary>The other groups of an army that has more than one.</summary>
             public List<CrewStat> crew = new();
-            /// <summary>Of the time between two blows so many percent are left for whoever has changed sides.</summary>
+            /// <summary>Of the time between two blows so many percent are left for whoever has changed sides; since version 11 it is so many percent longer.</summary>
             public int pace;
             /// <summary>How many steps shelter, a rush or the troops it calls last; 0 for ever.</summary>
             public int lasts;
@@ -445,6 +575,12 @@ namespace Astra.Sim
             public int later;
             public int danger;
             public int draws;
+            /// <summary>Since version 11: it cannot be used before so many steps of the battle have gone by.</summary>
+            public int waits;
+            /// <summary>Since version 11: only the general at this place of the army can do it, around himself and while he is on the field; -1 for everybody else's tactics. It does not get used up
+            /// if he can do it again, so many steps later; 0 for never.</summary>
+            public int by = -1;
+            public int again;
             public int resisted;
             public int pulses;
             public int every;
@@ -474,6 +610,8 @@ namespace Astra.Sim
             public int fromY;
             public int toX;
             public int toY;
+            /// <summary>Since version 11, and only for the attacker's: nothing else can bring it down. Without any it falls as soon as a radar hears it.</summary>
+            public int hp;
             /// <summary>They take turns for as long as it is up.</summary>
             public List<DirectiveStat> directives = new();
         }

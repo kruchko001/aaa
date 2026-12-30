@@ -18,7 +18,7 @@ namespace Astra.Game
         private const float WindowPoints = 100 * 1536f / 720;
         private static readonly Dictionary<int, (int, Sprite)[]> strips = new();
         /// <summary>Half a tile on the screen, in the pack's pictures.</summary>
-        private const float HalfTile = 56;
+        public const float HalfTile = 56;
         private static Material plain, dyed;
         private static readonly HashSet<Texture2D> world = new();
         private static Texture2D blank;
@@ -81,6 +81,18 @@ namespace Astra.Game
         {
             if (Book.Of(Book.Shown(role), level) is not { } look) return;
             foreach (int i in Book.Sheets(look))
+                if (sheets[i] == null) Store.Ahead(Book.bundles[i], Book.File(i));
+        }
+
+        /// <summary>The same for a few movements of a figure.</summary>
+        public static void Ahead(string role, int level, string[] moves)
+        {
+            if (Book.Of(Book.Shown(role), level)?.clips is not { } clips) return;
+            HashSet<int> on = new();
+            foreach (string move in moves)
+                if (clips.TryGetValue(move, out ArtBook.Clip clip))
+                    foreach (int frame in clip.frames) on.Add((int)Book.frames[frame][0]);
+            foreach (int i in on)
                 if (sheets[i] == null) Store.Ahead(Book.bundles[i], Book.File(i));
         }
 

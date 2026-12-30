@@ -48,6 +48,8 @@ namespace Astra.Rules
     {
         /// <summary>Only for numbers that are there.</summary>
         public int Get(int key) => this[key];
+
+        public int Or(int key, int other) => TryGetValue(key, out int v) ? v : other;
     }
 
     /// <summary>Names, always walked in the same (ordinal) order.</summary>

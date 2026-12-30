@@ -54,6 +54,7 @@ class Bell {
 
     private final JdbcClient db;
     private final Around around;
+    private final Onward clock;
     private final String name = Slim.sum(Accounts.newSecret().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
     private final Map<Long, Ear> ears = new ConcurrentHashMap<>();
     private final LinkedBlockingQueue<Struck> struck = new LinkedBlockingQueue<>();
@@ -65,9 +66,10 @@ class Bell {
     private long heard = -1;
     private final TreeMap<Long, Long> lately = new TreeMap<>();
 
-    Bell(JdbcClient db, Around around) {
+    Bell(JdbcClient db, Around around, Onward clock) {
         this.db = db;
         this.around = around;
+        this.clock = clock;
         ringer.start();
     }
 
@@ -218,7 +220,7 @@ class Bell {
         }
     }
 
-    /** Says that this server is there, and finds out whether others are. */
+    /** Says that this server is there and how late it is here, and finds out whether others are there and whether it is later with them. */
     @Scheduled(fixedDelay = 5_000)
     void meet() {
         try {
@@ -229,7 +231,8 @@ class Bell {
     }
 
     private boolean met() {
-        db.sql("INSERT INTO server_here (name, at) VALUES (?, " + NOW + ") ON DUPLICATE KEY UPDATE at = VALUES(at)").param(name).update();
+        db.sql("INSERT INTO server_here (name, at, clock) VALUES (?, " + NOW + ", ?) ON DUPLICATE KEY UPDATE at = VALUES(at), clock = VALUES(clock)").params(name, clock.millis()).update();
+        clock.notBefore(db.sql("SELECT MAX(clock) FROM server_here").query(Long.class).single());
         boolean now = db.sql("SELECT COUNT(*) FROM server_here WHERE name <> ? AND at > " + NOW + " - " + GONE_MS).param(name).query(Integer.class).single() > 0;
         if (now) {
             db.sql("DELETE FROM ring WHERE at < " + NOW + " - " + KEEP_MS + " LIMIT 5000").update();

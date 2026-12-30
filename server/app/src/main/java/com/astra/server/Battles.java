@@ -67,6 +67,11 @@ public class Battles {
     static final String FRIENDLY = "friendly";
     /** A battle that begins by itself when the time to look around is over: the word of it may take so long to arrive. */
     private static final long START_SLACK_MS = 10_000;
+    /** So many searches of an account are remembered. */
+    private static final int SEARCHED = 8;
+    private static final long REMEMBERED_BYTES = 4L << 20;
+    /** Remembered beside them: with its number after this, an offer that took the place of one nobody saw. */
+    private static final String REPLACES = "+";
 
     /** {@code host} is whose town a copy was made of, {@code behind} by how much an order has come after its step at most. */
     private record Row(long id, long attacker, Long defender, String kind, String source, String opponent, String state,
@@ -95,6 +100,8 @@ public class Battles {
     private final AstraServer.Settings settings;
     private final TransactionTemplate together;
     private final Numbers numbers;
+    /** The ids of the last searches that were answered. */
+    private final Memory<List<String>> searched = new Memory<>(REMEMBERED_BYTES, ids -> 100 + 60 * ids.size());
 
     Battles(JdbcClient db, Json json, Towns towns, Matchmaker matchmaker, Wars wars, Live live, Seasons seasons, VillageRules rules,
             RecordBuilder records, Raids raids, Neighbours neighbours, Content content, Watch watch, Clock clock, AstraServer.Settings settings,
@@ -120,10 +127,13 @@ public class Battles {
 
     // ------------------------------------------------------------------ offer
 
-    /** The same request id returns the same offer, so a lost reply costs nothing twice. */
+    /**
+     * The same request id returns the same offer, so a lost reply costs nothing twice. If the player has searched on since then, it is a copy that was stuck on the line: nobody waits for
+     * its answer, and it neither costs anything nor takes away what is on the screen now.
+     */
     @Transactional
     public Api.Offer offer(long account, Api.BattleRequest request) {
-        if (request.requestId() == null || request.requestId().isEmpty() || request.requestId().length() > 36) {
+        if (!Towns.named(request.requestId())) {
             throw ApiException.badRequest();
         }
         Towns.Held me = towns.lock(account);
@@ -131,18 +141,31 @@ public class Battles {
         if (earlier != null) {
             return offerOf(me, earlier);
         }
+        List<String> before = searched.get(account);
+        if (before != null && before.contains(request.requestId())) {
+            throw ApiException.conflict("OFFER_LAPSED");
+        }
+        List<String> known = new ArrayList<>(before == null ? List.of() : before.subList(Math.max(0, before.size() - SEARCHED + 1), before.size()));
+        known.add(request.requestId());
+        searched.putAfterwards(account, known);
         long now = clock.millis();
-        Row before = request.after() > 0 ? one("id = ? AND attacker_id = ? AND state = 'offered'", false, request.after(), account) : null;
+        Row shown = request.after() > 0 ? one("id = ? AND attacker_id = ? AND state = 'offered'", false, request.after(), account) : null;
+        // the answer took so long that the time to look around was over: another one for the same fee, but only once, or looking around would cost nothing
+        boolean paid = request.unseen() > 0 && !known.contains(REPLACES + request.unseen())
+                && is("id = ? AND attacker_id = ? AND state = 'offered' AND deadline <= ? AND (kind = 'barbarian' OR kind = 'raid' AND source = '')", request.unseen(), account, now);
         lookElsewhere(account, now);
-        Api.Offer next = nextOffer(me, request, now);
-        if (before == null || before.outdated()) {
+        Api.Offer next = nextOffer(me, request, paid, now);
+        if (paid) {
+            known.add(REPLACES + next.battleId());
+        }
+        if (shown == null || shown.outdated()) {
             return next;
         }
-        ObjectNode change = Change.parts(json.tree(scouted(recordOf(before))), json.tree(next.record()));
+        ObjectNode change = Change.parts(json.tree(scouted(recordOf(shown))), json.tree(next.record()));
         return new Api.Offer(next.battleId(), next.kind(), next.opponent(), next.expiresAt(), null, next.bonus(), next.medalsWon(), next.medalsLost(), change, null);
     }
 
-    private Api.Offer nextOffer(Towns.Held me, Api.BattleRequest request, long now) {
+    private Api.Offer nextOffer(Towns.Held me, Api.BattleRequest request, boolean paid, long now) {
         rules.settle(me.village, now);
         if (me.village.guests.isEmpty() && rules.command.army(me.village).stream().noneMatch(one -> fights(one.item))) {
             throw ApiException.conflict("ARMY_EMPTY");
@@ -160,7 +183,7 @@ public class Battles {
             return offerStrike(me, request, now);
         }
         boolean mission = request.mission() != null && !request.mission().isEmpty();
-        return mission ? offerMission(me, request, now) : offerRaid(me, request, now);
+        return mission ? offerMission(me, request, now) : offerRaid(me, request, paid, now);
     }
 
     /** Troops that can do harm, or a tactic that brings some. */
@@ -181,7 +204,7 @@ public class Battles {
             throw ApiException.conflict("MISSION_LOCKED");
         }
         Map<String, Long> loot = rules.missionLeft(me.village, m);
-        return store(me, request, MISSION, m.id, m.name, null, null, records.build(me.village, m.layout, "", loot, RANDOM.nextLong()), now,
+        return store(me, request, MISSION, m.id, m.name, null, null, records.build(me.village, m.layout, m.nation, loot, RANDOM.nextLong()), now,
                 content.rules.raid.campaignSeconds, Map.of());
     }
 
@@ -194,23 +217,25 @@ public class Battles {
         me.quiet = false;
     }
 
-    /** Costs gold for every opponent, and the own treaty: whoever ends one strikes harder in the next battle. */
-    private Api.Offer offerRaid(Towns.Held me, Api.BattleRequest request, long now) {
+    /** Costs gold for every opponent, or Crowns for what is missing of it, and the own treaty: whoever ends one strikes harder in the next battle. */
+    private Api.Offer offerRaid(Towns.Held me, Api.BattleRequest request, boolean paid, long now) {
         int era = rules.era(me.village);
         if (era < content.rules.raid.era) {
             throw ApiException.conflict(VillageRules.ERA_REQUIRED);
         }
-        long fee = content.rules.searchCost.get(era - 1);
-        if (me.village.amount("gold") < fee) {
-            throw ApiException.conflict("NOT_ENOUGH");
+        if (!paid) {
+            Map<String, Long> fee = Map.of("gold", (long) content.rules.searchCost.get(era - 1));
+            towns.topUp(me, fee, request.crowns(), false, now);
+            towns.pay(me, fee, "search", now);
         }
         long left = me.quiet ? 0 : me.shieldUntil - now; // whoever is told of no peace is not told of its end either
         endTreaty(me, request, now);
         me.village.broken = Math.min(content.rules.raid.brokenMost, me.village.broken + content.rules.raid.broken(left));
-        me.village.resources.put("gold", me.village.amount("gold") - fee);
         towns.save(me);
-        towns.book(me.id, null, "search", Map.of("gold", fee), -1, now);
 
+        if (request.after() == 0) {
+            matchmaker.begin(me.id);
+        }
         Long target = matchmaker.findPlayer(me.id, me.rating, era, found -> towns.hold(found, me.id, scoutUntil(now), now)).orElse(null);
         if (target == null) {
             Content.BotDef bot = matchmaker.barbarian(era);
@@ -229,11 +254,28 @@ public class Battles {
 
     /** Whoever looks for another opponent leaves the last one alone: somebody else can find that town now, and its owner can go in. */
     private void lookElsewhere(long account, long now) {
-        for (long town : db.sql("SELECT defender_id FROM battle WHERE attacker_id = ? AND state = 'offered' AND deadline > ? AND defender_id IS NOT NULL")
-                .params(account, now - START_SLACK_MS).query(Long.class).list()) {
+        for (long town : dropOffers(db, account, now - START_SLACK_MS)) {
             towns.release(town, account);
         }
-        db.sql("DELETE FROM battle WHERE attacker_id = ? AND state = 'offered'").param(account).update();
+    }
+
+    /**
+     * Deletes the offers of whoever has their town locked, and says which towns still waited for one of them. They are looked up first and deleted by their numbers, for the same reason as in
+     * {@link #tidy}: a DELETE that goes along the index of the states holds the offers of everybody else.
+     */
+    static List<Long> dropOffers(JdbcClient db, long account, long since) {
+        List<Long> ids = new ArrayList<>(), towns = new ArrayList<>();
+        db.sql("SELECT id, defender_id, deadline FROM battle WHERE attacker_id = ? AND state = 'offered'").param(account).query(r -> {
+            ids.add(r.getLong(1));
+            long town = r.getLong(2);
+            if (town != 0 && r.getLong(3) > since) {
+                towns.add(town);
+            }
+        });
+        if (!ids.isEmpty()) {
+            db.sql("DELETE /*+ INDEX(battle PRIMARY) */ FROM battle WHERE id IN (:ids)").param("ids", ids).update();
+        }
+        return towns;
     }
 
     /** Barbarians keep pace with whoever finds them. What their drone does is up to them. */
@@ -259,40 +301,36 @@ public class Battles {
     private RecordBuilder.Edge defended(Village v) {
         RecordBuilder.Edge edge = new RecordBuilder.Edge().with(rules.growth.shieldOf(v, false));
         edge.hosts = records.homeHosts(v);
+        edge.led = rules.led(v);
         edge.land = new ArrayList<>(v.land);
         return edge;
-    }
-
-    /** What the town has grown into and blessings add to the league's bonus. */
-    private int bountyMore(Towns.Held me) {
-        return rules.growth.sum(me.village, "bounty", false);
     }
 
     private Map<String, Long> bounty(Towns.Held me, int stars, int theirs) {
         return bounty(me, stars, theirs, false);
     }
 
-    /** For a battle won with so many stars against a town of this age: what the battle itself brings, and the league, which has no part in a war. */
+    /** For a battle won with so many stars against a town of this age: what the victory itself brings, and the league, which has no part in a war. What makes one of them more is not for the other. */
     private Map<String, Long> bounty(Towns.Held me, int stars, int theirs, boolean war) {
-        boolean all = stars == content.rules.mostStars();
         int era = rules.era(me.village);
-        int more = 100 + bountyMore(me) + (all ? grown(me, "domination") : 0);
+        int more = 100 + grown(me, "domination", war);
         Map<String, Long> bounty = new TreeMap<>();
         for (String r : content.eras.get(era - 1).bounty.keySet()) {
-            long plain = stars == 0 ? 0 : content.rules.raid.bounty(r, stars, era, theirs) + (war ? 0 : content.league(me.rating).bonus.getOrDefault(r, 0L));
-            bounty.put(r, VillageRules.portion(plain, more + grown(me, "bounty:" + r) + (all ? grown(me, "domination:" + r) : 0)));
+            long league = stars == 0 || war ? 0 : content.league(me.rating).bonus.getOrDefault(r, 0L);
+            bounty.put(r, VillageRules.portion(content.rules.raid.bounty(r, stars, era, theirs), more + grown(me, "domination:" + r, war))
+                    + VillageRules.portion(league, 100 + grown(me, "bounty:" + r, war)));
         }
         return bounty;
     }
 
-    private int grown(Towns.Held me, String kind) {
-        return rules.growth.sum(me.village, kind, false);
+    private int grown(Towns.Held me, String kind, boolean war) {
+        return rules.growth.sum(me.village, kind, war);
     }
 
-    /** Every raid suffered may be answered once, without a search, a fee, and whatever the rating. A shield protects from it as well. The own treaty ends only when that is clear. */
+    /** Every raid suffered may be answered once, without a search, a fee, and whatever the rating; a Revenge may not. A shield protects from it as well. The own treaty ends only when that is clear. */
     private Api.Offer offerRevenge(Towns.Held me, Api.BattleRequest request, long now) {
         String source = "revenge:" + request.revenge();
-        Long target = db.sql("SELECT attacker_id FROM battle WHERE id = ? AND defender_id = ? AND kind = 'raid' AND state = 'settled'")
+        Long target = db.sql("SELECT attacker_id FROM battle WHERE id = ? AND defender_id = ? AND kind = 'raid' AND source = '' AND state = 'settled'")
                 .params(request.revenge(), me.id).query(Long.class).optional().orElseThrow(() -> ApiException.conflict("NOTHING_THERE"));
         if (is("attacker_id = ? AND source = ? AND state IN ('active', 'settled')", me.id, source)) {
             throw ApiException.conflict("ALREADY_DONE");
@@ -349,7 +387,7 @@ public class Battles {
                 model.village.boosts = List.of();
                 RecordBuilder.Edge edge = defended(model.village);
                 edge.hosts = records.homeHosts(model.village, true);
-                record = records.build(me.village, RecordBuilder.copyOf(model.village), model.village.nation, loot, RANDOM.nextLong(), edge);
+                record = records.build(me.village, records.copyOf(model.village), model.village.nation, loot, RANDOM.nextLong(), edge);
             }
         } finally {
             me.village.boosts = blessings;
@@ -421,12 +459,15 @@ public class Battles {
         }
         for (BattleRecord.TacticSlot slot : record.tactics) {
             own = Math.max(own, Math.max(slot.stat, slot.also) + 1);
+            for (BattleRecord.CrewStat c : slot.crew) { // an army of several kinds may be the first to come
+                own = Math.max(own, c.stat + 1);
+            }
         }
         own = Math.max(own, record.raiders + 1);
         for (int i = 0; i < own; i++) { // and whoever comes out of somebody stands behind him
             BattleRecord.UnitStat s = record.unitStats.get(i);
             own = Math.max(own, Math.max(s.cargo, s.lets) + 1);
-            own = s.extra == null ? own : Math.max(own, Math.max(s.extra.starStat, s.extra.heir) + 1);
+            own = s.extra == null ? own : Math.max(own, Math.max(s.extra.escort, Math.max(s.extra.starStat, s.extra.heir)) + 1);
         }
         record.drones.removeIf(d -> d.side != 0);
         record.unitStats.subList(own, record.unitStats.size()).clear();
@@ -505,7 +546,7 @@ public class Battles {
             }
             if (slot.guest) {
                 if (content.unit(stat.type).trainable) { // troops of coalitions come for the war and belong to nobody's town
-                    takeGuests(v, stat.type, stat.level, slot.count);
+                    takeGuests(v, stat.type, stat.level, slot.nation, slot.count);
                 }
             } else if (content.unit(stat.type).general) {
                 Village.General c = v.generals.get(stat.type);
@@ -548,16 +589,17 @@ public class Battles {
             if (content.unit(stat.type).commander) {
                 continue;
             }
-            if (content.unit(stat.type).general) { // a general always comes back, and rests for as long as the wounds ask for
-                raids.wound(v, stat.type, result.leaders[i], raids.restAfterAttack(stat.type), now);
-                if (result.returning[i] > 0 && v.generals.containsKey(stat.type)) { // not even called onto the field
+            if (content.unit(stat.type).general) { // a general always comes back. Whoever was not called has no wounds; for all others it only counts what is left of them if every defense fell
+                int left = result.returning[i] > 0 || result.defencesDown ? result.leaders[i] : 0;
+                raids.wound(v, stat.type, left, raids.restAfterAttack(stat.type), now);
+                if (left == 100 && v.generals.containsKey(stat.type)) { // not called, or not a scratch
                     v.generals.get(stat.type).trained = true;
                 }
             } else if (!record.army.get(i).guest) {
                 giveBack(v, stat.type, result.returning[i]);
                 lose(v, stat.type, record.army.get(i).count - result.returning[i]);
             } else if (result.returning[i] > 0 && content.unit(stat.type).trainable) {
-                Alliances.host(v.guests, stat.type, stat.level, result.returning[i], record.army.get(i).from);
+                Alliances.host(v.guests, stat.type, stat.level, result.returning[i], record.army.get(i).from, record.army.get(i).nation);
             }
         }
         if (result.flown) {
@@ -579,20 +621,20 @@ public class Battles {
         }
     }
 
-    private static void takeGuests(Village v, String unit, int level, int count) {
+    private static void takeGuests(Village v, String unit, int level, String nation, int count) {
         for (Village.Guest g : v.guests) {
-            if (g.unit.equals(unit) && g.level == level && g.count == count) {
+            if (g.unit.equals(unit) && g.level == level && g.nation.equals(nation) && g.count == count) {
                 v.guests.remove(g);
                 return;
             }
         }
         // meanwhile an ally has sent more of them: those stay at home
-        if (v.guests.stream().filter(g -> g.unit.equals(unit) && g.level == level).mapToInt(g -> g.count).sum() < count) {
+        if (v.guests.stream().filter(g -> g.unit.equals(unit) && g.level == level && g.nation.equals(nation)).mapToInt(g -> g.count).sum() < count) {
             throw ApiException.conflict("ARMY_CHANGED");
         }
         int left = count;
         for (Village.Guest g : List.copyOf(v.guests)) {
-            if (g.unit.equals(unit) && g.level == level && left > 0) {
+            if (g.unit.equals(unit) && g.level == level && g.nation.equals(nation) && left > 0) {
                 int gone = Math.min(left, g.count);
                 left -= gone;
                 g.count -= gone;
@@ -623,7 +665,7 @@ public class Battles {
             if (b == null) {
                 return null;
             }
-            if (!b.state.equals("active") || b.outdated()) {
+            if (!b.state.equals("active") || b.outdated() || b.deadline < clock.millis()) { // its time is up, whether it has been counted yet or not
                 throw ApiException.conflict("BATTLE_OVER");
             }
             Known all = append(b, batch);
@@ -758,7 +800,7 @@ public class Battles {
     /** What the nation, laws, councilors and others add to the loot. It comes on top: it takes nothing more from whoever was attacked, or from a target of the campaign. */
     private void looted(Towns.Held me, Row b, Map<String, Long> carried, Map<String, Integer> looter, Map<String, Long> bonus, long now) {
         carried.forEach((r, n) -> {
-            long more = rules.grant(me.village, r, n * looter.get(r) / 100);
+            long more = rules.grant(me.village, r, n * looter.get(r) / 1000);
             if (more > 0) {
                 bonus.put(r, more);
             }
@@ -803,13 +845,28 @@ public class Battles {
         db.sql("UPDATE battle SET state = ?, settled_at = ? WHERE id = ?").params(state, now, b.id).update();
     }
 
-    void tidy() {
-        db.sql("DELETE FROM battle WHERE state = 'offered' AND deadline < ? LIMIT 5000").param(clock.millis() - 600_000).update();
+    /**
+     * Offers nobody has taken. They are looked up first and deleted by their numbers: a DELETE that goes along the index of the deadlines holds the next offer too, which
+     * is still good, and stands in the way of whoever begins that battle just now. True if there are more.
+     */
+    boolean tidy() {
+        List<Long> old = db.sql("SELECT id FROM battle WHERE state = 'offered' AND deadline < ? ORDER BY deadline LIMIT 1000").param(clock.millis() - 600_000).query(Long.class).list();
+        if (!old.isEmpty()) {
+            db.sql("DELETE /*+ INDEX(battle PRIMARY) */ FROM battle WHERE id IN (:ids) AND state = 'offered'").param("ids", old).update();
+        }
+        return old.size() == 1000;
     }
 
-    /** Battles that have been over for so long leave, with their replays. They are by far the most of what the database holds. True if there are more. */
+    /**
+     * Battles that have been over for so long leave, with their replays, and with what alliances have about these on their boards. They are by far the most of what the
+     * database holds. Looked up first as well: in one step, two servers that clean at once would each hold what the other one needs. True if there are more.
+     */
     boolean tidyOld() {
-        return db.sql("DELETE FROM battle WHERE settled_at < ? ORDER BY settled_at LIMIT 500").param(clock.millis() - settings.keepDays() * DAY_MS).update() == 500;
+        List<Long> old = db.sql("SELECT id FROM battle WHERE settled_at < ? ORDER BY settled_at LIMIT 500").param(clock.millis() - settings.keepDays() * DAY_MS).query(Long.class).list();
+        if (!old.isEmpty()) {
+            db.sql("DELETE b, n FROM battle b LEFT JOIN alliance_news n ON n.battle_id = b.id WHERE b.id IN (:ids)").param("ids", old).update();
+        }
+        return old.size() == 500;
     }
 
     /** Bookings of so long ago. They are numbered in the order of time, so the first ones tell. True if there are more. */
@@ -876,7 +933,8 @@ public class Battles {
             change = result.stars == 0 ? -b.medalsLost : Matchmaker.share(b.medalsWon, result.stars, content.rules.mostStars());
             theirs = result.stars == 0 ? Matchmaker.stake(me.rating, other.rating, 0).lost() : change;
             theirs = result.stars == 0 ? theirs : -Math.min(theirs, Math.max(0, other.rating - content.rules.startRating));
-            me.rating = Math.max(content.rules.startRating, me.rating + change);
+            change = Math.max(change, Math.min(0, content.rules.startRating - me.rating)); // somebody raided meanwhile may have less left than was offered
+            me.rating += change;
             other.rating += theirs;
             free(other, b);
             me.placed = true;
@@ -891,16 +949,17 @@ public class Battles {
             award = raids.award(other.village, battle, loot);
             stolen.putAll(loot);
             stolen.putAll(raids.plunder(other.village, battle, loot, now)); // of materials more is lost than anybody carries off
-            rules.goods.served(other.village, false, now);
+            raids.served(other.village, battle, now);
             towns.saveTheirs(other);
             towns.book(other.id, b.id, "raided", stolen, -1, now);
         } else if (b.kind.equals(STRIKE) && b.host != null && result.stars == 0 && !strikeAwarded(b.host, now)) {
             award.put(Goods.CROWNS, (long) content.daily.strikes.perfect);
         }
         Map<String, Long> carried = loot;
-        long blessed = loot.entrySet().stream().filter(e -> content.common(e.getKey())).mapToLong(Map.Entry::getValue).sum() * rules.goods.sum(me.village, "loot") / 100; // before the blessing is used up
-        Map<String, Integer> looter = new TreeMap<>();
-        loot.keySet().forEach(r -> looter.put(r, rules.bonus(me.village.nation, "loot") + grown(me, "loot") + grown(me, "loot:" + r)));
+        long blessed = loot.entrySet().stream().filter(e -> content.common(e.getKey())).mapToLong(Map.Entry::getValue).sum() * rules.goods.tenths(me.village, "loot") / 1000; // before the blessing is used up
+        boolean war = b.kind.equals(WAR);
+        Map<String, Integer> looter = new TreeMap<>(); // in tenths
+        loot.keySet().forEach(r -> looter.put(r, 10 * rules.bonus(me.village.nation, "loot") + rules.growth.tenths(me.village, "loot", war) + rules.growth.tenths(me.village, "loot:" + r, war)));
         Map<String, Long> banked = new TreeMap<>();
         if (!b.kind.equals(WAR)) { // that goes to the Command Post
             loot.forEach((r, n) -> banked.put(r, rules.grant(me.village, r, n)));
@@ -914,7 +973,7 @@ public class Battles {
         if (!b.kind.equals(STRIKE) && !b.kind.equals(FRIENDLY)) {
             comeHome(me.village, record, result, now);
             if (!b.kind.equals(WAR)) { // blessings do not count there
-                rules.goods.served(me.village, true, now);
+                raids.attacked(me.village, battle, now);
             }
         }
         if (b.kind.equals(RAID) || b.kind.equals(BARBARIAN) || b.kind.equals(WAR)) {
@@ -922,6 +981,11 @@ public class Battles {
         }
         Map<String, Long> firstClear = new TreeMap<>();
         Map<String, Long> bonus = new TreeMap<>();
+        loot.forEach((r, n) -> { // the page of the battle tells of trade goods that had no room
+            if (!content.common(r) && banked.getOrDefault(r, n) < n) {
+                bonus.put(Goods.LOST + r, n - banked.get(r));
+            }
+        });
         Map<String, Long> warLoot = new TreeMap<>();
         if (b.kind.equals(MISSION)) {
             MissionDef m = content.mission(b.source);
@@ -931,9 +995,13 @@ public class Battles {
                 towns.book(me.id, b.id, "first-clear", firstClear, 1, now);
             }
             looted(me, b, carried, looter, bonus, now);
+            TreeMap<String, Long> goods = new TreeMap<>();
+            rules.goods.wonMission(me.village, result.stars, goods);
+            towns.book(me.id, b.id, "finds", goods, 1, now);
+            bonus.putAll(goods);
         } else if (b.kind.equals(WAR)) {
             wars.book(b.war, b.warSide, b.warPlace, b.warTarget, b.deadline, me.name, result);
-            warLoot.putAll(wars.keep(me.village, b.war, b.warSide, loot));
+            warLoot.putAll(wars.keep(me.village, b.war, b.warSide, loot, looter));
             towns.book(me.id, b.id, "war-loot", warLoot, 1, now);
             bounty(me, result.stars, wars.owner(b.war, b.warSide, b.warTarget).era(), true).forEach((r, n) -> bonus.put(r, rules.grant(me.village, r, n)));
             towns.book(me.id, b.id, "war-bounty", bonus, 1, now);
@@ -949,23 +1017,21 @@ public class Battles {
         } else if (!b.kind.equals(FRIENDLY) && result.stars > 0) {
             Api.Membership membership = towns.membership(me.id);
             int level = membership == null ? 0 : membership.level();
-            league.forEach((r, n) -> bonus.put(r, rules.grant(me.village, r, n + carried.getOrDefault(r, 0L) * looter.getOrDefault(r, 0) / 100)));
+            league.forEach((r, n) -> bonus.put(r, rules.grant(me.village, r, n + carried.getOrDefault(r, 0L) * looter.getOrDefault(r, 0) / 1000)));
             rules.goods.collected(me.village, bonus); // what a victory brings on top counts like the loot
             me.village.count("blessed:loot", blessed);
             rules.daily.won(me.village, result.stars, me.rating, now);
-            if (other != null) { // whoever finds something with all stars finds at least as many as the alliance vouches for
-                TreeMap<String, Long> goods = new TreeMap<>();
-                rules.goods.won(me.village, result.stars, other.village.nation, grown(me, "goods:battle"),
-                        result.stars == content.rules.mostStars() ? content.alliances.perk(level, "plunder") : 0, goods);
-                goods.forEach((good, n) -> bonus.merge(good, n, Long::sum));
-            }
+            TreeMap<String, Long> goods = new TreeMap<>(); // whoever finds something with all stars finds at least as many as the alliance vouches for
+            rules.goods.won(me.village, result.stars, other == null ? "" : other.village.nation, grown(me, "goods:battle", false),
+                    result.stars == content.rules.mostStars() ? content.alliances.perk(level, "plunder") : 0, goods);
+            goods.forEach((good, n) -> bonus.merge(good, n, Long::sum));
             towns.book(me.id, b.id, "league", bonus, 1, now);
         } else if (!b.kind.equals(FRIENDLY)) { // no victory, but what was carried off counts like any other loot
             looted(me, b, carried, looter, bonus, now);
         }
         if (result.stars > 0 && !b.kind.equals(MISSION) && !b.kind.equals(STRIKE) && !b.kind.equals(FRIENDLY)) { // raiders come home with something for the Museum
             int theirEra = b.kind.equals(WAR) ? wars.owner(b.war, b.warSide, b.warTarget).era() : rules.era(other == null ? me.village : other.village);
-            long found = VillageRules.portion(rules.museum.won(result.stars, rules.era(me.village), theirEra), 100 + grown(me, "won:fragments"));
+            long found = VillageRules.portion(rules.museum.won(result.stars, rules.era(me.village), theirEra), 100 + grown(me, "won:fragments", war));
             long fragments = rules.grant(me.village, Museum.FRAGMENTS, found);
             if (fragments > 0) {
                 bonus.put(Museum.FRAGMENTS, fragments);
@@ -979,10 +1045,9 @@ public class Battles {
         }
         towns.save(me);
 
-        int triumph = 0;
+        Seasons.Booked triumph = Seasons.NOTHING;
         int goals = 0;
         int era = rules.era(me.village);
-        boolean war = b.kind.equals(WAR);
         Wars.Owner rival = war ? wars.owner(b.war, b.warSide, b.warTarget) : other == null ? null : new Wars.Owner(other.id, other.name, rules.era(other.village));
         if (rival != null && rival.account() != null) { // only battles against real players count
             goals = live.fought(me.id, era, b.kind, battle, result.stars, loot.getOrDefault("food", 0L) + loot.getOrDefault("gold", 0L), now);
@@ -990,11 +1055,11 @@ public class Battles {
         } else if (b.kind.equals(STRIKE)) {
             goals = live.fought(me.id, era, b.kind, battle, result.stars, 0, now);
         }
-        Api.Outcome outcome = new Api.Outcome(result, banked, firstClear, change, theirs, bonus, warLoot, triumph, goals, other == null ? null : stolen);
+        Api.Outcome outcome = new Api.Outcome(result, banked, firstClear, change, theirs, bonus, warLoot, triumph.attacker(), goals, other == null ? null : stolen, triumph.defender());
         db.sql("""
-                UPDATE battle SET state = 'settled', settled_at = ?, outcome = ?, stars = ?, percent = ?, client_agreed = ?, award = ?, orders = ?
-                WHERE id = ?""")
-                .params(now, json.write(outcome), result.stars, result.percent, agreed, award.isEmpty() ? null : json.write(award), Packed.keepList(json.write(all.orders)), b.id).update();
+                UPDATE battle SET state = 'settled', settled_at = ?, outcome = ?, stars = ?, percent = ?, steps = ?, client_agreed = ?, award = ?, orders = ?
+                WHERE id = ?""") // from now on the steps are those it took
+                .params(now, json.write(outcome), result.stars, result.percent, result.ticks, agreed, award.isEmpty() ? null : json.write(award), Packed.keepList(json.write(all.orders)), b.id).update();
         if (b.host != null && (b.kind.equals(FRIENDLY) || !award.isEmpty())) {
             towns.tell(b.host);
         }
@@ -1027,7 +1092,7 @@ public class Battles {
                 .params(host, now - DAY_MS).query(Integer.class).single() > 0;
     }
 
-    /** What quests and daily goals look at. Barbarian towns and Strikes stand for other players here, the campaign does not. */
+    /** What quests and daily goals look at. Barbarian towns and Strikes stand for other players here, the campaign does not; but its loot counts like any other. */
     private void count(Village v, String kind, BattleRecord record, Battle battle, BattleResult result, Map<String, Long> loot, Map<String, Long> banked) {
         Map<String, Integer> fallen = battle.fallen();
         int buildings = 0;
@@ -1038,13 +1103,13 @@ public class Battles {
         int home = 0;
         for (int i = 0; i < record.army.size(); i++) {
             Content.UnitDef u = content.unit(record.unitStats.get(record.army.get(i).stat).type);
-            home += u.general || u.commander ? 0 : result.returning[i];
+            home += u.general || u.commander ? 0 : battle.survivors(i, result);
         }
-        v.count("survivors", result.stars > 0 ? home : 0);
+        v.count("survivors", home);
+        rules.goods.collected(v, banked);
         if (kind.equals(MISSION)) {
             return;
         }
-        rules.goods.collected(v, banked);
         v.count("defenders", fallen.getOrDefault("guards", 0));
         v.count("bunkersRazed", fallen.getOrDefault("bunker", 0));
         v.count("silosRazed", fallen.getOrDefault("missilesilo", 0));
@@ -1091,7 +1156,7 @@ public class Battles {
         // the last thirty of each side, without the campaign; a Strike in a copy of one's town is told of only if there is something for it
         List<Api.LogEntry> entries = db.sql("""
                 SELECT b.id, b.kind, b.attacker_id, b.opponent, a.name, b.stars, b.percent, b.settled_at, b.outcome, b.seen,
-                  b.kind = 'raid' AND b.defender_id = ? AND NOT EXISTS (SELECT 1 FROM battle r WHERE r.attacker_id = ?
+                  b.kind = 'raid' AND b.source = '' AND b.defender_id = ? AND NOT EXISTS (SELECT 1 FROM battle r WHERE r.attacker_id = ?
                     AND r.source = CONCAT('revenge:', b.id) AND r.state IN ('active', 'settled'))
                     AND NOT EXISTS (SELECT 1 FROM alliance_member m JOIN alliance_member o ON o.alliance_id = m.alliance_id
                       WHERE m.account_id = b.defender_id AND o.account_id = b.attacker_id), b.award, b.award_taken, COALESCE(b.defender_id, b.host_id, 0)
@@ -1113,10 +1178,18 @@ public class Battles {
                     if (attacking) { // of materials more is lost than anybody carries off
                         loot.replaceAll((what, much) -> content.material(what) == null ? much : o.banked().getOrDefault(what, 0L));
                     }
+                    if (r.getString(2).equals(STRIKE)) {
+                        if (attacking) {
+                            loot.putAll(o.bonus()); // its Sapphires
+                        } else {
+                            loot.clear(); // only a copy of the town was attacked
+                        }
+                    }
                     String award = attacking ? null : r.getString(12);
                     return new Api.LogEntry(r.getLong(1), r.getString(2), attacking, r.getString(attacking ? 4 : 5), attacking ? r.getLong(14) : r.getLong(3),
                             r.getInt(6), r.getInt(7), r.getLong(8), loot, attacking ? o.ratingChange() : o.defenderRatingChange(), !attacking && !r.getBoolean(10),
-                            r.getBoolean(11), award == null ? null : json.read(award, AMOUNTS), r.getBoolean(13));
+                            r.getBoolean(11), award == null ? null : json.read(award, AMOUNTS), r.getBoolean(13), o.result().quick, o.result().coreFelled,
+                            attacking ? o.triumph() : o.defenderTriumph());
                 }).list();
         db.sql("UPDATE battle SET seen = TRUE WHERE defender_id = ? AND state = 'settled' AND seen = FALSE").param(account).update();
         db.sql("UPDATE battle SET seen = TRUE WHERE host_id = ? AND state = 'settled' AND seen = FALSE").param(account).update();
@@ -1135,9 +1208,10 @@ public class Battles {
             Map<String, Long> what = json.read(a.what, AMOUNTS);
             Towns.Held me = towns.lock(account);
             rules.settle(me.village, now);
-            rules.gift(me.village, what);
+            me.village.cargo.clear();
+            rules.goods.bring(me.village, what, me.village.cargo);
             towns.save(me);
-            towns.book(account, battleId, "defence", what, 1, now);
+            towns.book(account, battleId, "defence", me.village.cargo, 1, now);
             db.sql("UPDATE battle SET award_taken = TRUE WHERE id = ?").param(battleId).update();
         }
         return towns.view(account);

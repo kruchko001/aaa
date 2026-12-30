@@ -32,6 +32,8 @@ namespace Astra.Game
         public bool Holds { get; set; }
         /// <summary>Over a window a message lies on its title: below it are things to press and to read.</summary>
         public bool OverWindow { get; set; }
+        /// <summary>The woman who shows a new player the way stands where a message would lie: it comes below her card.</summary>
+        public bool UnderCard { get; set; }
         /// <summary>Somebody who wants to hear every message, also those that are not shown.</summary>
         public Action<string, bool> Said { get; set; }
 
@@ -128,7 +130,7 @@ namespace Astra.Game
                 notices.Insert(0, said);
                 noticeLeft = 0;
             }
-            noticePanel.rectTransform.anchoredPosition = new Vector2(0, OverWindow ? -14 : -92);
+            noticePanel.rectTransform.anchoredPosition = new Vector2(0, OverWindow ? -14 : UnderCard ? -166 : -92);
             noticeLeft -= step * (notices.Count > 0 ? 2 : 1); // hurry when others wait
             if (noticeLeft > 0) return;
             int next = notices.FindIndex(n => n.bad || !Holds);

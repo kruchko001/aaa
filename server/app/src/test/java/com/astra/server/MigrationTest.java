@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.astra.content.Content;
+import com.astra.rules.Command;
 import com.astra.rules.Village;
 import com.astra.rules.VillageRules;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -202,7 +203,7 @@ class MigrationTest {
             for (var e : now.learned.entrySet()) {
                 Content.SubjectDef s = content.subject(e.getKey());
                 assertTrue(rules.growth.lessonEra(s.id, e.getValue()) <= 12, s.id + " comes later");
-                assertTrue(rules.growth.prepared(now, s), s.id + " builds on something that is missing");
+                assertTrue(rules.growth.prepared(now, s, e.getValue()), s.id + " builds on something that is missing");
                 assertFalse(rules.growth.strikes(s.id), "nobody gets what is paid in Sapphires");
                 technologies += s.school.equals("library") ? e.getValue() : 0;
                 skills += s.school.equals("university") ? e.getValue() : 0;
@@ -443,6 +444,47 @@ class MigrationTest {
         }
         String once = mapper.writeValueAsString(now);
         assertEquals(once, mapper.writeValueAsString(json.readVillage(once)), "and that happens once");
+    }
+
+    /**
+     * The first level of new troops came with the Blacksmith and is studied now, commanders were paid for and come with the Castle now, and the XP of a wonder are
+     * spread over its stages. Whoever had something keeps it, and gets back what is given away now.
+     */
+    @Test
+    void whoeverHadNewTroopsKeepsThem() throws Exception {
+        Content content = Content.loadBundled();
+        VillageRules rules = new VillageRules(content);
+        ObjectMapper mapper = new ObjectMapper();
+        Json json = new Json(mapper, rules, content);
+        Village v = Village.create(content, 0);
+        v.buildings.get(0).level = 8;
+        put(v, "blacksmith", 2, 15, 15);
+        put(v, "castle", 1, 20, 15);
+        put(v, "pyramids", 3, 25, 15);
+        v.unitLevels.put("rangedcav", 4);
+        v.study = new Village.Study();
+        v.study.unit = "archer"; // from the first level to the second
+        v.study.endsAt = 5;
+        Village.Lesson l = new Village.Lesson();
+        l.subject = "ripley";
+        l.endsAt = 5;
+        l.paid.put("food", 900_000L);
+        v.lessons.put(Command.LESSON, l);
+        com.fasterxml.jackson.databind.node.ObjectNode town = mapper.valueToTree(v);
+        Village now = json.readVillage(town.put("schema", 10).toString());
+        assertEquals(java.util.Map.of("archer", 1, "rangedcav", 4), now.unitLevels, "all that the Blacksmith has opened, and nobody else");
+        assertEquals(java.util.Map.of("ripley", 1), now.commanders);
+        assertTrue(now.lessons.isEmpty());
+        assertEquals(v.amount("food") + 900_000, now.amount("food"));
+        assertEquals(rules.xp(v) + content.unit("archer").at(1).xp + 3 * (2_750 - 550), rules.xp(now), "every stage has brought 2,750 XP");
+        String once = mapper.writeValueAsString(now);
+        assertEquals(once, mapper.writeValueAsString(json.readVillage(once)), "and that happens once");
+        now.buildings.removeIf(b -> b.type.equals("pyramids"));
+        assertEquals(rules.xp(v) + content.unit("archer").at(1).xp + 3 * (2_750 - 550), rules.xp(now), "nor is it lost with the wonder");
+        com.astra.rules.Action claim = new com.astra.rules.Action();
+        claim.type = "claimStudy";
+        assertEquals("OK", rules.apply(now, claim, 10));
+        assertEquals(2, now.unitLevels.get("archer"));
     }
 
     /** Nothing may be lost and nothing may be unknown to the rules. */

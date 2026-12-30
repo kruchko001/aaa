@@ -86,7 +86,7 @@ class LettersTest extends OnServer {
         assertEquals(0, other.town().get("letters").asInt());
         early.edit(h -> h.village.resources.put("food", 0L));
         ok(open(early, "Sorry"));
-        assertEquals(Math.min(rules.storage(early.village(), "food"), content.eras.get(0).bounty.get("food") + 5), early.village().amount("food"), "what does not fit into the stores is lost");
+        assertEquals(Math.min(rules.storage(early.village(), "food"), content.eras.get(0).wage.get("food") + 5), early.village().amount("food"), "what does not fit into the stores is lost");
         clock.forward(4 * DAY);
         assertEquals(List.of(), titles(early, "en"), "nobody has to clear away old letters");
     }

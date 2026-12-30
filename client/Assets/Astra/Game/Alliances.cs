@@ -31,6 +31,11 @@ namespace Astra.Game
         private int emblem;
         private float next;
         private bool loading;
+        /// <summary>So many entries of the board are laid out, for each one takes its time. Whoever scrolls back to the last of them sees more.</summary>
+        private int seen = Few;
+        private const int Few = 40;
+        private bool fetching;
+        private float refetch;
         /// <summary>What stands in the field for a message and has not been sent.</summary>
         private string written = "";
         private const int LongestChat = 160;
@@ -69,17 +74,42 @@ namespace Astra.Game
 
         private bool Needs(int standing) => hall.standing >= standing;
 
+        /// <summary>For the red number: so much waits in the alliance for this player, and only what they can do something about.</summary>
+        public int Waiting(Membership p) => p.asks + (Donable.Any() ? p.calls : 0) + (Rules.Standing(Village, Laws.PARLIAMENT) ? p.helps : 0);
+
         // ---------------------------------------------------------------- asking the server
 
-        /// <summary>Tells the server, then shows what has become of it.</summary>
-        private void Do(string verb, AllianceRequest q = null, string sound = "tap", string said = null) => app.Run(async () =>
+        /// <summary>Tells the server, then shows what has become of it. What was typed for it is kept until it has been done.</summary>
+        private void Do(string verb, AllianceRequest q = null, string sound = "tap", string said = null, Action done = null) => app.Run(async () =>
         {
-            await Client.AllianceDo(verb, q ?? new AllianceRequest());
+            try
+            {
+                await Client.AllianceDo(verb, q ?? new AllianceRequest());
+            }
+            catch (RequestFailed)
+            {
+                next = 0; // perhaps somebody else was faster: what is so now is shown at once
+                throw;
+            }
+            done?.Invoke();
             App.Sound.Play(sound);
             if (said != null) app.Overlay.Notice(said);
-            await Load();
+            await Afterwards(Load);
             Refresh();
         });
+
+        /// <summary>After something has been done. It is done even if this answer gets lost: then the window asks once more by itself.</summary>
+        private async Task Afterwards(Func<Task> load)
+        {
+            try
+            {
+                await load();
+            }
+            catch (RequestFailed)
+            {
+                next = 0;
+            }
+        }
 
         /// <summary>Shows what has changed: in the window that is open, or in this one if a question has closed it.</summary>
         private void Refresh()
@@ -135,6 +165,7 @@ namespace Astra.Game
         public void Open(string show = null)
         {
             if (show != null) Turn(show);
+            seen = Few;
             app.Run(async () =>
             {
                 await Load();
@@ -147,6 +178,7 @@ namespace Astra.Game
         {
             tab = to;
             next = 0;
+            seen = Few;
             Lay(0);
         }
 
@@ -192,6 +224,7 @@ namespace Astra.Game
                 NoGate(column);
                 return;
             }
+            if (Gift("membership.first") is { } first) Note(column, first, 34, Kit.Gold);
             RectTransform make = Shelf(column, 64);
             Kit.Size(Kit.Input(make, Texts.Get("membership.name"), named, 24, s => named = s), 330, 50);
             Button sign = Kit.Size(Kit.Button(make, "", () =>
@@ -203,7 +236,8 @@ namespace Astra.Game
             Kit.Size(Kit.Label(make, Texts.Amounts(Content, Alliances.foundingCost), 16, TextAnchor.MiddleRight), -1, 50, 1);
             Kit.Size(Kit.Button(make, Texts.Get("membership.found"), () =>
             {
-                if (Name.IsMatch(named.Trim())) Do("found", new AllianceRequest { name = named.Trim(), emblem = emblem, motto = motto.Trim(), language = Texts.Language }, "claim");
+                if (Name.IsMatch(named.Trim())) app.Haste.Afford(Alliances.foundingCost, crowns =>
+                    Do("found", new AllianceRequest { name = named.Trim(), emblem = emblem, motto = motto.Trim(), language = Texts.Language, crowns = crowns }, "claim", Gift("quest.claimed")));
                 else app.Overlay.Notice(Texts.Get("membership.wrongName"), true); // the server refuses it too
             }, Kit.Go), 130, 50);
             Kit.Size(Kit.Input(Shelf(column, 60), Texts.Get("membership.motto"), motto, LongestMotto, s => motto = s), -1, 48, 1);
@@ -234,7 +268,32 @@ namespace Astra.Game
         private static string Speaks(AllianceRow a) => Texts.Languages().Find(l => l.id == a.language).name ?? "";
 
         private void Join(AllianceRow a) =>
-            Do("join", new AllianceRequest { target = a.id }, "claim", a.doors == "open" ? null : Texts.Get("membership.asked", a.name));
+            Do("join", new AllianceRequest { target = a.id }, "claim", a.doors == "open" ? Gift("quest.claimed") : Texts.Get("membership.asked", a.name));
+
+        /// <summary>A sentence about what the first alliance brings, or nothing for whoever has been in one.</summary>
+        private string Gift(string key) => Village.stats.Or("joined", 0) > 0 ? null : Texts.Get(key, Texts.Amounts(Content, Alliances.firstGift));
+
+        /// <summary>What only allies do, the World War or the Tournament of Glory, for the buttons of the town. Whoever is in no alliance reads what it is and finds the way to one.</summary>
+        public void Together(string what)
+        {
+            if (Client.Membership != null)
+            {
+                Open(what);
+                return;
+            }
+            bool fight = what == "war";
+            app.Windows.Open(Texts.Get(fight ? "membership.tab.war" : "glory"), column =>
+            {
+                Note(column, fight ? Texts.Get("war.alone") : Texts.Get("glory.alone", Texts.Number(new Glory(Content).From(1))), 96, Kit.Ink);
+                if (Rules.GuestRoom(Village) == 0)
+                {
+                    NoGate(column);
+                    return;
+                }
+                Kit.Size(Kit.Picture(Kit.Size(Kit.Row(column, 0, TextAnchor.MiddleCenter), -1, 190), Icons.Of(fight ? "sign/visit" : "sign/glory")), 150, 150);
+                Kit.Size(Kit.Button(Kit.Size(Kit.Row(column, 10, TextAnchor.MiddleCenter), -1, 70), Texts.Get("season.tab.alliances"), () => Open(), Kit.Go), 220, 58);
+            });
+        }
 
         /// <summary>Allies meet at the Alliance Gate. As long as it lies in ruins there is nothing else to be done here.</summary>
         private void NoGate(RectTransform column)
@@ -292,10 +351,15 @@ namespace Astra.Game
             Kit.Size(Kit.Label(column, a.name, 30, TextAnchor.MiddleCenter, Kit.Gold), -1, 46);
             Note(column, About(a), 34, Kit.Ink);
             Note(column, Texts.Get("daily.alliance.how"), 90);
+            if (Gift("membership.first") is { } first) Note(column, first, 34, Kit.Gold);
             RectTransform foot = app.Windows.Foot();
             Kit.Size(Kit.Button(foot, Texts.Get("later"), app.Windows.Close), 200, 60);
             Kit.Size(Kit.Button(foot, Texts.Get("daily.alliance.more"), () => Open(), Kit.Plain), 240, 60);
-            Kit.Size(Kit.Button(foot, Texts.Get("membership.join"), () => Join(a), Kit.Go), 200, 60);
+            Kit.Size(Kit.Button(foot, Texts.Get("membership.join"), () =>
+            {
+                app.Windows.Forget(); // what comes of it is shown in the window of the alliance
+                Join(a);
+            }, Kit.Go), 200, 60);
         });
 
         // ---------------------------------------------------------------- news, members, perks
@@ -320,7 +384,9 @@ namespace Astra.Game
             if (Needs(CoLeader)) Kit.Size(Kit.Button(say, Texts.Get("membership.mail"), () => app.Windows.Over(Texts.Get("membership.mail"), Mail), Kit.Plain, null, 16), 196, 38);
             Challenges(column);
             Client.ReadBoard();
-            foreach (News n in Client.Board)
+            IReadOnlyList<News> all = Client.Board;
+            app.Windows.Live(() => GoBack(all.Count));
+            foreach (News n in all.Take(seen))
             {
                 if (n.kind == "chat")
                 {
@@ -332,6 +398,7 @@ namespace Astra.Game
                 string text = n.kind == "say" ? Texts.About(n.who, Texts.Get("shout." + n.n))
                     : Texts.Get("news." + n.kind, n.who, about, n.n, Texts.Get("standing." + Math.Clamp(n.n, 0, Leader)));
                 RectTransform row = Shelf(column, 40);
+                app.Windows.Entry(n.id, row);
                 Kit.Size(Kit.Label(row, text, 17, TextAnchor.MiddleLeft, n.kind == "say" ? Kit.Ink : Kit.Dim), -1, 30, 1);
                 if (n.kind == "replay") Kit.Size(Kit.Button(row, Texts.Get("replay"), () => app.WatchReplay(n.n, () => Open("board")), null, null, 15), 116, 34);
                 Kit.Size(Kit.Label(row, Texts.Get("ago", Texts.Time(Client.Now - n.at)), 14, TextAnchor.MiddleRight, Kit.Dim), 130, 30);
@@ -340,6 +407,36 @@ namespace Astra.Game
             RectTransform shy = Kit.Size(Kit.Row(column, 10), -1, 46);
             Kit.Size(Kit.Label(shy, Texts.Get("chat.hidden", Client.HiddenWriters), 16, TextAnchor.MiddleLeft, Kit.Dim), -1, 40, 1);
             Kit.Size(Kit.Button(shy, Texts.Get("chat.show"), Client.HideNobody, Kit.Plain, null, 16), 196, 40);
+        }
+
+        /// <summary>At the end of what is laid out more of the board follows, first what this device has and then what the server has. Back at the beginning it becomes short again.</summary>
+        private async void GoBack(int all)
+        {
+            if (!app.Windows.AtEnd)
+            {
+                if (app.Windows.AtStart) seen = Few;
+                return;
+            }
+            if (seen < all)
+            {
+                seen += Few;
+                app.Windows.MarkDirty();
+                return;
+            }
+            if (fetching || !Client.OlderNews || Client.State != Connection.Online || Time.unscaledTime < refetch) return;
+            fetching = true;
+            try
+            {
+                await Client.LoadOlderNews();
+            }
+            catch (RequestFailed)
+            {
+                refetch = Time.unscaledTime + Again;
+            }
+            finally
+            {
+                fetching = false;
+            }
         }
 
         private void Quick(RectTransform column) => Phrases(column, k =>
@@ -365,6 +462,7 @@ namespace Astra.Game
         private void Message(RectTransform column, News n)
         {
             RectTransform row = Shelf(column, 40);
+            app.Windows.Entry(n.id, row);
             RectTransform words = Kit.Size(Kit.Column(row, 1, TextAnchor.MiddleLeft), -1, -1, 1);
             words.GetComponent<VerticalLayoutGroup>().childForceExpandWidth = true;
             Kit.Label(words, n.who, 15, TextAnchor.MiddleLeft, n.n == Client.Account ? Kit.Dim : Kit.Gold);
@@ -383,6 +481,11 @@ namespace Astra.Game
         /// <summary>What can be done about somebody else's message.</summary>
         private void About(RectTransform column, News n)
         {
+            if (hall == null) // thrown out while the message was open
+            {
+                Note(column, Texts.Reason("NO_ALLIANCE"), 90);
+                return;
+            }
             Kit.Size(Kit.Label(column, n.words, 19, TextAnchor.MiddleCenter), -1, 110);
             Note(column, Texts.Get("chat.how"), 80);
             RectTransform foot = app.Windows.Foot();
@@ -473,18 +576,18 @@ namespace Astra.Game
                 if (me)
                 {
                     Kit.Size(Kit.Button(row, Texts.Get(hall.ready ? "war.ready" : "war.rest"), () => Do("ready", new AllianceRequest { count = hall.ready ? 0 : 1 }), hall.ready ? Kit.Go : Kit.Plain, null, 16), 150, 50);
-                    Kit.Size(Kit.Button(row, Texts.Get("membership.leave"), () => app.Windows.Ask(hall.row.name, Texts.Get("membership.leave.sure"), Texts.Get("membership.leave"),
+                    Kit.Size(Kit.Button(row, Texts.Get("membership.leave"), () => app.Windows.Ask(hall.row.name, Parting(), Texts.Get("membership.leave"),
                         () => Do("leave"), () => Open()), Kit.Warn, null, 16), 90, 50);
                     continue;
                 }
                 Kit.Size(Kit.Button(row, Texts.Get("war.look"), () => Look(m), Kit.Plain, null, 16), 72, 50).name = "Button visit " + m.name;
                 if (m.standing >= hall.standing) continue;
-                AllianceRequest About() => new() { target = m.account };
-                if (m.standing + 1 < Leader) Kit.Size(Kit.Button(row, Texts.Get("membership.raise"), () => Do("raise", About()), Kit.Go, null, 16), 86, 50);
+                AllianceRequest About(int standing = -1) => new() { target = m.account, count = standing + 1 }; // the standing it is to bring them, if any: another leader may be faster
+                if (m.standing + 1 < Leader) Kit.Size(Kit.Button(row, Texts.Get("membership.raise"), () => Do("raise", About(m.standing + 1)), Kit.Go, null, 16), 86, 50);
                 if (hall.standing == Leader && m.standing == CoLeader) Kit.Size(Kit.Button(row, Texts.Get("membership.handover"), () => app.Windows.Ask(m.name, Texts.Get("membership.handover.sure", m.name), Texts.Get("membership.handover"),
                     () => Do("handover", About()), () => Open()), Kit.Go, null, 16), 86, 50);
-                if (m.standing > 0) Kit.Size(Kit.Button(row, Texts.Get("membership.lower"), () => Do("lower", About()), Kit.Plain, null, 16), 86, 50);
-                Kit.Size(Kit.Button(row, Texts.Get("membership.remove"), () => app.Windows.Ask(m.name, Texts.Get("membership.remove.sure", m.name), Texts.Get("membership.remove"),
+                if (m.standing > 0) Kit.Size(Kit.Button(row, Texts.Get("membership.lower"), () => Do("lower", About(m.standing - 1)), Kit.Plain, null, 16), 86, 50);
+                Kit.Size(Kit.Button(row, Texts.Get("membership.remove"), () => app.Windows.Ask(m.name, Removing(m.name), Texts.Get("membership.remove"),
                     () => Do("remove", About()), () => Open()), Kit.Warn, null, 16), 86, 50);
             }
             if (!Needs(Leader)) return;
@@ -501,16 +604,14 @@ namespace Astra.Game
                     app.Overlay.Notice(Texts.Get("membership.wrongName"), true);
                     return;
                 }
-                named = "";
-                Do("edit", Now(r => r.name = name));
+                Do("edit", Now(r => r.name = name), done: () => named = "");
             }), 130, 48).name = "Button rename";
             RectTransform says = Shelf(column, 60);
             Kit.Size(Kit.Input(says, string.IsNullOrEmpty(hall.row.motto) ? Texts.Get("membership.motto") : hall.row.motto, motto, LongestMotto, s => motto = s), -1, 48, 1);
             Kit.Size(Kit.Button(says, Texts.Get("nation.go"), () =>
             {
                 string words = motto.Trim();
-                motto = "";
-                Do("edit", Now(r => r.motto = words));
+                Do("edit", Now(r => r.motto = words), done: () => motto = "");
             }), 130, 48).name = "Button motto";
             RectTransform speaks = Shelf(column, 60);
             Words(speaks, Texts.Get("membership.language", Speaks(hall.row).Length > 0 ? Speaks(hall.row) : "-"), "");
@@ -528,9 +629,25 @@ namespace Astra.Game
             Kit.Size(Kit.Button(needs, Texts.Get("nation.go"), () =>
             {
                 if (!int.TryParse(needed, out int medals)) return;
-                needed = "";
-                Do("edit", Now(r => r.minRating = Math.Clamp(medals, 0, MostMedals)));
+                Do("edit", Now(r => r.minRating = Math.Clamp(medals, 0, MostMedals)), done: () => needed = "");
             }), 130, 48).name = "Button medals";
+        }
+
+        /// <summary>What whoever leaves gives up: the laws, the Leader's place, the bonuses of the season, and rewards that nobody has claimed yet.</summary>
+        private string Parting()
+        {
+            string says = Texts.Get("membership.leave.sure");
+            if (hall.standing == Leader && hall.members.Count > 1) says += "\n" + Texts.Get("membership.leave.leader");
+            if (Client.Season != null) says += "\n" + Texts.Get("membership.leave.season");
+            if (Client.Membership is { stars: > 0 }) says += "\n" + Texts.Get("membership.leave.stars");
+            return says;
+        }
+
+        /// <summary>Before somebody is removed. What they have done for an event of the alliance stays.</summary>
+        private string Removing(string name)
+        {
+            bool runs = Client.Events.Any(e => e.phase == "active" && Content.events.list.Exists(d => d.id == e.@event && d.alliance));
+            return Texts.Get("membership.remove.sure", name) + (runs ? "\n" + Texts.Get("membership.remove.event", name) : "");
         }
 
         /// <summary>The alliance as it is now, with one thing changed. Without a name it keeps the one it has.</summary>

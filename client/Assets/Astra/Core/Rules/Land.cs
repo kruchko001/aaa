@@ -9,6 +9,7 @@ namespace Astra.Rules
     /// roads with their tolls. Things come in the order of time, whoever looks and whenever; they never stand in the way of a building.</summary>
     public sealed class Land {
         public const string ROAD = "road";
+        private const string HOUSE = "house";
         /// <summary>What is no real building: roads, trees and mines.</summary>
         public const string YARD = "yard";
         public const string CAMP = "mercenarycamp";
@@ -19,6 +20,8 @@ namespace Astra.Rules
         /// <summary>Great game, which is rare.</summary>
         private const string STAGS = "stags";
         private const int CLEARING = 2;
+        /// <summary>Nothing makes a tree or a mine full again sooner than that.</summary>
+        private const long REST_MS = 10_000L;
 
         private const long HOUR_MS = 3_600_000L;
 
@@ -75,6 +78,9 @@ namespace Astra.Rules
 
         public int Most(Village v, WildDef g) {
             int most = g.most[rules.Era(v) - 1];
+            if (g.id == STAGS) {
+                return most == 0 ? 0 : most + rules.growth.Sum(v, "most:stag", false);
+            }
             return g.id == GAME ? most * (100 + rules.goods.Sum(v, GAME)) / 100 + rules.growth.Sum(v, "most:game", false) : most;
         }
 
@@ -133,8 +139,7 @@ namespace Astra.Rules
                 }
             }
             foreach (WildDef g in def.groups) {
-                bool room = There(v, g.id) < Most(v, g);
-                if (!room) {
+                if (!Room(v, g)) {
                     v.comesAt.Remove(g.id);
                 } else if (!v.comesAt.ContainsKey(g.id)) {
                     v.comesAt[g.id] = at + Pause(v, g);
@@ -171,7 +176,7 @@ namespace Astra.Rules
             }
             foreach (Village.Building b in v.buildings) {
                 if (b.errand != null && b.errand.endsAt <= at) {
-                    Bring(v, content.Thing(b.type), b.errand, false);
+                    Bring(v, content.Thing(b.type), b.errand, false, b);
                     b.since = b.errand.endsAt;
                     b.errand = null;
                 }
@@ -179,7 +184,7 @@ namespace Astra.Rules
             List<Village.Thing> gone = new();
             foreach (Village.Thing t in v.things) {
                 if (t.errand != null && t.errand.endsAt <= at) {
-                    Bring(v, content.Thing(t.kind), t.errand, t.left <= 1);
+                    Bring(v, content.Thing(t.kind), t.errand, t.left <= 1, null);
                     t.errand = null;
                     t.left--;
                     if (t.left <= 0) {
@@ -194,12 +199,33 @@ namespace Astra.Rules
             foreach (WildDef g in def.groups) {
                 if (v.wildSeed != 0 && v.comesAt.Or(g.id, long.MaxValue) <= at) {
                     v.comesAt.Remove(g.id);
-                    if (There(v, g.id) < Most(v, g)) {
-                        Come(v, g);
+                    if (Room(v, g)) {
+                        if (g.id == GAME) {
+                            Herd(v, g);
+                        } else {
+                            Come(v, g);
+                        }
                     }
                 }
             }
             Wake(v, at);
+        }
+
+        /// <summary>Whether something of this group may come. Stags count among the game as well, although they come by themselves. A herd that is on its way comes as a whole.</summary>
+        private bool Room(Village v, WildDef g) {
+            bool game = g.id == GAME;
+            return game && v.herd > 0 || There(v, g.id) + (game ? There(v, STAGS) : 0) < Most(v, g);
+        }
+
+        /// <summary>Game comes in herds: two at once, if there is room for one. Nobody counts again before the player does something. Until then one more comes after every further pause,
+        /// in all one more than there is room for, so whoever was away for long finds more than usual.</summary>
+        private void Herd(Village v, WildDef g) {
+            Come(v, g);
+            if (v.herd == 0) {
+                Come(v, g);
+                v.herd++;
+            }
+            v.herd = v.herd >= Most(v, g) ? 0 : v.herd + 1;
         }
 
         /// <summary>Whoever clears trees and rocks may find an animal behind them, even if there are enough already.</summary>
@@ -385,14 +411,89 @@ namespace Astra.Rules
 
         /// <summary>What it brings in food, gold or oil.</summary>
         public long Gain(Village v, ThingDef t) {
-            if (t.pays == "") {
+            return t.pays == "" ? 0 : Paid(v, t, Usual(v, t));
+        }
+
+        /// <summary>What the table says for this age.</summary>
+        public long Usual(Village v, ThingDef t) {
+            return t.amounts[In(v, t.amounts.Count)];
+        }
+
+        /// <summary>What the visit with that number finds there: a little more or less than usual.</summary>
+        private long Found(Village v, ThingDef t, long nth) {
+            long usual = Usual(v, t);
+            long off = nth == 0 ? 0 : usual * t.varies / 100;
+            return usual - off + Lot(t, nth, 3, 2 * off + 1);
+        }
+
+        /// <summary>A lot out of so many for the visit with that number; each question has a turn of its own, from the third on. Nothing but the number decides, so a device knows it as well as the server,
+        /// and nobody gets another one by waiting, or by calling somebody back and sending them again.</summary>
+        private long Lot(ThingDef t, long nth, int turn, long lots) {
+            long chance = nth * 1000 + def.things.IndexOf(t);
+            for (int i = 0; i < turn; i++) { // so that numbers that follow each other have nothing in common
+                chance = (chance ^ ((long)((ulong)chance >> 32))) * 6364136223846793005L + 1442695040888963407L;
+            }
+            return ((long)((ulong)chance >> 33)) % lots;
+        }
+
+        /// <summary>Whether it makes a difference which visit it is.</summary>
+        private static bool Differs(ThingDef t) {
+            return t.varies > 0 || t.goods > 0;
+        }
+
+        /// <summary>So many visits to one of these have come home.</summary>
+        public long Home(Village v, ThingDef t) {
+            return v.stats.Or(Counts(t) + ":" + t.id, 0);
+        }
+
+        /// <summary>The number of the next visit to one of these: after all that have come home, and those that are under way.</summary>
+        public long Nth(Village v, ThingDef t) {
+            return Nth(v, t, null);
+        }
+
+        /// <summary>The number with which somebody comes home who is under way. Whoever is back first has the lower one: so none is left out, and none is there twice, whoever is called back or brought home for Crowns.</summary>
+        public long Nth(Village v, ThingDef t, Village.Errand e) {
+            if (!Differs(t)) {
                 return 0;
             }
-            int more = rules.growth.Sum(v, "yield:" + t.id, false);
-            if (t.group == "" || Hunted(t)) {
-                more += rules.growth.Sum(v, "harvest", false) + rules.growth.Sum(v, t.group == "" ? "yield:gather" : "yield:game", false);
+            long n = Home(v, t) + 1;
+            foreach (Village.Thing lies in v.things) {
+                n += lies.kind == t.id && Before(lies.errand, e) ? 1 : 0;
             }
-            return VillageRules.Portion(t.amounts[In(v, t.amounts.Count)], content.Common(t.pays) ? 100 + more : 100);
+            foreach (Village.Building b in v.buildings) {
+                n += b.type == t.id && Before(b.errand, e) ? 1 : 0;
+            }
+            return n;
+        }
+
+        private static bool Before(Village.Errand one, Village.Errand other) {
+            return one != null && (other == null || one.endsAt < other.endsAt);
+        }
+
+        /// <summary>The trade goods that come along with the visit of that number, mostly none. The app tells nobody before that.</summary>
+        public Bag Along(Village v, ThingDef t, long nth) {
+            Bag all = new();
+            if (t.goods > 0) {
+                all[content.depot.common[(int)Lot(t, nth, 4, content.depot.common.Count)]] = (long)t.goods;
+            } else if (Lot(t, nth, 4, 1000) < Chance(v, t)) {
+                int least = t.least[In(v, t.least.Count)];
+                all[t.good] = least + Lot(t, nth, 5, t.more[In(v, t.more.Count)] - least + 1);
+            }
+            return all;
+        }
+
+        /// <summary>What somebody has in the hand who has found so much, with everything that is added in this town.</summary>
+        public long Paid(Village v, ThingDef t, long found) {
+            return Paid(v, t, found, null);
+        }
+
+        /// <summary>The same for a tree or a mine in its place: some wonders help what stands close to them, and some stores do.</summary>
+        public long Paid(Village v, ThingDef t, long found, Village.Building b) {
+            int more = rules.growth.Sum(v, "yield:" + t.id, false) + Placed(v, b);
+            if (t.group == "" || Hunted(t)) {
+                more += rules.growth.Sum(v, "harvest", false) + rules.growth.Sum(v, t.group == "" ? "yield:gather" : "yield:game", false) + rules.growth.Around(v, "yield:gather", b);
+            }
+            return VillageRules.Portion(found, content.Common(t.pays) ? 100 + more : 100);
         }
 
         /// <summary>A list has a value for every age, or one for all of them.</summary>
@@ -400,18 +501,22 @@ namespace Astra.Rules
             return Math.Min(rules.Era(v), size) - 1;
         }
 
-        /// <summary>How long somebody is away for it.</summary>
+        /// <summary>How long somebody is away for it. Hunting and gathering can become quicker until a second is left.</summary>
         public long ErrandMs(Village v, ThingDef t) {
+            return ErrandMs(v, t, null);
+        }
+
+        public long ErrandMs(Village v, ThingDef t, Village.Building b) {
             string kind = t.group == "" ? "time:gather" : Hunted(t) ? "time:hunt" : "";
-            int off = kind == "" ? 0 : Math.Min(Growth.MOST_OFF, rules.growth.Sum(v, kind, false));
             int era = rules.Era(v);
-            return VillageRules.Portion((era <= t.soon.Count ? t.soon[era - 1] : t.seconds) * 1000L, 100 - off);
+            long ms = (era <= t.soon.Count ? t.soon[era - 1] : t.seconds) * 1000L;
+            return kind == "" ? ms : Math.Max(1000, VillageRules.Portion(ms, 100 - Math.Min(100, rules.growth.Sum(v, kind, false) + rules.growth.Around(v, kind, b))));
         }
 
         /// <summary>How much of it is owed to a blessing.</summary>
-        private long Blessed(Village v, ThingDef t) {
+        private long Blessed(Village v, ThingDef t, long nth) {
             bool helps = t.group == "" || Hunted(t);
-            return helps ? VillageRules.Portion(t.amounts[In(v, t.amounts.Count)], rules.goods.Sum(v, "harvest")) : 0;
+            return helps ? VillageRules.Portion(Found(v, t, nth), rules.goods.Sum(v, "harvest")) : 0;
         }
 
         public Bag Price(Village v, ThingDef t) {
@@ -423,10 +528,15 @@ namespace Astra.Rules
             return price;
         }
 
-        /// <summary>Everything this visit brings for certain: a trade good that may come along is not in it. last: nothing of it is left afterwards.</summary>
-        public Bag Brings(Village v, ThingDef t, bool last) {
+        /// <summary>Everything the visit with that number brings for certain: a trade good that may come along is not in it. last: nothing of it is left afterwards.</summary>
+        public Bag Brings(Village v, ThingDef t, long nth, bool last) {
+            return Brings(v, t, nth, last, null);
+        }
+
+        /// <summary>The same for a tree or a mine in its place.</summary>
+        public Bag Brings(Village v, ThingDef t, long nth, bool last, Village.Building b) {
             Bag all = new();
-            long gain = Gain(v, t);
+            long gain = t.pays == "" ? 0 : Paid(v, t, Found(v, t, nth), b);
             if (gain > 0) {
                 all[t.pays] = gain;
             }
@@ -446,9 +556,33 @@ namespace Astra.Rules
             return t.armies == 0 ? 0 : t.armies * content.Tactic(t.army).space;
         }
 
-        /// <summary>When a Fruit Tree or a Gold Mine can be visited again.</summary>
+        /// <summary>How long a Fruit Tree or a Gold Mine rests after a visit: in its place, or somewhere in the town.</summary>
+        public long RestMs(Village v, ThingDef t, Village.Building b) {
+            long ms = VillageRules.Portion(t.rest[rules.Era(v) - 1] * 1000L, 100 - Math.Min(100, rules.growth.Sum(v, "time:regrow", false) + rules.growth.Around(v, "time:regrow", b)));
+            return Math.Max(REST_MS, ms);
+        }
+
+        /// <summary>When it can be visited again.</summary>
         public long RipeAt(Village v, Village.Building b) {
-            return b.since + content.Thing(b.type).rest[rules.Era(v) - 1] * 1000L;
+            return b.since + RestMs(v, content.Thing(b.type), b);
+        }
+
+        /// <summary>The Fruit Trees and Gold Mines that can be visited now.</summary>
+        internal List<Village.Building> Ripe(Village v, long now) {
+            List<Village.Building> ripe = new();
+            foreach (Village.Building b in v.buildings) {
+                if (content.Thing(b.type) != null && b.job == null && b.errand == null && b.level > 0 && RipeAt(v, b) <= now) {
+                    ripe.Add(b);
+                }
+            }
+            return ripe;
+        }
+
+        /// <summary>However long they rest after a change, what was ripe before it can still be visited.</summary>
+        internal void Stay(Village v, List<Village.Building> ripe, long now) {
+            foreach (Village.Building b in ripe) {
+                b.since = Math.Min(b.since, now - RestMs(v, content.Thing(b.type), b));
+            }
         }
 
         /// <summary>How often in a thousand visits a trade good comes along in this town.</summary>
@@ -482,22 +616,18 @@ namespace Astra.Rules
             if (d.armies > 0 && rules.UsedCapacity(v, CAMP) + ArmyRoom(d) > rules.Capacity(v, CAMP)) {
                 return VillageRules.CAPACITY;
             }
-            if (rules.BusyCitizens(v) + d.workers > rules.Citizens(v)) {
+            if (!rules.Hands(v, d.workers)) {
                 return VillageRules.NO_CITIZEN;
             }
-            string gate = rules.Pay(v, Price(v, d), 1);
+            Bag price = Price(v, d);
+            string gate = rules.Pay(v, price, 1);
             if (gate != VillageRules.OK) {
                 return gate;
             }
             Village.Errand e = new Village.Errand();
             e.startedAt = now;
-            e.endsAt = now + ErrandMs(v, d);
-            int chance = Chance(v, d);
-            if (d.goods > 0) {
-                e.good = rules.goods.AnyGood(v, false);
-            } else if (chance >= 1000 || chance > 0 && v.luck != 0 && rules.growth.Roll(v, 1000) < chance) {
-                e.good = d.good;
-            }
+            e.endsAt = now + ErrandMs(v, d, b);
+            e.paid.PutAll(price);
             if (b != null) {
                 b.errand = e;
             } else {
@@ -509,23 +639,56 @@ namespace Astra.Rules
             return VillageRules.OK;
         }
 
-        private void Bring(Village v, ThingDef t, Village.Errand e, bool last) {
-            foreach (KeyValuePair<string, long> got in Brings(v, t, last)) {
-                rules.Stock(v, got.Key, got.Value);
-                v.Count("got:" + got.Key, content.Common(got.Key) ? got.Value : 0);
+        /// <summary>The errand of whoever has gone to that tree, that mine or that thing, by its number. Null if nobody has.</summary>
+        public Village.Errand Errand(Village v, int id) {
+            Village.Building b = v.At(id);
+            Village.Thing t = v.Lying(id);
+            return b != null ? b.errand : t != null ? t.errand : null;
+        }
+
+        /// <summary>building is the number of the tree, the mine or the thing. Whoever has gone there is back at once, brings nothing, and leaves everything as it was. Half of what it takes to clear something is
+        /// given back, however soon that is. Nobody lets go of an animal.</summary>
+        internal string CancelWork(Village v, PlayerAction a) {
+            Village.Building b = v.At(a.building);
+            Village.Thing t = v.Lying(a.building);
+            if (Errand(v, a.building) == null) {
+                return VillageRules.NOTHING_THERE;
             }
-            v.Count("blessed:harvest", content.Common(t.pays) ? Blessed(v, t) : 0);
-            if (e.good != "") {
-                int more = t.goods > 0 ? 0 : t.more[In(v, t.more.Count)] - t.least[In(v, t.least.Count)];
-                long count = t.goods > 0 ? t.goods : t.least[In(v, t.least.Count)] + (more > 0 ? Draw(v, more + 1) : 0);
-                v.resources.Plus(e.good, count);
+            ThingDef d = content.Thing(b != null ? b.type : t.kind);
+            if (Hunted(d)) {
+                return VillageRules.BAD_REQUEST;
+            }
+            foreach (KeyValuePair<string, long> e in Errand(v, a.building).paid) {
+                rules.Stock(v, e.Key, e.Value / 2);
+            }
+            if (b != null) {
+                b.errand = null;
+            } else {
+                t.errand = null;
+            }
+            return VillageRules.OK;
+        }
+
+        /// <summary>Under which name it is counted.</summary>
+        private static string Counts(ThingDef t) {
+            return Hunted(t) ? "hunted" : Cleared(t) ? "cleared" : t.group == "" ? "gathered" : "found";
+        }
+
+        private void Bring(Village v, ThingDef t, Village.Errand e, bool last, Village.Building b) {
+            long nth = Nth(v, t, e);
+            foreach (KeyValuePair<string, long> got in Brings(v, t, nth, last, b)) {
+                long kept = rules.Stock(v, got.Key, got.Value);
+                v.Count("got:" + got.Key, content.Common(got.Key) ? kept : 0);
+            }
+            v.Count("blessed:harvest", content.Common(t.pays) ? Blessed(v, t, nth) : 0);
+            foreach (KeyValuePair<string, long> got in Along(v, t, nth)) {
+                v.resources.Plus(got.Key, got.Value);
             }
             if (t.armies > 0) {
                 v.stock.Plus(t.army, t.armies);
             }
-            string what = Hunted(t) ? "hunted" : Cleared(t) ? "cleared" : t.group == "" ? "gathered" : "found";
-            v.Count(what, 1);
-            v.Count(what + ":" + t.id, Hunted(t) || t.group == "" ? 1 : 0); // some quests ask for one kind of game, or for trees and not for mines
+            v.Count(Counts(t), 1);
+            v.Count(Counts(t) + ":" + t.id, Hunted(t) || t.group == "" || Differs(t) ? 1 : 0); // some quests ask for one kind of game, or for trees and not for mines
             v.Count("cleared", t.id.StartsWith(RUINS) ? 1 : 0); // they cost nothing, but they are in the way as well
         }
 
@@ -564,7 +727,17 @@ namespace Astra.Rules
             foreach (Content.PlacedDef p in layout) {
                 paved = p.type == ROAD ? Math.Max(paved, p.level) : paved;
             }
-            return paved == 0 ? 0 : Network(layout).buildings.Count * def.roads.health[Math.Min(paved, def.roads.health.Count) - 1];
+            return Sheltered(Network(layout), paved);
+        }
+
+        /// <summary>The same for a town as it stands.</summary>
+        public int Sheltered(Village v) {
+            return Sheltered(Network(v), v.paved);
+        }
+
+        /// <summary>The same with roads of this level.</summary>
+        public int Sheltered(Paths n, int paved) {
+            return paved == 0 ? 0 : n.buildings.Count * def.roads.health[Math.Min(paved, def.roads.health.Count) - 1];
         }
 
         /// <summary>The same for buildings that belong to nobody yet: here they are counted by their place in the list.</summary>
@@ -613,6 +786,36 @@ namespace Astra.Rules
             return n;
         }
 
+        /// <summary>How much more a building brings because of its place, in percent: on a road to the Town Center, and beside the store for what it makes.</summary>
+        public int Placed(Village v, Village.Building b) {
+            if (b == null) {
+                return 0;
+            }
+            int road = rules.growth.Sum(v, "connected:" + b.type, false);
+            int store = rules.growth.Sum(v, "beside:" + b.type, false);
+            return (road > 0 && Network(v).buildings.Contains(b.id) ? road : 0) + (store > 0 && Beside(v, b) ? store : 0);
+        }
+
+        private bool Beside(Village v, Village.Building b) {
+            BuildingDef def = content.Building(b.type);
+            foreach (Village.Building o in v.buildings) {
+                if (o.type == def.beside) {
+                    BuildingDef store = content.Building(o.type);
+                    if (def.within > 0 ? Growth.Reaches(store, o.x, o.y, def.within, def, b.x, b.y) : Touches(def, b, store, o)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        /// <summary>Whether two buildings stand edge to edge.</summary>
+        private static bool Touches(BuildingDef one, Village.Building a, BuildingDef other, Village.Building b) {
+            bool above = a.x < b.x + other.size && b.x < a.x + one.size;
+            bool level = a.y < b.y + other.size && b.y < a.y + one.size;
+            return above && (a.y + one.size == b.y || b.y + other.size == a.y) || level && (a.x + one.size == b.x || b.x + other.size == a.x);
+        }
+
         /// <summary>The tiles that touch a building with an edge.</summary>
         private List<int> Around(Content.PlacedDef b) {
             int across = content.rules.gridSize;
@@ -633,19 +836,25 @@ namespace Astra.Rules
             }
         }
 
-        /// <summary>So many percent of what a lonely road brings: the more buildings lie on it, the more.</summary>
+        /// <summary>So many percent of what a lonely road brings: the more buildings lie on it, the more, and a wonder that draws travelers has to lie on it as well.</summary>
         private int Busyness(Village v, Paths n) {
-            return 100 + def.roads.each * n.buildings.Count + rules.growth.Sum(v, "toll", false) + content.alliances.Perk(v.allianceLevel, "toll");
+            int drawn = 0;
+            foreach (Village.Building b in v.buildings) {
+                foreach (Content.TraitDef t in content.Building(b.type).gives) {
+                    drawn += t.kind == "connected:toll" && rules.growth.Complete(b) && n.buildings.Contains(b.id) ? rules.growth.Gives(v, t) : 0;
+                }
+            }
+            return 100 + def.roads.each * n.buildings.Count + rules.growth.Sum(v, "toll", false) + drawn + content.alliances.Perk(v.allianceLevel, "toll");
         }
 
-        /// <summary>Gold in an hour, on roads of this level.</summary>
+        /// <summary>Gold in an hour, on roads of this level, for showing.</summary>
         public long TollRate(Village v, Paths n, int paved) {
             return VillageRules.Portion(n.roads.Count * def.roads.toll[paved - 1], Busyness(v, n));
         }
 
-        /// <summary>As much gold as can lie on roads of this level.</summary>
+        /// <summary>As much gold as can lie on roads of this level: whole coins on every tile.</summary>
         public long TollMost(Village v, Paths n, int paved) {
-            return n.roads.Count * VillageRules.Portion(def.roads.most[paved - 1], Busyness(v, n));
+            return n.roads.Count * ((long)def.roads.most[paved - 1] * Busyness(v, n) / 100);
         }
 
         /// <summary>What the travelers have left so far. Nobody pays while the roads are being paved.</summary>
@@ -653,9 +862,9 @@ namespace Astra.Rules
             if (v.paving != null) {
                 return v.toll;
             }
-            long rate = TollRate(v, n, v.paved);
-            long grown = Math.Min(TollMost(v, n, v.paved), v.toll + Math.Max(0, now - v.tollSince) * rate / HOUR_MS);
-            return Math.Max(v.toll, grown);
+            long hundredths = (long)n.roads.Count * def.roads.toll[v.paved - 1] * Busyness(v, n); // an hour; only what comes of it in the whole time is rounded
+            long since = Math.Min(1_000 * HOUR_MS, Math.Max(0, now - v.tollSince)); // they are full long before
+            return Math.Max(v.toll, Math.Min(TollMost(v, n, v.paved), v.toll + since * hundredths / (100 * HOUR_MS)));
         }
 
         /// <summary>Counts the toll before something changes that it depends on.</summary>
@@ -690,9 +899,16 @@ namespace Astra.Rules
             return n;
         }
 
-        /// <summary>What one more of these costs: some get dearer with every one the town has.</summary>
+        /// <summary>What one more of these costs: some get dearer with every one the town has. Of all that makes building cheaper, a new House and new road only know what holds for every building.</summary>
         public Bag PlacePrice(Village v, BuildingDef d) {
-            return rules.CheaperBuilding(v, d, Listed(v, d));
+            if (d.id != HOUSE && !d.Is(ROAD)) {
+                return rules.CheaperBuilding(v, d, Listed(v, d));
+            }
+            Bag price = new();
+            foreach (KeyValuePair<string, long> e in Listed(v, d)) {
+                price[e.Key] = VillageRules.Portion(e.Value, 100 - Math.Min(Growth.MOST_OFF, rules.growth.Sum(v, "cost:building", false)));
+            }
+            return price;
         }
 
         /// <summary>The same for a town to which nothing makes building cheaper.</summary>
@@ -720,7 +936,7 @@ namespace Astra.Rules
             if (d.At(v.paved + 1).era > rules.Era(v)) {
                 return VillageRules.ERA_REQUIRED;
             }
-            if (rules.BusyCitizens(v) + rules.Workers(v, d, v.paved + 1) > rules.Citizens(v)) {
+            if (!rules.Hands(v, rules.Workers(v, d, v.paved + 1))) {
                 return VillageRules.NO_CITIZEN;
             }
             Bag price = rules.BuildPrice(v, d, v.paved + 1);

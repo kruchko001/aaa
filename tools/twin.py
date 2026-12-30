@@ -33,6 +33,7 @@ SPECIAL = {  # what the two languages do in their own way
     return ((ulong)value).ToString("x16");
 }''',
     ("Battle", "fallen"): "",
+    ("Battle", "survivors"): "",
     ("Village", "numbers"): '''private static void Numbers<T>(StringBuilder s, SortedDictionary<string, T> map) {
     foreach (KeyValuePair<string, T> e in map) {
         s.Append(e.Key).Append('=').Append(e.Value).Append(',');

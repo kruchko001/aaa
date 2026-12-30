@@ -48,7 +48,12 @@ namespace Astra.Game
         // ---------------------------------------------------------------- names and pictures
 
         /// <summary>A plain skill has no name of its own: it is called like what it gives when it has reached that level.</summary>
-        public string Name(Content.SubjectDef s, int level) => s.name.Length > 0 ? s.name.Replace("{0}", s.of) : string.Join(", ", s.gives.Select(g => Texts.Grows(Content, g.kind, g.tenths * Math.Max(1, level))));
+        public string Name(Content.SubjectDef s, int level) => s.name.Length > 0 ? s.name.Replace("{0}", s.of) : All(s, Math.Max(1, level));
+
+        /// <summary>What so many levels give together, one line for each kind: with some a level gives more from the fiftieth on, with some every level something of its own.</summary>
+        private static IEnumerable<(string kind, int tenths)> Gains(Content.SubjectDef s, int level) => s.gives.GroupBy(g => g.kind).Select(k => (k.Key, k.Sum(g => Growth.Given(g, level))));
+
+        private string All(Content.SubjectDef s, int level) => string.Join(", ", Gains(s, level).Select(g => Texts.Grows(Content, g.kind, g.tenths)));
 
         /// <summary>A technology or skill that is newer than this app shows what it gives.</summary>
         public Pic Picture(Content.SubjectDef s) => Pictures.Has("subject/" + s.id) ? Icons.Of("subject/" + s.id) : app.Growth.Of(s.gives[0].kind);
@@ -129,7 +134,7 @@ namespace Astra.Game
         /// <summary>Something can be learned here now.</summary>
         private static void Mark(Transform card)
         {
-            Kit.Badge(card, "!", "badge-good");
+            Kit.Badge(card, "!", "badge-good", over: -2);
         }
 
         private void Open(Content.FieldDef f) => app.Windows.Over(f.name, column =>
@@ -275,14 +280,14 @@ namespace Astra.Game
             else Lay(picture, s, 106, false);
             RectTransform words = TownWindows.Words(top, Texts.Get("level.of", level, s.most), "");
             if (!Researched(s))
-                foreach (Content.GainDef g in s.gives)
-                    Kit.Label(words, level == 0 || level == s.most ? Texts.Grows(Content, g.kind, g.tenths * Math.Max(1, level)) : Texts.Grows(Content, g.kind, g.tenths * level, g.tenths * (level + 1)), 19, TextAnchor.MiddleLeft, level == 0 ? Kit.Ink : Kit.Gold);
+                foreach ((string kind, int tenths) in Gains(s, Math.Max(1, level)))
+                    Kit.Label(words, Texts.Grows(Content, kind, tenths, level == 0 || level == s.most ? 0 : Gains(s, level + 1).First(g => g.kind == kind).tenths), 19, TextAnchor.MiddleLeft, level == 0 ? Kit.Ink : Kit.Gold);
             if (place != null) app.Growth.Running(column, place);
             else if (gate == VillageRules.OK) Begin(s, level, words);
             else Kit.Label(words, gate == VillageRules.MAX_LEVEL ? Texts.Get("building.highest") : app.Growth.Hindrance(Growth.HouseOf(s.id), s.id, gate), 17, TextAnchor.MiddleLeft, gate == VillageRules.MAX_LEVEL ? Kit.Gold : Kit.Bad);
             if (Researched(s)) Steps(column, s, level);
             else if (s.most > 1 && level < s.most)
-                TownWindows.Note(column, Texts.Get("school.most", string.Join(", ", s.gives.Select(g => Texts.Grows(Content, g.kind, g.tenths * s.most)))));
+                TownWindows.Note(column, Texts.Get("school.most", All(s, s.most)));
             Missing(column, s);
         });
 
@@ -316,15 +321,20 @@ namespace Astra.Game
                 lines.GetComponent<VerticalLayoutGroup>().childForceExpandWidth = true;
                 foreach (Content.GainDef g in s.gives.Where(g => g.level == step)) Kit.Label(lines, Texts.Grows(Content, g.kind, g.tenths), 17, TextAnchor.MiddleLeft, c);
                 int era = Growth.LessonEra(s.id, n);
+                Content.AskDef a = s.later.Find(x => x.level == step && Village.learned.Or(x.subject, 0) < x.known);
                 if (era > Rules.Era(Village)) Kit.Size(Kit.OneLine(Kit.Label(row, Texts.Age(Content, era), 15, TextAnchor.MiddleRight, Kit.Bad)), 170, 24);
+                else if (a != null && n > level) Kit.Size(Kit.OneLine(Kit.Label(row, Texts.Get("lesson.house", Content.Subject(a.subject).name, a.known), 15, TextAnchor.MiddleRight, Kit.Bad)), 250, 24);
             }
         }
 
         /// <summary>What has to be learned before, as far as it is not, with the way there.</summary>
         private void Missing(RectTransform column, Content.SubjectDef s)
         {
-            List<(Content.SubjectDef root, int level)> all = s.roots.Where(r => Village.learned.Or(r.Key, 0) < r.Value).Select(r => (Content.Subject(r.Key), r.Value)).ToList();
-            if (all.Count == 0 || Growth.Prepared(Village, s)) return;
+            int next = Level(s) + 1;
+            if (Growth.Prepared(Village, s, next)) return;
+            List<(Content.SubjectDef root, int level)> Short(IEnumerable<(string id, int level)> asked) => asked.Where(a => Village.learned.Or(a.id, 0) < a.level).Select(a => (Content.Subject(a.id), a.level)).ToList();
+            List<(Content.SubjectDef root, int level)> all = Short(s.later.Where(a => a.level == next).Select(a => (a.subject, a.known)));
+            if (all.Count == 0) all = Short(s.roots.Select(r => (r.Key, r.Value)));
             TownWindows.Heading(column, all.Count > 5 ? Texts.Get("school.all", s.roots.Count - all.Count, s.roots.Count) : Texts.Get(s.any && all.Count > 1 ? "school.any" : "school.first"));
             foreach ((Content.SubjectDef root, int level) in all.Take(5))
             {

@@ -5,6 +5,7 @@ import com.astra.content.Content.AwardDef;
 import com.astra.content.Content.CurrencyDef;
 import com.astra.content.Content.NamedDef;
 import com.astra.content.Content.RaidDef;
+import com.astra.content.Content.UnitDef;
 import com.astra.sim.Battle;
 import com.astra.sim.BattleRecord;
 import com.astra.sim.BattleResult;
@@ -13,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.SplittableRandom;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 /** Attacks on other players' towns: what can be taken, what they cost those who defend, how long there is peace afterwards, and what a defender gets. Only the server asks. */
 public final class Raids {
@@ -35,6 +37,12 @@ public final class Raids {
         int prey = rules.prey(era, attacker);
         booty.stores.putAll(rules.raidable(v, attacker));
         for (NamedDef r : content.resources) {
+            Map<Integer, Long> stock = new TreeMap<>();
+            long[] lies = rules.lying(v, r.id);
+            for (int i = 0; i < lies.length; i++) {
+                stock.put(v.buildings.get(i).y * content.rules.gridSize + v.buildings.get(i).x, lies[i]);
+            }
+            booty.lies.put(r.id, stock);
             Map<Integer, Long> waits = new TreeMap<>();
             long all = 0;
             for (Village.Building b : v.buildings) {
@@ -44,12 +52,12 @@ public final class Raids {
                     all += ready;
                 }
             }
-            long open = rules.hidden(v, r.id, Math.min(def.mostOf(r.id, era), all * def.waitingOf(r.id, era) / 100 * prey / 100));
+            long open = Math.min(rules.limit(v, r.id), rules.hidden(v, all * def.waitingOf(r.id, era) / 100 * prey / 100));
             for (Map.Entry<Integer, Long> e : waits.entrySet()) {
                 booty.outside.put(e.getKey(), open * e.getValue() / all);
             }
             long won = v.warLoot.getOrDefault(r.id, 0L) * def.posted.get(era - 1) / 100 * prey / 100;
-            booty.posted.put(r.id, rules.hidden(v, r.id, Math.min(def.mostOf(r.id, era), won)));
+            booty.posted.put(r.id, Math.min(rules.limit(v, r.id), rules.hidden(v, won)));
         }
         List<String> goods = new ArrayList<>();
         for (CurrencyDef c : content.currencies) {
@@ -146,9 +154,10 @@ public final class Raids {
 
     /** What the battle has cost those who defended the town at home: generals rest for as long as their wounds ask for, and donated troops who came out are used up. */
     public void defended(Village v, Battle battle, long now) {
+        boolean ready = rules.growth.sum(v, Goods.REARM, false) > 0;
         for (int i = 0; i < battle.structures.size(); i++) {
             Battle.Structure s = battle.structures.get(i);
-            if (s.sprung && rules.growth.sum(v, "rearm", false) == 0) {
+            if (s.sprung && !ready) {
                 spring(v, s.stat);
             }
             List<BattleRecord.GuardGroup> groups = battle.structures.get(i).stat.guards;
@@ -157,12 +166,38 @@ public final class Raids {
                 int out = g.role.isEmpty() ? 0 : battle.cameOut(i, k);
                 BattleRecord.UnitStat who = battle.record.unitStats.get(g.stat);
                 if (out > 0 && g.role.equals(RecordBuilder.GENERAL)) {
-                    wound(v, who.type, battle.vigour(g.stat), content.growth.rest.defenceSeconds, now);
+                    wound(v, who.type, battle.vigour(g.stat), content.growth.rest.own.getOrDefault(who.type, content.growth.rest.defenceSeconds), now);
                 } else if (out > 0 && g.role.equals(RecordBuilder.DONATED)) {
-                    spend(v, who.type, who.level, out);
+                    spend(v, who.type, who.level, g.nation, out);
                 }
             }
         }
+    }
+
+    /** The Blessings of the defender have served in one more attack. The last thing of all: they work until everything is settled. */
+    public void served(Village v, Battle battle, long now) {
+        boolean sprung = false;
+        for (Battle.Structure s : battle.structures) {
+            sprung = sprung || s.sprung;
+        }
+        rules.goods.defended(v, suffered(battle), sprung, now);
+    }
+
+    /** Whether an attack was bad enough to count for the Blessings of the town. */
+    private boolean suffered(Battle battle) {
+        return battle.percent() > def.refundPercent;
+    }
+
+    /** And those of the attacker: it depends on who came onto the field. */
+    public void attacked(Village v, Battle battle, long now) {
+        TreeSet<String> came = new TreeSet<>();
+        for (Battle.Unit u : battle.units) {
+            UnitDef who = content.unit(u.stat.type);
+            if (who != null && (u.turnedUntil > 0 ? 1 - u.side : u.side) == Battle.ATTACKER) {
+                came.addAll(Growth.wordsFor(who));
+            }
+        }
+        rules.goods.attacked(v, came, now);
     }
 
     private static void spring(Village v, BattleRecord.StructureStat where) {
@@ -176,19 +211,22 @@ public final class Raids {
         return content.growth.rest.own.getOrDefault(general, content.growth.rest.attackSeconds);
     }
 
-    /** A general comes back from every battle, and rests for as long as the wounds ask for: so many seconds with no hitpoints left. */
+    /**
+     * A general comes back from every battle and rests: so many seconds with no hitpoints left. What has been learned makes that shorter, first in percent and then
+     * by whole hours. For whoever has some hitpoints left, as large a part of the time that nothing has made shorter is over already.
+     */
     public void wound(Village v, String general, int left, int seconds, long now) {
         Village.General g = v.generals.get(general);
         if (g != null) {
-            long rest = seconds * 10L * (100 - left);
-            g.restUntil = left == 100 ? 0 : now + VillageRules.portion(rest, 100 - Math.min(Growth.MOST_OFF, rules.growth.sum(v, "rest:generals", false)));
+            long rest = VillageRules.portion(1000L * seconds, 100 - Math.min(Growth.MOST_OFF, rules.growth.sum(v, "rest:generals", false))) - HOUR_MS * rules.growth.sum(v, "rest:hours", false);
+            g.restUntil = left == 100 ? 0 : now + Math.max(0, rest - 10L * seconds * left);
         }
     }
 
-    private static void spend(Village v, String unit, int level, int count) {
+    private static void spend(Village v, String unit, int level, String nation, int count) {
         for (int i = v.guests.size() - 1; i >= 0 && count > 0; i--) {
             Village.Guest g = v.guests.get(i);
-            if (g.unit.equals(unit) && g.level == level) {
+            if (g.unit.equals(unit) && g.level == level && g.nation.equals(nation)) {
                 int gone = Math.min(count, g.count);
                 g.count -= gone;
                 count -= gone;
@@ -220,7 +258,7 @@ public final class Raids {
                 award.put(Goods.CROWNS, (long) a.crowns);
             }
         }
-        int back = Math.min(Growth.MOST_OFF, rules.bonus(v.nation, VillageRules.STOLEN) + (battle.percent() >= def.refundPercent ? rules.growth.sum(v, "refund", false) : 0));
+        int back = Math.min(Growth.MOST_OFF, rules.bonus(v.nation, VillageRules.STOLEN) + (suffered(battle) ? rules.growth.sum(v, "refund", false) : 0));
         for (NamedDef r : content.resources) {
             long amount = stolen.getOrDefault(r.id, 0L) * back / 100;
             if (amount > 0) {

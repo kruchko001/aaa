@@ -41,36 +41,47 @@ namespace Astra.Rules
             return quality == 0 ? 0 : b.amounts[Math.Min(quality, b.amounts.Count) - 1];
         }
 
+        /// <summary>The same with what a law adds to every benefit that is there at this quality.</summary>
+        private static int Worth(BoonDef b, int quality, int more) {
+            int worth = Worth(b, quality);
+            return worth > 0 ? worth + more : 0;
+        }
+
+        /// <summary>What a councilor of this quality makes of a benefit in this town.</summary>
+        public int WorthIn(Village v, BoonDef b, int quality) {
+            return Worth(b, quality, rules.laws.Sum(v, "councilors"));
+        }
+
         private bool SpeaksOf(BoonDef b, string kind) {
             return content.Aid(b.benefit).kinds.Contains(kind);
         }
 
-        /// <summary>What a councilor gives of this kind in that chamber.</summary>
-        public int Given(Village.Find f, string kind, string wing) {
+        /// <summary>What a councilor gives of this kind in that chamber. more is added to each benefit.</summary>
+        public int Given(Village.Find f, string kind, string wing, int more) {
             FindDef d = content.Find(f.kind);
             int total = 0;
             if (d != null) {
                 foreach (BoonDef b in Benefits(d, wing)) {
-                    total += SpeaksOf(b, kind) ? Worth(b, f.rank) : 0;
+                    total += SpeaksOf(b, kind) ? Worth(b, f.rank, more) : 0;
                 }
             }
             return total;
         }
 
-        /// <summary>All councilors of one chamber and its Committees. A law makes what the councilors give more, but not what the Committees add.</summary>
+        /// <summary>All councilors of one chamber and its Committees. A law adds a point to every benefit of a councilor, but none to what the Committees add.</summary>
         public int Sum(Village v, string kind, string wing) {
             int total = 0;
+            int more = rules.laws.Sum(v, "councilors");
             bool anybody = false;
             foreach (Village.Find f in v.finds) {
                 if (f.wing == wing && f.house == HOUSE) {
-                    total += Given(f, kind, wing);
+                    total += Given(f, kind, wing, more);
                     anybody = true;
                 }
             }
             if (!anybody) {
                 return 0;
             }
-            total = total == 0 ? 0 : (int)VillageRules.Portion(total, 100 + rules.laws.Sum(v, "councilors"));
             foreach (CommitteeDef c in def.committees) {
                 total += c.wing == wing ? Adds(v, c, kind) : 0;
             }

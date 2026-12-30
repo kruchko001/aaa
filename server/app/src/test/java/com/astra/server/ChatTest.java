@@ -60,8 +60,8 @@ class ChatTest extends OnServer {
     @Test
     void notEverythingIsAMessage() {
         Player a = alliance(1).get(0);
-        for (String no : List.of("", "  \n ", "\u202E", "x".repeat(161))) {
-            assertEquals("BAD_REQUEST", write(a, no).code());
+        for (String no : List.of("", "  \n ", "\u202E", "x".repeat(161), "\u200B", "\u200C\u200D", "\u00AD", "\u2800", "\u3164 \u115F\u1160\uFFA0", "\u2060\uFE0F", "\uDB40\uDC41")) {
+            assertEquals("BAD_REQUEST", write(a, no).code(), "there is nothing to be seen in it");
         }
         ok(write(a, "x".repeat(160)));
         ok(write(a, "abc\u202Edef e\u0301\u0301\u0301\u0301\u0301\u0301"));
@@ -72,6 +72,52 @@ class ChatTest extends OnServer {
         assertEquals("TOO_FAST", write(a, "again").code(), "five in twenty seconds");
         clock.forward(20_001);
         ok(write(a, "again"));
+    }
+
+    /** Some of these signs are needed: they hold a picture of several together, or a word. */
+    @Test
+    void whatCanBeSeenStaysAsItIs() {
+        Player a = alliance(1).get(0);
+        for (String yes : List.of("\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67", "?", "7", "\uD55C\uAE00", "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645")) {
+            ok(write(a, yes));
+            assertEquals(yes, newest(a).get("words").asText());
+        }
+    }
+
+    /** The regular question brings the newest forty. Whoever scrolls back gets the others, a hundred at a time. */
+    @Test
+    void theBoardGoesBackPageByPage() {
+        List<Player> us = alliance(2);
+        Player a = us.get(0);
+        Player b = us.get(1);
+        long id = a.town().get("membership").get("id").asLong();
+        ok(write(a, "first of all"));
+        for (int i = 0; i < 150; i++) {
+            db.sql("INSERT INTO alliance_news (alliance_id, at, kind, who, other, n, words) VALUES (?, ?, 'chat', 'Friend', '', 1, ?)").params(id, clock.now, "word " + i).update();
+        }
+        found(lord()); // others write in between
+        ok(write(b, "last"));
+        List<JsonNode> all = new java.util.ArrayList<>();
+        board(b).forEach(all::add);
+        assertEquals(40, all.size());
+        long gone = all.get(39).get("id").asLong() - 5;
+        db.sql("UPDATE alliance_news SET n = ? WHERE id = ?").params(b.id, gone).update();
+        ok(membership(b, "unsay", "target", gone));
+        List<Integer> sizes = new java.util.ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            Reply page = b.get("/v1/alliance/news?before=" + all.get(all.size() - 1).get("id").asLong());
+            ok(page);
+            sizes.add(page.body().size());
+            page.body().forEach(all::add);
+        }
+        long in = db.sql("SELECT COUNT(*) FROM alliance_news WHERE alliance_id = ? AND kind <> 'unsaid'").param(id).query(Long.class).single();
+        assertEquals(in, all.size(), "everything once");
+        assertEquals(List.of(100, (int) in - 140, 0), sizes);
+        List<Long> ids = all.stream().map(n -> n.get("id").asLong()).toList();
+        assertEquals(ids.stream().distinct().sorted(java.util.Comparator.reverseOrder()).toList(), ids, "the newest first");
+        assertFalse(ids.contains(gone));
+        assertTrue(all.stream().anyMatch(n -> n.path("words").asText().equals("first of all")));
+        assertEquals("NO_ALLIANCE", new Player().get("/v1/alliance/news?before=" + ids.get(0)).code());
     }
 
     @Test

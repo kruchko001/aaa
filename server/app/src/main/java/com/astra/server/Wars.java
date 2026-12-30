@@ -21,13 +21,13 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -39,7 +39,7 @@ import org.springframework.transaction.annotation.Transactional;
  * The server's clock moves it on; no device has a say in any step. The rules of scoring:
  * - a base counts with the best attack on it, so a side has at most five stars for every enemy base;
  * - nobody attacks the same base twice, and an attack counts from the moment it begins, whether it is finished or not;
- * - more stars win; then the higher share destroyed; then the fewer steps those best attacks took; else it is a draw.
+ * - more stars win; then the higher average of the bases that were attacked at all; then the fewer steps those best attacks took; else it is a draw.
  * What fights is the War Base as it stood when War Day began, with everybody who had come to defend it. Rows are locked in
  * the order alliances, towns by rising account id, war, bases.
  */
@@ -49,7 +49,8 @@ public class Wars {
     private static final TypeReference<List<PlacedDef>> LAYOUT = new TypeReference<>() {};
     private static final TypeReference<List<RecordBuilder.Host>> HOSTS = new TypeReference<>() {};
     private static final TypeReference<TreeMap<String, Integer>> LEVELS = new TypeReference<>() {};
-    private static final String[] BANDS = {"Visigoths", "Vandals", "Scythians", "Picts", "Huns", "Sea Peoples", "Saxons", "Numidians"};
+    /** Stands before every name of barbarians in a war. No player and no alliance can have it, so the phone knows which names it may translate. */
+    static final String WILD = "~";
     private static final String PLANNING = "planning";
 
     /** A War Base as an attacker finds it. */
@@ -64,7 +65,19 @@ public class Wars {
 
     private record Troop(Long account, String name, int era, int rating, String nation, List<PlacedDef> layout) {}
 
-    private record Score(int stars, int percent, int steps) {}
+    /** The best attacks on {@code bases} bases together. Those that nobody has attacked do not count. */
+    private record Score(int stars, int percent, int bases, int steps) {
+        /** The average destruction in tenths of a percent. */
+        int average() {
+            return bases == 0 ? 0 : (percent * 20 + bases) / (2 * bases);
+        }
+
+        Score and(Score base) {
+            return new Score(stars + base.stars, percent + base.percent, bases + base.bases, steps + base.steps);
+        }
+    }
+
+    private static final RowMapper<Score> SCORE = (r, n) -> new Score(r.getInt(1), r.getInt(2), r.getInt(3), r.getInt(4));
 
     private final JdbcClient db;
     private final Json json;
@@ -194,7 +207,7 @@ public class Wars {
         db.sql("INSERT INTO war (size, state, created_at, planning_until, battle_until) VALUES (?, 'planning', ?, ?, ?)")
                 .params(a.size, now, planned, planned + settings.war().battleMs()).update(key, "id");
         long war = key.getKey().longValue();
-        String band = BANDS[RANDOM.nextInt(BANDS.length)];
+        String band = WILD + content.alliances.bands.get(RANDOM.nextInt(content.alliances.bands.size())).name;
         side(war, 0, a.id, a.name, a.emblem, alliances.levelFor(a.xp), a.glory, both.get(0));
         if (b != null) {
             side(war, 1, b.id, b.name, b.emblem, alliances.levelFor(b.xp), b.glory, both.get(1));
@@ -216,7 +229,7 @@ public class Wars {
             List<Content.BotDef> fitting = content.bots.stream().filter(b -> b.era == f.era).toList();
             Content.BotDef bot = fitting.get(RANDOM.nextInt(fitting.size()));
             int n = times.merge(bot.name, 1, Integer::sum);
-            return new Troop(null, n == 1 ? bot.name : bot.name + " " + n, f.era, 0, "", bot.layout);
+            return new Troop(null, WILD + (n == 1 ? bot.name : bot.name + " " + n), f.era, 0, "", bot.layout);
         }).toList();
     }
 
@@ -302,6 +315,9 @@ public class Wars {
         }
     }
 
+    /** Within that time a war that is due begins if a server runs. */
+    private static final long LATE_MS = 60_000;
+
     /** Every War Base is frozen as it stands now, with everybody who defends it: whatever is changed later counts in the next war. */
     @Transactional
     public boolean beginOne() {
@@ -317,10 +333,14 @@ public class Wars {
                 .query(Long.class).list()) {
             all.put(account, towns.lock(account));
         }
-        record Day(String state, long until) {}
-        Day day = db.sql("SELECT state, battle_until FROM war WHERE id = ? FOR UPDATE").param(war).query((r, n) -> new Day(r.getString(1), r.getLong(2))).single();
+        record Day(String state, long planned, long until) {}
+        Day day = db.sql("SELECT state, planning_until, battle_until FROM war WHERE id = ? FOR UPDATE").param(war)
+                .query((r, n) -> new Day(r.getString(1), r.getLong(2), r.getLong(3))).single();
         if (!day.state.equals(PLANNING)) { // another server was faster
             return true;
+        }
+        if (now - day.planned > LATE_MS) { // no server was there: nobody loses a part of War Day by that
+            day = new Day(day.state, now, now + day.until - day.planned);
         }
         record Own(int side, int level, String donated) {}
         for (Map.Entry<Long, Towns.Held> e : all.entrySet()) {
@@ -339,7 +359,7 @@ public class Wars {
             v.warDay = day.until;
             towns.save(e.getValue());
         }
-        db.sql("UPDATE war SET state = 'battle' WHERE id = ?").param(war).update();
+        db.sql("UPDATE war SET state = 'battle', planning_until = ?, battle_until = ? WHERE id = ?").params(day.planned, day.until, war).update();
         for (long alliance : db.sql("SELECT a.id FROM war_side s JOIN alliance a ON a.id = s.alliance_id WHERE s.war_id = ?").param(war).query(Long.class).list()) {
             news(alliance, now, "war-begins", "", "", 0);
         }
@@ -429,32 +449,43 @@ public class Wars {
         if (!open) {
             throw ApiException.conflict("NOT_BATTLE_DAY");
         }
+        // the first side's base always comes first, so that two who attack each other at the same moment do not wait for each other
+        boolean free = side == 0 || occupy(war, 1 - side, target, now, deadline);
         if (db.sql("UPDATE war_member SET attacks_used = attacks_used + 1 WHERE war_id = ? AND account_id = ? AND attacks_used < ?")
                 .params(war, account, attacks(alliances, me.size)).update() == 0) {
             throw ApiException.conflict("NO_ATTACKS_LEFT");
         }
-        if (db.sql("UPDATE war_member SET busy_until = ? WHERE war_id = ? AND side = ? AND place = ? AND busy_until <= ?")
-                .params(deadline, war, 1 - side, target, now).update() == 0) {
+        if (!free || side == 0 && !occupy(war, 1 - side, target, now, deadline)) {
             throw ApiException.conflict("TARGET_BUSY");
         }
         bell.war(war);
     }
 
-    /** Books the result of an attack that had until {@code deadline}. */
+    private boolean occupy(long war, int side, int place, long now, long until) {
+        return db.sql("UPDATE war_member SET busy_until = ? WHERE war_id = ? AND side = ? AND place = ? AND busy_until <= ?").params(until, war, side, place, now).update() > 0;
+    }
+
+    /** Books the result of an attack that had until {@code deadline}. The two bases in the same order as when it began. */
     void book(long war, int side, int place, int target, long deadline, String by, BattleResult result) {
-        int steps = result.stars == 0 && result.percent == 0 ? 0 : result.ticks; // whoever achieved nothing stands where nobody attacked
-        db.sql("UPDATE war_member SET stars_won = stars_won + ? WHERE war_id = ? AND side = ? AND place = ?")
-                .params(result.stars, war, side, place).update();
-        record Best(Score score, boolean none) {}
-        Best best = db.sql("""
-                SELECT best_stars, best_percent, best_steps, best_by = '' FROM war_member WHERE war_id = ? AND side = ? AND place = ? FOR UPDATE""")
-                .params(war, 1 - side, target).query((r, n) -> new Best(new Score(r.getInt(1), r.getInt(2), r.getInt(3)), r.getBoolean(4))).single();
-        if (best.none || compare(new Score(result.stars, result.percent, steps), best.score) > 0) {
+        if (side == 0) {
+            won(war, side, place, result.stars);
+        }
+        int steps = result.stars == 0 && result.percent == 0 ? 0 : result.ticks; // nobody is quicker at achieving nothing
+        Score best = db.sql("SELECT best_stars, best_percent, best_by <> '', best_steps FROM war_member WHERE war_id = ? AND side = ? AND place = ? FOR UPDATE")
+                .params(war, 1 - side, target).query(SCORE).single();
+        if (best.bases == 0 || compare(new Score(result.stars, result.percent, 1, steps), best) > 0) {
             db.sql("UPDATE war_member SET best_stars = ?, best_percent = ?, best_steps = ?, best_by = ? WHERE war_id = ? AND side = ? AND place = ?")
                     .params(result.stars, result.percent, steps, by, war, 1 - side, target).update();
         }
         free(war, 1 - side, target, deadline);
+        if (side != 0) {
+            won(war, side, place, result.stars);
+        }
         bell.war(war);
+    }
+
+    private void won(long war, int side, int place, int stars) {
+        db.sql("UPDATE war_member SET stars_won = stars_won + ? WHERE war_id = ? AND side = ? AND place = ?").params(stars, war, side, place).update();
     }
 
     /** The place can be attacked again, unless somebody else has begun since the time of that attack ran out. */
@@ -462,16 +493,16 @@ public class Wars {
         db.sql("UPDATE war_member SET busy_until = 0 WHERE war_id = ? AND side = ? AND place = ? AND busy_until <= ?").params(war, side, place, deadline).update();
     }
 
-    /** What an attack has carried off goes to the Command Post; more with the perks and the laws of the alliance. The village is locked by the caller. */
-    Map<String, Long> keep(Village v, long war, int side, Map<String, Long> loot) {
+    /** What an attack has carried off goes to the Command Post; more with the perks and the laws of the alliance, and with what adds to any loot, {@code looter} in tenths. The village is locked by the caller. */
+    Map<String, Long> keep(Village v, long war, int side, Map<String, Long> loot, Map<String, Integer> looter) {
         int level = level(war, side);
         Map<String, Long> gain = new TreeMap<>();
-        loot.forEach((r, n) -> gain.put(r, more(v, level, r, n)));
+        loot.forEach((r, n) -> gain.put(r, more(v, level, r, n, looter.get(r))));
         return putAway(v, gain);
     }
 
-    private long more(Village v, int level, String r, long amount) {
-        return VillageRules.portion(amount, 100 + alliances.perk(level, "warReward") + rules.growth.sum(v, "warReward", true) + rules.growth.sum(v, "warReward:" + r, true));
+    private long more(Village v, int level, String r, long amount, int tenths) {
+        return VillageRules.more(amount, tenths + 10 * alliances.perk(level, "warReward") + rules.growth.tenths(v, "warReward:" + r, true));
     }
 
     /** What the war brings in the end, for every War Base where somebody has won a star: the stronger the base, the more, and more for a win than for a draw or a loss. */
@@ -487,7 +518,7 @@ public class Wars {
             }
             gain.merge(Goods.RUBIES, (long) alliances.warRubies.get(result), Long::sum);
         }
-        gain.replaceAll((r, n) -> !r.equals(Goods.RUBIES) ? more(v, level, r, n)
+        gain.replaceAll((r, n) -> !r.equals(Goods.RUBIES) ? more(v, level, r, n, 0)
                 : VillageRules.portion(n, 100 + alliances.perk(level, "rubies") + rules.growth.sum(v, "rubies", true)));
         return gain;
     }
@@ -507,7 +538,7 @@ public class Wars {
         return kept;
     }
 
-    /** Barbarians attack too, spread evenly over the day, everyone as often as a player may. */
+    /** Barbarians attack too, spread evenly over the day, everyone as often as a player may. What they have missed because no server was there they do not make up for after the end: nobody else can. */
     @Transactional
     public boolean barbarianAttack() {
         long now = clock.millis();
@@ -516,10 +547,10 @@ public class Wars {
                 SELECT m.war_id, m.place, m.era, m.attacks_used FROM war w
                 JOIN war_side s ON s.war_id = w.id AND s.alliance_id IS NULL
                 JOIN war_member m ON m.war_id = w.id AND m.side = s.side
-                WHERE w.state = 'battle' AND m.attacks_used < LEAST(?, w.size)
+                WHERE w.state = 'battle' AND w.battle_until > ? AND m.attacks_used < LEAST(?, w.size)
                   AND w.planning_until + (w.battle_until - w.planning_until) * (m.attacks_used * w.size + m.place) / (LEAST(?, w.size) * w.size + 1) <= ?
-                ORDER BY m.attacks_used, m.place LIMIT 1 FOR UPDATE OF m SKIP LOCKED""")
-                .params(alliances.warAttacks, alliances.warAttacks, now)
+                ORDER BY m.attacks_used, m.place LIMIT 1""")
+                .params(now, alliances.warAttacks, alliances.warAttacks, now)
                 .query((r, n) -> new Due(r.getLong(1), r.getInt(2), r.getInt(3), r.getInt(4))).optional().orElse(null);
         if (d == null) {
             return false;
@@ -535,15 +566,23 @@ public class Wars {
         BattleRecord record = records.build(barbarians.warband(d.era, 55 + RANDOM.nextInt(40)), t.layout, t.nation, Map.of(), seed, t.edge);
         List<Order> orders = Barbarians.orders(record, seed);
         BattleResult result = Battle.run(record, orders);
+        // nothing was locked while the battle was fought. Now it is the war, and the first side's base before the other one
+        boolean open = db.sql("SELECT state = 'battle' FROM war WHERE id = ? FOR SHARE").param(d.war).query(Boolean.class).single();
+        if (!open) {
+            return true;
+        }
+        db.sql("SELECT place FROM war_member WHERE war_id = ? AND side = 0 AND place = ? FOR UPDATE").params(d.war, target).query(Integer.class).single();
+        if (db.sql("UPDATE war_member SET attacks_used = attacks_used + 1 WHERE war_id = ? AND side = 1 AND place = ? AND attacks_used = ?").params(d.war, d.place, d.used).update() == 0) {
+            return true; // another server was faster
+        }
         String name = db.sql("SELECT name FROM war_member WHERE war_id = ? AND side = 1 AND place = ?").params(d.war, d.place).query(String.class).single();
-        db.sql("UPDATE war_member SET attacks_used = attacks_used + 1 WHERE war_id = ? AND side = 1 AND place = ?").params(d.war, d.place).update();
         book(d.war, 1, d.place, target, now, name, result);
-        Api.Outcome outcome = new Api.Outcome(result, Map.of(), Map.of(), 0, 0, Map.of(), Map.of(), 0, 0, null);
+        Api.Outcome outcome = new Api.Outcome(result, Map.of(), Map.of(), 0, 0, Map.of(), Map.of(), 0, 0, null, 0);
         db.sql("""
                 INSERT INTO battle (id, attacker_id, defender_id, request_id, kind, source, opponent, state, deadline, created_at, started_at, settled_at,
                   record, sim, steps, step_ms, orders, outcome, stars, percent, war_id, war_side, war_place, war_target)
                 VALUES (?, NULL, NULL, ?, 'war', ?, ?, 'settled', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)""")
-                .params(numbers.next(Numbers.BATTLE), java.util.UUID.randomUUID().toString().substring(0, 32), name, t.name, now, now, now, now, json.keep(record), record.simVersion, record.maxTicks, record.tickMs, Packed.keepList(json.write(orders)),
+                .params(numbers.next(Numbers.BATTLE), java.util.UUID.randomUUID().toString().substring(0, 32), name, t.name, now, now, now, now, json.keep(record), record.simVersion, result.ticks, record.tickMs, Packed.keepList(json.write(orders)),
                         json.write(outcome), result.stars, result.percent, d.war, d.place, target).update();
         return true;
     }
@@ -551,13 +590,17 @@ public class Wars {
     // ------------------------------------------------------------------ the end
 
     private Score score(long war, int side) {
-        return db.sql("SELECT COALESCE(SUM(best_stars), 0), COALESCE(SUM(best_percent), 0), COALESCE(SUM(best_steps), 0) FROM war_member WHERE war_id = ? AND side = ?")
-                .params(war, 1 - side).query((r, n) -> new Score(r.getInt(1), r.getInt(2), r.getInt(3))).single();
+        return db.sql("SELECT SUM(best_stars), SUM(best_percent), SUM(best_by <> ''), SUM(best_steps) FROM war_member WHERE war_id = ? AND side = ?")
+                .params(war, 1 - side).query(SCORE).single();
     }
 
+    /** More stars, then the higher average, then the shorter time: that says something only about those who have attacked. */
     private static int compare(Score a, Score b) {
-        return Comparator.comparingInt(Score::stars).thenComparingInt(Score::percent)
-                .thenComparing(Score::steps, Comparator.reverseOrder()).compare(a, b);
+        int order = Integer.compare(a.stars, b.stars);
+        if (order == 0) {
+            order = Integer.compare(a.percent * Math.max(1, b.bases), b.percent * Math.max(1, a.bases));
+        }
+        return order != 0 || a.bases == 0 || b.bases == 0 ? order : Integer.compare(b.steps, a.steps);
     }
 
     /** The laws of an alliance; barbarians have none. */
@@ -668,6 +711,11 @@ public class Wars {
                 kept.put(chest, 1L);
                 db.sql("UPDATE war_member SET chest = ? WHERE war_id = ? AND side = ? AND place = ?").params(chest, o.war, o.side, o.place).update();
             }
+            long platinum = result.equals("win") ? rules.growth.sum(h.village, "warWon:platinum", true) : 0;
+            if (platinum > 0) { // straight into the town: the Command Post has no room for it
+                rules.gift(h.village, Map.of("platinum", platinum));
+                kept.put("platinum", platinum);
+            }
             towns.saveTheirs(h);
             towns.book(o.account, null, "war-" + result, kept, 1, clock.millis());
         }
@@ -677,59 +725,86 @@ public class Wars {
 
     // ------------------------------------------------------------------ looking
 
-    /** The war of the player's alliance, or the last one it was in. */
+    /** The war of the player's alliance, or the last one it was in; {@code glory} and {@code streak} are what the alliance has now. */
+    private record Seen(long war, int side, int size, String state, long until, int glory, int streak) {}
+
+    private Seen seen(long account) {
+        return db.sql("""
+                SELECT w.id, s.side, w.size, w.state, IF(w.state = 'planning', w.planning_until, w.battle_until), a.glory, a.streak
+                FROM alliance_member p JOIN alliance a ON a.id = p.alliance_id JOIN war_side s ON s.alliance_id = a.id JOIN war w ON w.id = s.war_id
+                WHERE p.account_id = ? ORDER BY s.war_id DESC LIMIT 1""").param(account)
+                .query((r, n) -> new Seen(r.getLong(1), r.getInt(2), r.getInt(3), r.getString(4), r.getLong(5), r.getInt(6), r.getInt(7))).optional()
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "NOTHING_THERE"));
+    }
+
+    /**
+     * How that war stands. Whoever looks takes one line to the database for everything, here as in {@link #scout} and {@link #ally}: a look that needed a second one while it holds the first
+     * could wait for others that do the same, until nobody in the whole game gets one any more.
+     */
+    @Transactional
     public Api.War view(long account) {
         long now = clock.millis();
-        Long war = db.sql("""
-                SELECT s.war_id FROM alliance_member p JOIN war_side s ON s.alliance_id = p.alliance_id
-                WHERE p.account_id = ? ORDER BY s.war_id DESC LIMIT 1""").param(account).query(Long.class).optional()
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "NOTHING_THERE"));
-        int side = db.sql("SELECT s.side FROM war_side s JOIN alliance_member p ON p.alliance_id = s.alliance_id WHERE s.war_id = ? AND p.account_id = ?")
-                .params(war, account).query(Integer.class).single();
-        Map<Integer, List<Api.WarSpot>> spots = new HashMap<>(Map.of(0, new ArrayList<>(), 1, new ArrayList<>()));
+        Seen war = seen(account);
+        List<List<Api.WarSpot>> spots = List.of(new ArrayList<>(), new ArrayList<>());
+        Score[] scores = {new Score(0, 0, 0, 0), new Score(0, 0, 0, 0)};
         int[] mine = {0, 0};
+        int[] eras = {0};
         String[] chest = {""};
-        int most = attacks(alliances, db.sql("SELECT size FROM war WHERE id = ?").param(war).query(Integer.class).single());
+        int most = attacks(alliances, war.size);
         db.sql("""
-                SELECT side, place, name, era, nation, best_stars, best_percent, best_by, attacks_used, stars_won, busy_until, account_id, donated, chest, strength
-                FROM war_member WHERE war_id = ? ORDER BY side, place""").param(war).query(r -> {
+                SELECT side, place, name, era, nation, best_stars, best_percent, best_by, attacks_used, stars_won, busy_until, account_id, donated, chest, strength, best_steps
+                FROM war_member WHERE war_id = ? ORDER BY side, place""").param(war.war).query(r -> {
+            int side = r.getInt(1);
             int left = Math.max(0, most - r.getInt(9));
-            spots.get(r.getInt(1)).add(new Api.WarSpot(r.getInt(2), r.getString(3), r.getInt(4), r.getString(5), r.getInt(6), r.getInt(7), r.getString(8),
-                    left, r.getInt(10), r.getLong(11) > now, r.getInt(1) == side ? space(given(r.getString(13))) : 0, r.getInt(15)));
-            if (r.getLong(12) == account && r.getInt(1) == side) {
+            spots.get(side).add(new Api.WarSpot(r.getInt(2), r.getString(3), r.getInt(4), r.getString(5), r.getInt(6), r.getInt(7), r.getString(8),
+                    left, r.getInt(10), r.getLong(11) > now, side == war.side ? space(given(r.getString(13))) : 0, r.getInt(15)));
+            scores[1 - side] = scores[1 - side].and(new Score(r.getInt(6), r.getInt(7), r.getString(8).isEmpty() ? 0 : 1, r.getInt(16)));
+            eras[0] += r.getInt(4);
+            if (r.getLong(12) == account && side == war.side) {
                 mine[0] = r.getInt(2);
                 mine[1] = left;
                 chest[0] = r.getString(14);
             }
         });
-        List<Api.WarSide> sides = db.sql("SELECT side, name, emblem, level, result, glory_change, xp_gain FROM war_side WHERE war_id = ? ORDER BY side")
-                .param(war).query((r, n) -> {
-                    Score s = score(war, r.getInt(1));
-                    int size = spots.get(r.getInt(1)).size();
-                    return new Api.WarSide(r.getString(2), r.getInt(3), r.getInt(4), s.stars, size == 0 ? 0 : s.percent / size, r.getString(5), r.getInt(6),
-                            r.getInt(7), spots.get(r.getInt(1)));
+        int[] glory = {0, 0};
+        List<Api.WarSide> sides = db.sql("SELECT side, name, emblem, level, result, glory_change, xp_gain, glory FROM war_side WHERE war_id = ? ORDER BY side")
+                .param(war.war).query((r, n) -> {
+                    Score s = scores[r.getInt(1)];
+                    glory[r.getInt(1)] = r.getInt(8);
+                    return new Api.WarSide(r.getString(2), r.getInt(3), r.getInt(4), s.stars, s.average() / 10, s.average(), r.getString(5), r.getInt(6),
+                            r.getInt(7), spots.get(r.getInt(1)), seconds(s.steps));
                 }).list();
         List<Api.WarAttack> attacks = db.sql("""
-                SELECT id, war_side, war_place, war_target, stars, percent, settled_at FROM battle
-                WHERE war_id = ? AND state = 'settled' ORDER BY settled_at DESC, id DESC LIMIT 200""").param(war)
-                .query((r, n) -> new Api.WarAttack(r.getLong(1), r.getInt(2), r.getInt(3), r.getInt(4), r.getInt(5), r.getInt(6), r.getLong(7))).list();
-        return db.sql("SELECT state, planning_until, battle_until FROM war WHERE id = ?").param(war).query((r, n) ->
-                new Api.War(war, r.getString(1), r.getString(1).equals("planning") ? r.getLong(2) : r.getLong(3), side, mine[0], mine[1], sides, attacks, chest[0])).single();
+                SELECT id, war_side, war_place, war_target, stars, percent, settled_at, steps FROM battle
+                WHERE war_id = ? AND state = 'settled' ORDER BY settled_at DESC, id DESC LIMIT 200""").param(war.war)
+                .query((r, n) -> new Api.WarAttack(r.getLong(1), r.getInt(2), r.getInt(3), r.getInt(4), r.getInt(5), r.getInt(6), r.getLong(7), seconds(r.getInt(8)))).list();
+        int[] stakes = {0, 0};
+        if (!war.state.equals("over")) {
+            int stake = tournament.stake(spots.get(0).size() + spots.get(1).size(), eras[0]);
+            stakes[0] = tournament.change("win", stake, war.glory, glory[war.side], glory[1 - war.side], war.streak);
+            stakes[1] = tournament.change("loss", stake, war.glory, glory[war.side], glory[1 - war.side], war.streak);
+        }
+        return new Api.War(war.war, war.state, war.until, war.side, mine[0], mine[1], sides, attacks, chest[0], stakes[0], stakes[1]);
+    }
+
+    private int seconds(int steps) {
+        return (int) (steps * (long) content.rules.tickMs / 1000);
     }
 
     private static Map<String, Integer> generals(List<RecordBuilder.Host> hosts) {
         Map<String, Integer> all = new TreeMap<>();
-        hosts.stream().filter(h -> h.from.equals(Growth.CASTLE)).forEach(h -> all.put(h.unit, h.level));
+        hosts.stream().filter(h -> h.from.equals(Growth.CASTLE) || h.from.equals(Growth.PENTAGON)).forEach(h -> all.put(h.unit, h.level));
         return all;
     }
 
     /** A look at a base of the other side. On Planning Day it is still being changed, so it is shown as it stands. */
+    @Transactional
     public Api.Scouted scout(long account, int place) {
-        Api.War war = view(account);
+        Seen war = seen(account);
         return db.sql("SELECT name, nation, layout, account_id, hosts, spied FROM war_member WHERE war_id = ? AND side = ? AND place = ?")
-                .params(war.id(), 1 - war.side(), place).query((r, n) -> {
+                .params(war.war, 1 - war.side, place).query((r, n) -> {
                     long owner = r.getLong(4);
-                    if (war.state().equals(PLANNING) && owner != 0) {
+                    if (war.state.equals(PLANNING) && owner != 0) {
                         Village v = towns.peek(owner).village;
                         return new Api.Scouted(r.getString(1), v.nation, withoutTraps(records.warLayoutOf(v)),
                                 generals(records.hosts(v, 1, List.of(), Map.of())), report(war, place, secrets(v)));
@@ -751,9 +826,9 @@ public class Wars {
     }
 
     /** A Spy looks only at whoever stands opposite, in the same place; the whole alliance reads the report. Null if nobody there has learned to spy. */
-    private Api.Spied report(Api.War war, int place, Api.Spied all) {
+    private Api.Spied report(Seen war, int place, Api.Spied all) {
         return db.sql("SELECT name, account_id FROM war_member WHERE war_id = ? AND side = ? AND place = ? AND account_id IS NOT NULL")
-                .params(war.id(), war.side(), place).query((r, n) -> {
+                .params(war.war, war.side, place).query((r, n) -> {
                     Village v = towns.peek(r.getLong(2)).village;
                     boolean research = rules.growth.sum(v, "spy:research", true) > 0;
                     boolean support = rules.growth.sum(v, "spy:support", true) > 0;
@@ -764,13 +839,14 @@ public class Wars {
     }
 
     /** A base of one's own side, with what has been donated for it and how much more there is room for. */
+    @Transactional
     public Api.Ally ally(long account, int place) {
-        Api.War war = view(account);
-        int level = level(war.id(), war.side());
+        Seen war = seen(account);
+        int level = level(war.war, war.side);
         return db.sql("SELECT name, nation, layout, account_id, donated FROM war_member WHERE war_id = ? AND side = ? AND place = ? AND account_id IS NOT NULL")
-                .params(war.id(), war.side(), place).query((r, n) -> {
+                .params(war.war, war.side, place).query((r, n) -> {
                     Village v = towns.peek(r.getLong(4)).village;
-                    boolean planning = war.state().equals(PLANNING);
+                    boolean planning = war.state.equals(PLANNING);
                     Donated all = given(r.getString(5));
                     return new Api.Ally(place, r.getString(1), planning ? v.nation : r.getString(2),
                             planning ? records.warLayoutOf(v) : json.read(r.getString(3), LAYOUT), all.troops, room(v, level), all.tactics, tacticRoom(v));

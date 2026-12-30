@@ -42,6 +42,7 @@ namespace Astra.Game
                 }
                 foreach (string word in said) Debug.Log("WILD SAID " + word);
                 said.Clear();
+                if (chance.Next(2) == 0) app.Windows.MarkDirty(); // a window can be laid out anew at any moment, also while it waits for the server
                 for (int i = chance.Next(5); i >= 0; i--)
                 {
                     try { Something(); }

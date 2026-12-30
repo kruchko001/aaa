@@ -229,6 +229,26 @@ class TournamentTest extends OnServer {
         assertEquals(1_000, glory(a));
     }
 
+    /** War Day had just begun when the server was stopped, and it came back after its end: so nobody could attack. Barbarians do not make up for it when it is over, and nobody loses anything. */
+    @Test
+    void aWarDayThatNobodySaw() {
+        Player a = alliance(1).get(0);
+        war(a, "win", 1_000, 1_000);
+        int before = glory(a);
+        ok(membership(a, "search", "count", 1));
+        clock.forward(settings.war().fallbackMs());
+        assertTrue(wars.pairOne());
+        clock.forward(settings.war().planningMs());
+        all(wars::beginOne);
+        clock.forward(settings.war().battleMs());
+        all(wars::barbarianAttack);
+        all(wars::endOne);
+        JsonNode war = a.get("/v1/war").body();
+        assertEquals(0, war.get("attacks").size());
+        assertEquals("draw", war.get("sides").get(war.get("side").asInt()).get("result").asText());
+        assertEquals(before, glory(a));
+    }
+
     /** From the search to the result: both sides are told what the war has changed. */
     @Test
     void aWorldWarMovesTheGloryOfBothSides() {

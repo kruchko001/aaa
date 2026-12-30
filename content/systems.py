@@ -3,6 +3,7 @@
 Used by build_content.py, which hands over its helpers. Whatever the research counts is taken from content/figures.json as it is (see research.py). Where it
 says nothing, the number is Astra's own, and the text above it says so. Names are those of the research; descriptions are Astra's own.
 """
+import json
 import re
 
 import arms
@@ -151,15 +152,15 @@ TECH_UF_AT_DEMOLITION_DAMAGE_BONUS tactic:demolition
 TECH_UF_AT_DECOY_HITPOINTS_BONUS hp:decoysoldier
 TECH_UF_AT_BETRAYAL_TRAITORS_BONUS turns:betrayal
 TECH_UF_AT_WAR_TACTIC_CAPACITY_BONUS room:waracademy
-TECH_UF_HH_DETACHMENT_A_RALLY_COOLDOWN_REDUCTION rally:seconds
+TECH_UF_HH_DETACHMENT_A_RALLY_COOLDOWN_REDUCTION rally:seconds:1
 TECH_UF_HH_DETACHMENT_A_TROOP_HITPOINTS_BONUS hp:detachment:1
 TECH_UF_HH_DETACHMENT_A_TROOP_DAMAGE_BONUS damage:detachment:1
 TECH_UF_HH_DETACHMENT_A_TROOP_BONUSDAMAGE_BONUS last:damage:1
 TECH_UF_HH_DETACHMENT_A_TROOP_BONUSDAMAGE_BONUS_DURATION
 TECH_UF_HH_DETACHMENT_A_TROOP_BONUSDAMAGE_BONUS_HEALTH_THRESHOLD
 TECH_UF_HH_DETACHMENT_A_RALLY_TROOP_DAMAGE_BONUS rallied:damage:1
-TECH_UF_HH_NON_PLANE_TROOP_DAMAGE_BONUS damage:barracks + damage:factory
-TECH_UF_CS_DETACHMENT_B_RALLY_COOLDOWN_REDUCTION rally:seconds
+TECH_UF_HH_NON_PLANE_TROOP_DAMAGE_BONUS damage:line
+TECH_UF_CS_DETACHMENT_B_RALLY_COOLDOWN_REDUCTION rally:seconds:2
 TECH_UF_CS_DETACHMENT_B_TROOP_HITPOINTS_BONUS hp:detachment:2
 TECH_UF_CS_DETACHMENT_B_TROOP_DAMAGE_BONUS damage:detachment:2
 TECH_UF_CS_DETACHMENT_B_TROOP_HEAL last:mends:2
@@ -167,15 +168,15 @@ TECH_UF_CS_DETACHMENT_B_TROOP_HEAL_DURATION
 TECH_UF_CS_DETACHMENT_B_TROOP_HEAL_HEALTH_THRESHOLD
 TECH_UF_CS_DETACHMENT_B_RALLY_HEAL rallied:mends:2
 TECH_UF_CS_DETACHMENT_B_RALLY_HEAL_DURATION
-TECH_UF_CS_NON_PLANE_TROOP_HITPOINTS_BONUS hp:barracks + hp:factory
-TECH_UF_QRF_DETACHMENT_C_RALLY_COOLDOWN_REDUCTION rally:seconds
+TECH_UF_CS_NON_PLANE_TROOP_HITPOINTS_BONUS hp:line
+TECH_UF_QRF_DETACHMENT_C_RALLY_COOLDOWN_REDUCTION rally:seconds:3
 TECH_UF_QRF_DETACHMENT_C_TROOP_HITPOINTS_BONUS hp:detachment:3
 TECH_UF_QRF_DETACHMENT_C_TROOP_DAMAGE_BONUS damage:detachment:3
 TECH_UF_QRF_DETACHMENT_C_TROOP_ATTACK_SPEED_BONUS last:quick:3
 TECH_UF_QRF_DETACHMENT_C_TROOP_ATTACK_SPEED_BONUS_DURATION
 TECH_UF_QRF_DETACHMENT_C_TROOP_ATTACK_SPEED_BONUS_HEALTH_THRESHOLD
 TECH_UF_QRF_DETACHMENT_C_RALLY_TROOP_RANGE_BONUS_TENTHS rallied:tiles:3/10
-TECH_UF_QRF_NON_PLANE_TROOP_MOVEMENT_SPEED_BONUS speed:barracks + speed:factory
+TECH_UF_QRF_NON_PLANE_TROOP_MOVEMENT_SPEED_BONUS speed:line
 """
 WORDS = {line.split(" ", 1)[0]: line.split(" ", 1)[1].split(" + ") if " " in line else [] for line in WORDS.strip().splitlines()}
 # How long something lasts, and from which share of the hitpoints on: the same for all of them, and in build_content.py (BONDS)
@@ -213,6 +214,9 @@ def laws(b):
                 for tag, x in lv["total"].items():
                     for kind, amount in of(tag, x["amount"]):
                         levels.setdefault(kind, [0] * len(row["levels"]))[n] += amount
+            for kind in levels:
+                if kind.startswith("help:"):  # the research counts the minutes in six steps of their own; HELP has minutes, helpers and waiting time for each of the ten levels of the law itself
+                    levels[kind] = list(range(1, len(row["levels"]) + 1))
             out.append(dict(id=id, name=row["name"], branch=branch, pays=row["resource"] or "", after=[AFTER[p["id"]] for p in row["prereq"]], points=[lv["points"] for lv in row["levels"]],
                             gives=[dict(kind=k, levels=a) for k, a in levels.items()]))
     assert {int(p["level"]) for row in known["laws"].values() for p in row["prereq"]} == {5}
@@ -240,8 +244,7 @@ def items(b):
         for lv in T["blessingsAll"][known]["levels"]:
             n, amount = lv["level"], lv["effects"][0]["amount"]
             attacks, defences, minutes = lv.get("maxAttackUses", 0), lv.get("maxDefenseUses", 0), max(0, lv.get("duration") or 0)
-            when = (("in your next attack" if attacks == 1 else f"in your next {attacks} attacks") if attacks else
-                    ("the next time your town is attacked" if defences == 1 else f"the next {defences} times your town is attacked") if defences else land.lasting(minutes))
+            when = land.serves(attacks, defences, minutes)
             out.append(dict(item(id if n == 1 else f"{id}-{n}", name if n == 1 else f"{name} {'I' * n}", minutes, info.format(amount, when), **{k: amount for k in kinds}),
                             **{k: v for k, v in dict(attacks=attacks, defences=defences).items() if v}, **more))
         return out
@@ -251,7 +254,7 @@ def items(b):
         *rows("boost_caravan_harvest_time", "b-commerce", "Commerce Blessing", "Caravans bring {0}% more gold, {1}", "rate__gold"),
         *rows("boost_attack_healing", "b-medic", "Medic Blessing", "Healing is {0}% stronger, {1}", "healing"),
         *rows("boost_wall", "b-wall", "Wall Blessing", "Walls, Gates and Bastions have {0}% more hitpoints, {1}", "strength__walls"),
-        *rows("boost_freeunderfifteen", "b-construction", "Construction Blessing", "Work on a building costs no Crowns to finish in its last {0} minutes, {1}", "free__building"),
+        *rows("boost_freeunderfifteen", "b-construction", "Construction Blessing", "Building, research and the recovery of Generals cost no Crowns to finish in their last {0} minutes, {1}", "free__building"),
         item("p-short", "Peace Treaty (12h)", 12 * 60, "Nobody can attack your town for 12 hours", treaty=1),
         item("p-long", "Peace Treaty (1d)", 24 * 60, "Nobody can attack your town for a day", treaty=1),
         # it is put on by the pass and never lies in the inventory; how much it gives is Astra's own
@@ -266,13 +269,17 @@ def items(b):
               house("petroleumreserve", "Strategic Petroleum Reserve", "Stands in your town for a week and brings oil every 23 hours"),
               house("frenchconsulate", "French Consulate", "Stands in your town for a week and sends an army every 8 hours, until you have two"),
               house("presentworkshop", "Present Workshop", "Stands in your town for a week, with a present every 8 hours")]
-    return have + again + guests + land.items(item) + chests(b) + houses
+    return have + again + guests + land.items(item) + chests(b) + shipments() + houses
 
 
 # ---------------------------------------------------------------- the armies that expeditions bring
 # Troops the research has for these armies alone, or for events, and who takes their place here at the level of that age
 LIKE = dict(event_merc_medieval_elephantarcher="m-warelephant", event_merc_gunpowder_elephantsiege="m-mahout", event_flamethrower="machinegun", event_avre="batteringram", event_voltigeur="archer")
 CALLED = dict(afv="assaultvehicle", attack_heli="attackheli", expedition_sepoy="sepoy", expedition_greek_fire_thrower="greekfirethrower", **{m["unit"]: hired[2] for m, hired in zip(T["mercenaries"].values(), people.HIRED)})
+
+# They fight for whoever has found them: nobody can put them into the War Base of an ally
+OWN = {"x-supply-convoy", "x-legionary", "x-baltimore-fencibles", "x-rok", "x-azad-kashmir", "x-wall-breacher", "x-anti-tank", "x-armored-assault", "x-tank-skirmish", "x-ranged-support", "x-missile-looting",
+       "x-explosive-agency", "x-enduring-assault", "x-raiding-protection"}
 
 
 def army(known):
@@ -292,8 +299,10 @@ def armies():
             assert 1 <= level <= len(people.BY[unit]["levels"]), (known, unit, level)
             crew.append(dict(unit=unit, count=t["amount"], level=level))
         out.append((army(known), a["name"], age, crew))
-    # a single plane of its own; the research has no level for it, so it is as good as those of its age
+    # a single plane of its own; the research has no level for it, so it is as good as those of its age. There it is no Fighter for whatever names these, hence apart below
     out.append(("x-zero", "Zero", 10, [dict(unit="fighter", count=1, level=people.top(people.BY["fighter"], 10))]))
+    # three wagons as in the research, where they are troops of their own and heal as much as the first ones of Astra
+    out.append(("x-supply-convoy", "Supply Convoy Army", 5, [dict(unit="supplywagon", count=3, level=1)]))
     kinds = {}
     for id, name, age, crew in out:
         many = {}
@@ -302,14 +311,14 @@ def armies():
         names = [f"{count} \u00d7 {name}" for name, count in many.items()]
         first = crew[0]
         kinds.setdefault(id, dict(id=id, name=name, era=1, kind="troops", unit=first["unit"], radius=2000, amounts=[first["count"]], unitLevels=[first["level"]], crew=crew[1:], pulses=1, everyMs=100,
-                                  trainSeconds=0, facility="stronghold", space=1, costs=[], info=f"Fight for you once, wherever you call them: {', '.join(names)}."))
-    assert len(kinds) == len(out)
+                                  trainSeconds=0, facility="stronghold", space=1, costs=[], info=f"Fight for you once, wherever you call them: {', '.join(names)}.", **({} if id in OWN else dict(donated=True)), **(dict(apart=True) if id == "x-zero" else {})))
+    assert len(kinds) == len(out) and OWN < set(kinds)
     return list(kinds.values())
 
 
 # ---------------------------------------------------------------- what rewards consist of
 def gift(share=0, crowns=0, supplies=0, rubies=0, goods=0, researchers=0, benefactors=0, blueprints=0, sapphires=0, platinum=0, national=0, **items):
-    """share: percent of the bounty of one's own age, in food, gold and oil. goods, national: so many common trade goods, or such as a nation is known for."""
+    """share: percent of what a goal of the day pays in one's own age, in food, gold and oil. goods, national: so many common trade goods, or such as a nation is known for."""
     return dict(share=share, goods=goods, **(dict(national=national) if national else {}),
                 loot={k: v for k, v in (("crowns", crowns), ("supplies", supplies), ("rubies", rubies), ("researchers", researchers), ("benefactors", benefactors),
                                         ("blueprints", blueprints), ("sapphires", sapphires), ("platinum", platinum)) if v},
@@ -330,14 +339,13 @@ TOKENS = dict(researchers=10, benefactors=10)  # the research does not tell what
 
 
 def called(what, level=None):
-    """(where it goes: loot, goods, national or items; what Astra calls it; how many of them one is)"""
+    """(where it goes: loot or items; what Astra calls it; how many of them one is)"""
     what, _, n = what.partition("!")
     level = int(n or level or 1)
     if what in PLAIN or what in STORED:
         return "loot", PLAIN.get(what, what), 1
     if what in T["shipmentContents"]:
-        c = T["shipmentContents"][what]
-        return {"COALITION": ("national", "", c["amount"]), "COLLECTIBLE": ("goods", "", c["amount"])}.get(c["what"], ("loot", c["what"], c["amount"]))
+        return "items", research.delivery(what)[0], 1
     if what in SPEEDS:
         return "items", f"s-{SPEEDS[what]}-{T['speedups'][what][str(level)] // 60}", 1
     if what == "archive_upgrade_wall":
@@ -364,10 +372,7 @@ def reward(all):
                 out["loot"][k] = out["loot"].get(k, 0) + each * n
             continue
         where, name, each = called(what, level)
-        if where in ("goods", "national"):
-            out[where] = out.get(where, 0) + each * n
-        else:
-            out[where][name] = out[where].get(name, 0) + each * n
+        out[where][name] = out[where].get(name, 0) + each * n
     return out
 
 
@@ -383,6 +388,31 @@ def tiers(rewards, first=1):
         if not out or out[-1]["brings"] != r:
             out.append({"from": age, "brings": r})
     return out
+
+
+# ---------------------------------------------------------------- shipments
+def small(n, age=""):
+    """So many of each small shipment that an age knows; without an age those that neighbors send."""
+    known = [f"Shipment_{age.replace(' ', '_')}_Small_{what}" for what in ("Food", "Gold", "Oil")] if age else ["Shipment_Food02", "Shipment_Gold02"]
+    return {research.delivery(what)[0]: n for what in known if what in T["shipmentContents"]}
+
+
+def shipments():
+    """Deliveries that wait in the inventory until somebody opens them, by what is in them and how much. Names and amounts are those of the research. One that is named after an age brings exactly
+    what it says, other food and gold half as much more or less, by chance. There are those that the research pays with, and those that lie in the chests below."""
+    kinds = dict(food="", gold="", oil="", COLLECTIBLE="Chance chooses them from those that are found everywhere.", COALITION="Chance chooses them from those that nations are known for.")
+    paid = {*re.findall(r"Shipment_\w+", json.dumps({k: v for k, v in F.items() if k != "trade"})), *research.AGELESS, "Shipment_Stone_Small_Food", "Shipment_Stone_Small_Gold"}
+    out = []
+    for known in sorted(paid, key=lambda known: (list(kinds).index(T["shipmentContents"][known]["what"]), T["shipmentContents"][known]["amount"], known)):
+        what, n = T["shipmentContents"][known].values()
+        id, name = research.delivery(known)
+        more = dict(shipment=True, sign="goods" if kinds[what] else what)
+        if known in research.AGELESS and not kinds[what]:
+            more["spread"] = F["battle"]["scalars"]["SHIPMENT_RANDOMNESS"]
+        info = kinds[what] or ("By chance it is up to half more or less. " if "spread" in more else "") + "It comes into your stores when you open this. What finds no room there is lost."
+        out.append(dict(chest(id, name, info, gift(goods=n) if what == "COLLECTIBLE" else gift(national=n) if what == "COALITION" else dict(gift(), loot={what: n})), **more))
+    army = chest("ship-supply-convoy", "Supply Convoy Army", "It waits until there is room for it in your Stronghold.", gift(x_supply_convoy=1))
+    return out + [dict(army, shipment=True, sign="army")]
 
 
 # ---------------------------------------------------------------- expeditions
@@ -408,14 +438,14 @@ def expeditions(b):
 
 # ---------------------------------------------------------------- coalitions and the travelling merchant
 FRIENDS = [("a-aztecs", "attack", "Eagle Warriors fight in your attacks."), ("a-mongols", "attack", "Mangonels fight in your attacks."), ("a-cherokee", "attack", "Ghigaus fight in your attacks."),
-           ("a-americans", "attack", "Marines fight in your attacks."), ("a-ethiopians", "attack", "Kagnew Infantry fights in your attacks."), ("a-egyptians", "defence", "Chariot Archers defend your War Base."),
-           ("a-maori", "defence", "Toa defend your War Base."), ("a-indians", "defence", "Urumis defend your War Base."), ("a-russians", "defence", "T-34 Tanks defend your War Base."),
+           ("a-americans", "attack", "Marines fight in your attacks."), ("a-ethiopians", "attack", "Kagnew Infantry fights in your attacks."), ("a-egyptians", "defence", "Chariot Archers guard your War Base."),
+           ("a-maori", "defence", "Toa guard your War Base."), ("a-indians", "defence", "Urumis guard your War Base."), ("a-russians", "defence", "T-34 Tanks guard your War Base."),
            ("a-filipinos", "defence", "MD 500 Defenders guard the air over your War Base.")]
 SENT = dict(eagle_warrior="eaglewarrior", defender_chariot_archer="chariotarcher", defender_toa="toa", defender_urumi="urumi", defender_t34="t34", kagnew_infantry="kagnew", defender_md_500_defender="md500")
 # what else they do for the army or the town of whoever has formed them. Whatever is the same at every level is a switch here, and its numbers are in build_content.py (BONDS)
 AID = dict(boost_coalition_detachment_a_damage="damage:detachment:1", boost_coalition_detachment_b_health="hp:detachment:2", boost_coalition_detachment_c_attack_speed="quick:detachment:3",
-           boost_coalition_buildings_damage="guns:shooting", boost_coalition_building_health="strength", boost_coalition_defenders_damage="guard:damage:all",
-           boost_coalition_defenders_health="guard:hp:all", boost_coalition_shooting_buildings_range="farther:shooting",
+           boost_coalition_buildings_damage="guns:shooting", boost_coalition_building_health="strength:armed", boost_coalition_defenders_damage="guard:damage:all",
+           boost_coalition_defenders_health="guard:hp:all", boost_coalition_shooting_buildings_range="farther:armed",
            boost_coalition_no_detachment_move_speed="speed:loose", boost_coalition_commander_damage_increase="standard:damage", boost_coalition_commander_damage_reduce="standard:cover",
            boost_coalition_disarmed_traps_count="disarms", boost_coalition_ranged_infantry_count="archers:guards", boost_coalition_cannon_count="cannons:guards")
 SWITCH = dict(boost_coalition_interval_between_hit_ignore="ward", boost_coalition_troop_damage_increase_tenths="pack", boost_coalition_retaliation_damage_per_hit_tenths="grudge",
@@ -462,8 +492,9 @@ def chest(id, name, info, *inside):
 
 
 def chests(b):
-    """From the research: three kinds of War Chest, by what one did in the war and how it ended; a chest for every new age, brought by an Emissary, with a
-    Peace Treaty in the first one; more of them for newcomers, one after the other; and those of the Tournament of Glory. What lies in them is Astra's own."""
+    """From the research: three kinds of War Chest, by what one did in the war and how it ended; a chest for every new age, brought by an Emissary, and what lies
+    in those of the Bronze and the Classical Age; one for the last main quest of an age; more of them for newcomers, one after the other; and those of the Tournament
+    of Glory. What lies in all others is Astra's own: in those of an age two of its small shipments of each kind, as in the Classical one."""
     out = [
         chest("war-cadet", "Cadet's Chest", "For winning stars in a World War with one attack.",
               gift(200, goods=2), gift(150, s_any_60=2), gift(150, s_study_30=2), gift(150, b_weapon=1, b_armor=1), gift(150, crowns=3)),
@@ -475,10 +506,13 @@ def chests(b):
     for e in range(2, b.ERAS + 1):
         more = dict(p_long=1) if e == 3 else dict(s_any_360=1) if e % 3 == 0 else dict(s_building_1440=1) if e % 3 == 1 else dict(s_study_1440=1)
         out.append(chest(f"age-{e}", f"{b.AGES[e - 1]} Chest", "For a town that has reached a new age, or made the most of it.",
-                         gift(500, crowns=5 + e, goods=2 + e // 4, s_any_60=2, **(more if e % 3 == 1 else dict(s_building_360=1, **more)))))
+                         gift(goods=2 + e // 4, s_any_60=2, **small(2, b.AGES[e - 1]), **(more if e % 3 == 1 else dict(s_building_360=1, **more)))))
+    # the research tells what an Emissary brings for these two; three generals came with the Classical one, but not who they were, and nobody calls a general to Astra's battles
+    for e, brings in ((3, gift(crowns=100, **small(10))), (5, gift(s_any_60=2, ship_supply_convoy=3, **small(2, b.AGES[4])))):
+        out.append(dict(chest(f"emissary-{e}", f"{b.AGES[e - 1]} Chest", "For a town that has reached a new age, or made the most of it.", brings), sign=f"age-{e}"))
     out += [chest(f"envoy-{i}", "Tribute", "Neighbors have heard of your town, and send this.", g) for i, g in enumerate((
-        gift(100, goods=1, s_any_5=2), gift(100, crowns=2, s_building_30=1), gift(150, goods=2, b_crop=1), gift(150, crowns=3, b_commerce=1),
-        gift(200, goods=2, s_any_60=1, s_study_30=1), gift(200, crowns=5, u_wall=1), gift(300, goods=3, crowns=5, s_building_360=1)), 1)]
+        gift(goods=1, s_any_5=2, **small(1)), gift(crowns=2, s_building_30=1, **small(1)), gift(goods=2, b_crop=1, **small(1)), gift(crowns=3, b_commerce=1, **small(1)),
+        gift(goods=2, s_any_60=1, s_study_30=1, **small(2)), gift(crowns=5, u_wall=1, **small(2)), gift(goods=3, crowns=5, s_building_360=1, **small(3))), 1)]
     out += [chest("supplydrop", "Supply Drop", "It came down in your town while an event was running.",
                   gift(100), gift(40, goods=1), gift(40, s_any_5=3), gift(40, s_building_30=1), gift(40, s_study_30=1), gift(40, crowns=2)),
             chest("present", "Present", "Nobody knows what is in it.",
@@ -499,7 +533,7 @@ def chests(b):
 def emissary(b):
     """The chest of every age, and when newcomers get theirs: the first one with the first building of the Stone Age, the next ones so many minutes after the
     last one was opened."""
-    return dict(ages=[f"age-{e}" if e >= 3 else "" for e in range(1, b.ERAS + 1)], era=2,
+    return dict(ages=["" if e < 3 else f"emissary-{e}" if e in (3, 5) else f"age-{e}" for e in range(1, b.ERAS + 1)], era=2,
                 visits=[dict(minutes=m, brings=f"envoy-{i}") for i, m in enumerate((0, 10, 45, 180, 480, 960, 1440), 1)])
 
 
@@ -519,7 +553,7 @@ def raid(b):
                 older=research.YOUNGER, waiting=[50] * ERAS, oilWaiting=research.OIL_WELL_SHARE, posted=research.POST_SHARE, goods=research.GOODS_SHARE, goodsMost=5,
                 **dict(zip(("coreHours", "halfHours", "allHours"), research.PEACE_HOURS)), quietPercent=10, quietHours=3,
                 newcomerHours=next(t["length"] for t in T["treaties"] if t["id"] == "treaty_new_player"),
-                brokenMinutes=45, brokenMost=15, awards=AWARDS, refundPercent=10,
+                brokenMinutes=45, brokenMost=15, awards=AWARDS, refundPercent=land.HARM,
                 # won: by the age of the attacker. wonPercent: that much of it for 0 to 5 stars, for an attacker of a lower, the same and a higher age
                 won=V["domBonusGold"], wonOil=V["domBonusOil"], wonPercent=side("Gold"), wonOilPercent=side("Oil"))
 
@@ -547,7 +581,7 @@ DAILY = dict(  # what each of the goals says, and which counter of the town it l
     farmhand=("Get {0} food, from your Farms or in battle", "got:food"), treasurer=("Get {0} gold, from your Caravans or in battle", "got:gold"),
     contributor=("Contribute to the laws of your alliance: {0}", "contributed"), official=("Receive councilors in the Council Chambers: {0}", "guests"),
     shoplifter=("Loot {0} food from other towns", "looted:food"), thief=("Loot {0} gold from other towns", "looted:gold"), baron=("Loot {0} oil from other towns", "looted:oil"),
-    mastercraft=("Craft, unlock or level up artifacts: {0}", "crafted"), survivalist=("Bring {0} troops home from battles you win", "survivors"), tourist=("Send out expeditions: {0}", "launched"),
+    mastercraft=("Craft, unlock or level up artifacts: {0}", "crafted"), survivalist=("Bring {0} troops home from the battlefield", "survivors"), tourist=("Send out expeditions: {0}", "launched"),
     slayer=("Defeat {0} defenders of other towns", "defenders"), fabricator=("Collect {0} Materials", "got:materials"), demolisher=("Destroy {0} buildings, wherever they stand", "razed"),
     victor=("Win {0} stars against other towns", "raidStars"), champion=("Win {0} battles against other towns", "raidsWon"), striker=("Win {0} stars in Strikes", "strikeStars"))
 
@@ -564,7 +598,7 @@ def daily(b):
     S = V["strike"]
     assert len(S["chestStars"]) == 1 and S["maxExtraStrikes"] == 2
     return dict(
-        goals=goals,
+        goals=goals, goalHour=17,  # seen on several days: that is when the list changed
         # for all of them, once a day: one of these
         chests=[gift(300, goods=2), gift(300, crowns=5), gift(300, supplies=40), gift(300, blueprints=15), gift(200, researchers=4, benefactors=4), gift(200, b_crop=1, b_commerce=1), gift(200, crowns=2, b_training=1),
                 gift(200, goods=1, b_construction=1), gift(200, s_any_60=1, s_building_360=1), gift(200, s_study_360=1, u_wall=1), gift(800)],
@@ -672,11 +706,11 @@ def events():
         return [dict(text=text, stat=stat, amount=n, share=share, points=points, score=250) for n in steps]
 
     def track(house):
-        """Two goals are enough for the building that the event gives away."""
+        """Two goals are enough for the building that the event gives away. Armies come in chests: those wait in the inventory until there is room in the Stronghold, or until there is one."""
         return [dict(points=100 * (i + 1), free=f, paid=p) for i, (f, p) in enumerate((
             (gift(150), gift(300)), (dict(gift(), items={"e-" + house: 1}), gift(goods=5)), (gift(b_crop=1), gift(crowns=15)), (gift(supplies=40), gift(supplies=60, researchers=5, benefactors=5)),
-            (gift(t_bowman=1), gift(t_cataphract=1)), (gift(200), gift(500)), (gift(crowns=5), gift(crowns=20)), (gift(b_training=1), gift(b_construction=1, b_training=1)),
-            (gift(goods=3), gift(goods=6)), (gift(t_ballista=1), gift(a3_home=1, t_ballista=1)), (gift(300), gift(700)), (gift(blueprints=15), gift(blueprints=30, supplies=100)),
+            (gift(glory_c=1), gift(glory_c=2)), (gift(200), gift(500)), (gift(crowns=5), gift(crowns=20)), (gift(b_training=1), gift(b_construction=1, b_training=1)),
+            (gift(goods=3), gift(goods=6)), (gift(glory_c=1), gift(a3_home=1, glory_c=1)), (gift(300), gift(700)), (gift(blueprints=15), gift(blueprints=30, supplies=100)),
             (gift(b_weapon=1), gift(b_weapon=1, b_armor=1)), (gift(crowns=10), gift(crowns=30)), (gift(600, legendary_home=1), gift(1200, crowns=40, legendary_war=1))))]
     places = [dict(place=p, brings=g) for p, g in ((1, gift(2000, crowns=60, rubies=30, mythical_home=1)), (3, gift(1500, crowns=40, rubies=20, mythical_war=1)), (10, gift(1000, crowns=25, a4_home=1)),
                                                    (50, gift(600, crowns=10)), (200, gift(300, crowns=5)))]
@@ -716,17 +750,19 @@ def events():
 
 # ---------------------------------------------------------------- the seasonal leaderboard
 def season():
-    """Given: Triumph for battles won or lost, ranks of the players and of the alliances, bonuses for as long as the rank is held, rewards to claim at the end."""
+    """No army lies among the rewards, only chests with one: a town of the first ages has no room for it, and whatever has a last day must not wait for room. Given: Triumph for battles won or lost, ranks of the players and of the alliances, bonuses for as long as the rank is held, rewards to claim at the end."""
     def rank(place, brings, **kinds):
         return dict(place=place, gives=gains(**kinds), brings=brings)
-    return dict(days=28, claimDays=3, era=3, members=3,
+    # era and attackLost are the research's: it saw a lost attack take 50 three times, in a World War too. The other amounts are Astra's own and measured by it: whoever holds out against
+    # somebody of the same age gets what the attacker loses
+    return dict(days=28, claimDays=3, era=5, members=3,
                 # Triumph for 1 to 5 stars, against somebody of a higher, the same and a lower age; and what a defeat takes
-                attack=[[10, 7, 3], [15, 10, 5], [21, 14, 7], [27, 18, 9], [34, 23, 12]], attackLost=[4, 8, 12], defence=[12, 8, 5],
-                defenceLost=[[1, 2, 3], [1, 3, 4], [2, 4, 6], [3, 6, 8], [4, 7, 10]], warPercent=50,
+                attack=[[60, 45, 20], [95, 60, 30], [130, 90, 45], [170, 110, 55], [210, 145, 75]], attackLost=[50, 50, 50], defence=[75, 50, 30],
+                defenceLost=[[5, 10, 20], [10, 20, 25], [15, 25, 40], [20, 40, 50], [25, 45, 60]], warPercent=50,
                 # from the last rank to the first; whoever holds a rank has the bonuses of those below it as well
                 ranks=[rank(1000, gift(500, 5), gathering=2), rank(250, gift(1000, 10, 2), training=4), rank(100, gift(1500, 15, 4), study=4, rate__gold=3),
-                       rank(25, gift(2500, 30, 6, b_construction=1), cost__building=3), rank(10, gift(3500, 50, 8, t_cataphract=2), hp__barracks=3, hp__factory=3, hp__airstrip=3),
-                       rank(3, gift(5000, 80, 10, t_greekfire=2, mythical_war=1), damage__barracks=3, damage__factory=3, damage__airstrip=3), rank(1, gift(8000, 150, 15, t_greekfire=3, mythical_home=1), gathering=5, building=5)],
+                       rank(25, gift(2000, 30, 6, b_construction=1), cost__building=3), rank(10, gift(2500, 50, 8, glory_c=2), hp__barracks=3, hp__factory=3, hp__airstrip=3),
+                       rank(3, gift(3500, 80, 10, glory_b=2, mythical_war=1), damage__barracks=3, damage__factory=3, damage__airstrip=3), rank(1, gift(5000, 150, 15, glory_b=3, mythical_home=1), gathering=5, building=5)],
                 allianceRanks=[rank(100, gift(300, 5), stores=3), rank(25, gift(600, 10, 2), gathering=2), rank(10, gift(1000, 15, 3), training=4),
                                rank(3, gift(1500, 25, 5), strength=3), rank(1, gift(2500, 40, 8), gathering=4)])
 
@@ -791,7 +827,7 @@ def check_systems(content, open_ids):
     used = [g["kind"] for x in L["laws"] + content["items"] + content["coalitions"] for g in x["gives"]]
     used += [g["kind"] for r in content["season"]["ranks"] + content["season"]["allianceRanks"] for g in r["gives"]]
     errors += sorted({f"unknown kind {k}" for k in used if k not in known and k != "treaty"})
-    boxes = {i["id"] for i in content["items"] if i.get("chest")}
+    boxes = {i["id"] for i in content["items"] if i.get("chest") and not i.get("shipment")}
     for i in content["items"]:
         for r in i.get("chest", ()):
             errors += [f"chest {i['id']}: unknown item {x}" for x in r["items"] if x not in tactics and (x not in items_by or x in boxes)]
@@ -842,6 +878,13 @@ def check_systems(content, open_ids):
     if len(S["byStars"]) != 6 or len(S["byDestruction"]) != 101 or len(S["sapphires"]) != ages:
         errors.append("Strikes: a value is missing")
     rewards += [("daily", r) for r in D["chests"] + S["chests"]] + [("boat", r) for x in content["leagues"] for r in x["boat"]]
+    # nothing that is counted by age holds more food, gold or oil than the stores of a town can take in any age that gets it
+    room = lambda age, what: sum(b["maxByEra"][age] * next((l.get("stores", {}).get(what, 0) for l in reversed(b["levels"]) if l["era"] <= age + 1), 0) for b in content["buildings"])
+    shares = lambda x: ([x["share"]] if {"share", "loot", "items"} <= x.keys() else []) + [n for y in x.values() for n in shares(y)] if isinstance(x, dict) else [n for y in x for n in shares(y)] if isinstance(x, list) else []
+    for who, gifts, first in (("season", content["season"], content["season"]["era"]), ("events", content["events"], content["events"]["era"]), ("Strikes", S, S["era"]), ("chests", content["items"], 1),
+                              ("daily", D["chests"], 3), ("leagues", content["leagues"], 3), ("alliances", content["alliances"], content["alliances"]["era"])):
+        errors += [f"{who}: up to {max(shares(gifts), default=0)} % of {n} {what} do not fit into the stores of age {age + 1}" for age in range(first - 1, ages) for what, n in content["eras"][age]["wage"].items()
+                   if n * max(shares(gifts), default=0) > 100 * room(age, what)]
     rewards += [("season", r["brings"]) for r in content["season"]["ranks"] + content["season"]["allianceRanks"]]
     rewards += [(i["id"], r) for i in content["items"] for r in i.get("chest", ())]
     for who, r in rewards:

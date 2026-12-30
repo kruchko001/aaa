@@ -47,18 +47,14 @@ namespace Astra.Game
                     Lay(0);
                     app.Windows.Rebuild(false);
                 }), 110, 50);
-                Shop(column, to.wanted, 0, LeftFor(to), (unit, n) => Client.AllianceDo("send", new AllianceRequest { target = to.account, unit = unit, count = n }));
+                Shop(column, to.wanted, 0, LeftFor(to), (unit, n, crowns) => Client.AllianceDo("send", new AllianceRequest { target = to.account, unit = unit, count = n, crowns = crowns }));
                 return;
             }
             givingTo = 0;
             RectTransform own = Shelf(column, 70, Kit.Plain);
             Words(own, Texts.Get("troops.mine"), Texts.Get("troops.how"));
             Kit.Size(Kit.Input(own, Texts.Get("troops.words"), plea, LongestCall, s => plea = s), 260, 48);
-            Button call = Kit.Size(Kit.Button(own, Texts.Get("troops.call"), () =>
-            {
-                Do("call", new AllianceRequest { name = plea.Trim() }, "horn");
-                plea = "";
-            }, Kit.Go, null, 18), 180, 54);
+            Button call = Kit.Size(Kit.Button(own, Texts.Get("troops.call"), () => Do("call", new AllianceRequest { name = plea.Trim() }, "horn", done: () => plea = ""), Kit.Go, null, 18), 180, 54);
             Text words = call.GetComponentInChildren<Text>();
             app.Windows.Live(() =>
             {
@@ -77,9 +73,12 @@ namespace Astra.Game
                     Lay(0);
                     givingTo = m.account;
                     app.Windows.Rebuild(false);
-                }, Kit.Go, null, 18), 170, 50).interactable = LeftFor(m) > 0;
+                }, Kit.Go, null, 18), 170, 50).interactable = LeftFor(m) > 0 && Donable.Any();
             }
         }
+
+        /// <summary>The kinds of troops this player can donate: the alliance takes them, and somebody here trains them.</summary>
+        private IEnumerable<Content.UnitDef> Donable => Content.units.Where(u => u.donated && Rules.Knows(Village, u) && Rules.FacilityLevel(Village, u.facility) > 0);
 
         /// <summary>One member can donate only so many troops for one request. The server refuses more, and here nobody is let to try.</summary>
         private int LeftFor(Member m) => Math.Max(0, Alliances.donorMost - m.given);
@@ -90,7 +89,7 @@ namespace Astra.Game
         /// Everything the player can donate at its price. room is what is left for troops by their size, tactics how many
         /// more troop tactics fit; those come out of one's own Stronghold. most is how many troops may be chosen, whatever their size.
         /// </summary>
-        private void Shop(RectTransform column, int room, int tactics, int most, Func<string, int, Task> give)
+        private void Shop(RectTransform column, int room, int tactics, int most, Func<string, int, long, Task> give)
         {
             int off = 100 - Math.Min(100, Alliances.Perk(hall.row.level, "refund")), count = basket.Values.Sum();
             Bag Cost(string unit)
@@ -121,12 +120,12 @@ namespace Astra.Game
                     basket.Clear();
                     app.Windows.Rebuild();
                 }, Kit.Warn, null, 17), 110, 58);
-                app.TownWindows.Buy(bar, Texts.Get("troops.give"), sum, () => Send(give), 200, 60, 0, true);
+                app.TownWindows.Buy(bar, Texts.Get("troops.give"), sum, () => Send(give, Cost), 200, 60, 0, true);
             }
 
-            Tiles(column, Content.units.Where(u => u.trainable && Rules.Knows(Village, u) && Rules.FacilityLevel(Village, u.facility) > 0)
+            Tiles(column, Donable
                 .Select(u => (u.id, Nations.UnitPicture(Village.nation, u.id, Village.UnitLevel(u.id)), Space(u) <= room && count < most, Cost(u.id), 0)).ToList());
-            List<Content.TacticDef> stock = Content.tactics.Where(t => t.kind == "troops" && Village.InStock(t.id) > 0).ToList();
+            List<Content.TacticDef> stock = Content.tactics.Where(t => t.donated && Village.InStock(t.id) > 0).ToList();
             if (givingPlace == 0 || stock.Count == 0) return;
             TownWindows.Heading(column, Texts.Get("facility.stronghold"));
             Tiles(column, stock.Select(t => (t.id, Loot.Tactic(t), tactics > 0 && Village.InStock(t.id) > basket.Or(t.id, 0), (Bag)null, Village.InStock(t.id))).ToList());
@@ -167,18 +166,28 @@ namespace Astra.Game
             }
         }
 
-        private void Send(Func<string, int, Task> give) => app.Run(async () =>
+        /// <summary>One kind after the other. Where something is missing for one, the player is asked whether Crowns shall make up for it; agreed is how many they have said yes to for the next one.</summary>
+        private void Send(Func<string, int, long, Task> give, Func<string, Bag> cost, long agreed = 0) => app.Run(async () =>
         {
             try
             {
                 foreach (KeyValuePair<string, int> e in basket.ToList())
                 {
-                    await give(e.Key, e.Value);
+                    Bag price = new();
+                    if (Content.Unit(e.Key) != null)
+                        foreach (KeyValuePair<string, long> each in cost(e.Key)) price[each.Key] = each.Value * e.Value;
+                    if (agreed == 0 && Rules.haste.Missing(Village, price, 1).Count > 0)
+                    {
+                        app.Haste.Afford(price, crowns => Send(give, cost, crowns), true, basket.Count == 1 ? null : app.TownWindows.NameOf(e.Key) + "   x" + e.Value);
+                        return;
+                    }
+                    await give(e.Key, e.Value, agreed);
+                    agreed = 0;
                     basket.Remove(e.Key);
                 }
                 App.Sound.Play("deploy");
                 app.Overlay.Notice(Texts.Get("troops.given"));
-                await Load();
+                await Afterwards(Load);
             }
             finally
             {

@@ -92,7 +92,7 @@ public class AssetTests
     {
         IEnumerable<string> roles = Data.buildings.Select(b => "building/" + b.id).Concat(Data.units.Select(u => "unit/" + u.id))
             .Concat(Data.resources.Select(r => "sign/" + r.id)).Append("sign/fragments").Append("sign/goods")
-            .Concat(Data.currencies.Select(c => "sign/" + c.id)).Concat(Data.items.Where(i => i.builds == "").Select(i => "sign/" + (i.directive == "" ? i.id : i.directive))).Concat(Data.laws.laws.Select(l => "sign/" + l.id)).Concat(Data.coalitions.Select(c => "sign/" + c.id))
+            .Concat(Data.currencies.Select(c => "sign/" + c.id)).Concat(Data.items.Where(i => i.builds == "").Select(i => "sign/" + (i.directive != "" ? i.directive : i.sign != "" ? i.sign : i.id))).Concat(Data.laws.laws.Select(l => "sign/" + l.id)).Concat(Data.coalitions.Select(c => "sign/" + c.id))
             .Concat(Data.tactics.Where(t => t.kind == "troops").Select(t => "unit/" + t.unit))
             .Concat(Data.drones.directives.Select(d => "sign/" + d.id)).Append("unit/drone")
             .Concat(Data.land.things.Where(t => t.group != "" && t.id != "drop").Select(t => Book.Shown("thing/" + t.id))).Concat(new[] { "scene/drop", "scene/emissary" })
@@ -232,6 +232,111 @@ public class AssetTests
         // used once, it looks like the next level of the same thing
         foreach (Content.ThingDef t in Data.land.things.Where(t => t.uses > 1)) Assert.Equal(t.uses, Book.looks[Book.Shown("thing/" + t.id)].Count);
         Assert.All(Book.looks["building/wall"], l => Assert.All(new[] { l.left, l.right, l.corner }, f => Exists("wall", f)));
+    }
+
+    /// <summary>
+    /// A finger chooses what it sees: the list knows of every picture of a building where something is painted. A building is hit in its middle, and not in the empty corners beside its roof, where its
+    /// neighbours behind it are seen.
+    /// </summary>
+    [Fact]
+    public void AFingerHitsWhatIsPainted()
+    {
+        int corners = 0, all = 0;
+        foreach (ArtBook.Look l in Book.looks.Where(l => l.Key.StartsWith("building/") || l.Key.StartsWith("scene/site")).SelectMany(l => l.Value))
+            foreach (int frame in new[] { l.body, l.behind, l.sprung, l.left, l.right, l.corner, l.leftOpen, l.rightOpen }.Concat(l.top ?? Array.Empty<int>()).Where(f => f >= 0))
+            {
+                float[] f = Book.frames[frame];
+                Assert.Equal(48, Convert.FromBase64String(Book.edges[frame]).Length);
+                bool At(float across, float up) => Book.Hits(frame, f[5] + f[3] * across, f[6] + f[4] * up);
+                int hit = Enumerable.Range(0, 400).Count(i => At((i % 20 + 0.5f) / 20, (i / 20 + 0.5f) / 20));
+                Assert.InRange(hit, 20, 400);
+                Assert.False(At(-0.01f, 0.5f) || At(1.01f, 0.5f) || At(0.5f, -0.01f) || At(0.5f, 1.01f));
+                if (frame != l.body || f[3] < 200) continue;
+                all++;
+                if (!At(0.03f, 0.97f)) corners++;
+            }
+        Assert.InRange(corners, all * 0.95, all);
+        int town = Book.looks["building/towncenter"][0].body;
+        Assert.True(Book.Hits(town, 0, 0));
+    }
+
+    /// <summary>
+    /// The troops of a town stand on the ground of their hall and before its house, whatever that looks like in this age. In a few ages the row at the house touches the
+    /// foot of its wall, so the finger's coarse grid is asked a little further away from the house.
+    /// </summary>
+    [Fact]
+    public void TroopsStandInFrontOfTheirHouse()
+    {
+        const float Foot = 0.6f;
+        foreach (string id in Yard.Halls)
+        {
+            Yard yard = Yard.Of(id);
+            float half = Data.Building(id).size / 2f;
+            Assert.All(Book.looks["building/" + id], l => Assert.True(Book.Hits(l.body, (yard.house.x - yard.house.z) * 56, (yard.house.x + yard.house.z) * 42 + 30), id + " burns beside its house"));
+            for (int many = 1; many <= yard.Room(false); many++)
+                foreach ((float x, float z) in Enumerable.Range(0, many).Select(i => yard.Place(i, many)))
+                {
+                    Assert.True(Math.Abs(x) < half && Math.Abs(z) < half, id + " has no ground at " + x + " " + z);
+                    if (id == Land.CAMP) continue; // there is no house, its picture is the yard
+                    Assert.All(Book.looks["building/" + id], l => Assert.False(Book.Hits(l.body, (x - z + Foot) * 56, (x + z - Foot) * 42), id + ": somebody stands on the house, at " + x + " " + z));
+                }
+        }
+        // an army that was hired is one thing in the stock: how many stand there for it, and how good they are, is the first number of each list
+        Assert.All(Data.tactics.Where(t => t.unit.Length > 0 && Yard.Of(t.facility) != null), t => Assert.True(t.amounts.Count > 0 && t.unitLevels.Count > 0, t.id));
+    }
+
+    [Fact]
+    public void TheTroopsInAYardCloseUp()
+    {
+        Yard yard = Yard.Of("barracks");
+        (float x, float z) first = yard.Place(0, 1);
+        Assert.Equal(first, yard.Place(0, 5)); // five side by side
+        Assert.Equal(first, yard.Place(5, 6)); // the sixth begins a new row at the house, and the others make room for it
+        Assert.Equal(first.z - 0.6f, yard.Place(0, 6).z, 0.001f);
+        Assert.Equal(yard.Place(0, 5), yard.Place(5, 10));
+        Assert.Equal((20, 10), (yard.Room(false), yard.Room(true)));
+
+        Assert.Equal(new[] { 3, 1, 9 }, Yard.Shares(new[] { 3, 1, 9 }, 20)); // there is room for everybody
+        int[] some = Yard.Shares(new[] { 100, 1, 30, 7 }, 20);
+        Assert.Equal(20, some.Sum());
+        Assert.True(some[0] > some[2] && some[2] > some[3] && some[1] == 1, string.Join(" ", some));
+        Assert.Equal(1, Yard.Shares(new[] { 2, 2, 5 }, 1).Sum());
+        Assert.Equal(0, Yard.Shares(new[] { 4 }, 0).Sum());
+        Assert.Empty(Yard.Shares(new int[0], 5));
+    }
+
+    /// <summary>Pieces of wall that are chosen together go one after the other, and the rules have to find the new tile of each empty.</summary>
+    [Fact]
+    public void PiecesOfWallGoTogether()
+    {
+        const long Now = 1_800_000_000_000;
+        VillageRules rules = new(Data);
+        Village v = Village.Create(Data, Now);
+        v.land = new(Enumerable.Range(0, rules.PlotsAcross() * rules.PlotsAcross()));
+        Content.BuildingDef wall = Data.Building("wall");
+        bool Free(int x, int y) => rules.Free(v, wall, 0, x, y, 0);
+        (int x, int y) at = (from x in Enumerable.Range(4, 52) from y in Enumerable.Range(4, 52) where Enumerable.Range(0, 81).All(i => Free(x + i % 9 - 4, y + i / 9 - 4)) select (x, y)).First();
+        (int x, int y)[] row = { at, (at.x + 1, at.y), (at.x - 1, at.y), (at.x + 2, at.y), (at.x + 2, at.y + 1) };
+        int first = v.buildings.Max(b => b.id) + 1;
+        for (int i = 0; i < row.Length; i++) v.buildings.Add(new Village.Building { id = first + i, type = "wall", level = 1, x = row[i].x, y = row[i].y });
+        (int, int)[] Stand() => v.buildings.Where(b => b.id >= first).OrderBy(b => b.id).Select(b => (b.x, b.y)).ToArray();
+
+        Assert.Equal(new[] { row[1], row[2] }, Walls.Beside(row.Take(1).ToList(), row));
+        Assert.Equal(new[] { row[3] }, Walls.Beside(row.Take(3).ToList(), row));
+        Assert.Empty(Walls.Beside(row, row));
+
+        List<Func<(int x, int y), (int x, int y)>> ways = new() { t => Walls.Turned(t, at, 1), t => Walls.Turned(t, at, 3) };
+        foreach ((int x, int y) by in new[] { (1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (2, 0), (-2, -1) }) ways.Add(t => (t.x + by.x, t.y + by.y));
+        foreach (Func<(int x, int y), (int x, int y)> way in ways)
+        {
+            for (int i = 0; i < row.Length; i++) (v.At(first + i).x, v.At(first + i).y) = row[i];
+            (int x, int y)[] to = row.Select(way).ToArray();
+            foreach (int i in Walls.Order(row, to, Free)!)
+                if (to[i] != row[i]) Assert.Equal(VillageRules.OK, rules.Apply(v, new PlayerAction { type = "move", building = first + i, x = to[i].x, y = to[i].y }, Now));
+            Assert.Equal(to, Stand());
+        }
+        Assert.Null(Walls.Order(row, row.Select(t => (t.x + 1, t.y)).ToArray(), (x, y) => (x, y) != (at.x + 3, at.y))); // no room for one
+        Assert.Null(Walls.Order(row.Take(2).ToArray(), new[] { row[1], row[0] }, Free)); // nobody can begin
     }
 
     /// <summary>
@@ -488,6 +593,7 @@ public class AssetTests
         string[] houses = { "library", "university", "castle", "councilchambers", "museum", "manufactory", "dronefactory" };
         All("growth.enter", houses);
         All("growth.missing", houses);
+        All("building.occupied", VillageRules.BLACKSMITH, Voyages.DOCK);
         All("growth", "economy", "attack", "defence");
         All("spy", "overview", "support");
         All("depot.enter", "temple", "storehouse", "vault", "archive");
@@ -515,7 +621,7 @@ public class AssetTests
         Assert.Equal(6, facilities.Length);
         All("facility", facilities.Append("wonders").ToArray());
         All("facility.missing", facilities);
-        All("fact.aims", "all", "ground", "air");
+        All("fact.aims", Data.units.SelectMany(u => Enumerable.Range(1, u.levels.Count).Select(u.AimsAt)).Concat(Data.buildings.SelectMany(b => b.levels).Select(l => l.aims)).Distinct().ToArray());
         All("troop.target", Data.units.Select(u => u.prefer.Length > 0 ? u.prefer : "any").Distinct().ToArray());
         All("membership.tab", "board", "members", "troops", "war", "glory", "laws", "help", "perks");
         All("quests.tab", "daily", "ages", "life");
@@ -605,7 +711,7 @@ public class AssetTests
     [Fact]
     public void EveryRefusalIsExplained()
     {
-        IEnumerable<string> codes = typeof(VillageRules).GetFields(BindingFlags.Public | BindingFlags.Static).Where(f => f.IsLiteral)
+        IEnumerable<string> codes = typeof(VillageRules).GetFields(BindingFlags.Public | BindingFlags.Static).Where(f => f.IsLiteral && f.FieldType == typeof(string))
             .Select(f => (string)f.GetRawConstantValue()).Where(c => c != VillageRules.OK && c == c.ToUpperInvariant()).Append(RequestFailed.NoAnswer);
         string server = string.Join("\n", Directory.GetFiles(Path.Combine(Root, "server/app/src/main/java"), "*.java", SearchOption.AllDirectories).Select(File.ReadAllText));
         List<string> thrown = Regex.Matches(server, @"(?:ApiException\.conflict|new ApiException)\([^;]*?""([A-Z_]+)""").Select(m => m.Groups[1].Value)

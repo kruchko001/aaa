@@ -51,28 +51,34 @@ class DocumentedTest {
         r.army.add(slot(0, 1));
         Battle b = new Battle(r);
         assertTrue(give(b, Order.DEPLOY, 0, 22_500, 25_500));
-        steps(b, 8);
+        steps(b, 10);
         assertEquals(0, guards(b), "they arm themselves first");
-        steps(b, 5);
-        assertEquals(4, guards(b));
+        for (int i = 1; i <= 4; i++) {
+            steps(b, 1);
+            assertEquals(i, guards(b), "one after the other");
+        }
         steps(b, 20);
-        assertEquals(6, guards(b), "no more than six");
+        assertEquals(4, guards(b));
         steps(b, 60);
-        assertEquals(6, guards(b));
+        assertEquals(6, guards(b), "no more than six");
         b.units.stream().filter(u -> u.side == Battle.GUARD).forEach(u -> u.hp = 0);
-        steps(b, 21);
-        assertEquals(4, guards(b), "and it never runs out");
+        steps(b, 2);
+        assertEquals(2, guards(b), "the other two of the second wave have waited for room");
+        steps(b, 20);
+        assertEquals(2, guards(b));
+        steps(b, 4);
+        assertEquals(6, guards(b), "and it never runs out");
 
         s.guardFirstMore = 1; // in a World War an alliance may add one to the first wave
         Battle more = new Battle(r);
         assertTrue(give(more, Order.DEPLOY, 0, 22_500, 25_500));
-        steps(more, 13);
+        steps(more, 15);
         assertEquals(5, guards(more));
-        steps(more, 20);
+        steps(more, 60);
         assertEquals(6, guards(more), "but no more at once than before");
         more.units.stream().filter(u -> u.side == Battle.GUARD).forEach(u -> u.hp = 0);
-        steps(more, 21);
-        assertEquals(4, guards(more), "the waves after it are as ever");
+        steps(more, 10);
+        assertEquals(3, guards(more), "the waves after it are as ever: four, and one of them was there");
     }
 
     @Test
@@ -268,6 +274,7 @@ class DocumentedTest {
         mortar.splash = 2_000;
         mortar.period = 100_000;
         mortar.lobs = true;
+        mortar.bombards = true;
         r.unitStats.add(mortar);
         r.army.add(slot(0, 1));
         Battle b = new Battle(r);

@@ -116,9 +116,9 @@ class ParliamentTest extends OnServer {
         return points(p.get("/v1/alliance/laws").body(), "l-spending");
     }
 
-    /** What waited in the farms before the law stays as it was; from then on they bring more. */
+    /** A harvest counts with what helps when it is fetched: a law passed meanwhile helps with all that has grown since the last one. */
     @Test
-    void aLawCountsFromTheMomentItIsPassed() {
+    void aLawCountsForAllThatWaits() {
         Player a = parliament(2).get(0);
         a.edit(h -> {
             house(h.village, "farm", 4);
@@ -131,7 +131,7 @@ class ParliamentTest extends OnServer {
         Village.Building farm = v.buildings.stream().filter(b -> b.type.equals("farm") && b.level == 4).findFirst().orElseThrow();
         long rate = content.building("farm").at(4).ratePerHour;
         long waits = rules.waiting(v, farm, clock.now);
-        assertTrue(Math.abs(waits - (rate / 2 + rate * 120 / 200)) <= 2, waits + " of " + rate + " an hour");
+        assertTrue(Math.abs(waits - rate * 120 / 100) <= 2, waits + " of " + rate + " an hour");
     }
 
     @Test
@@ -158,6 +158,22 @@ class ParliamentTest extends OnServer {
         assertEquals(2, laws.get("yesterday").size(), "the report of yesterday");
         assertEquals("ERA_REQUIRED", membership(a, "law", "name", "l-helpbuilding", "unit", "oil").code());
         assertEquals("ERA_REQUIRED", membership(a, "law", "name", "l-helpbuilding").code(), "one has to say what to pay with");
+    }
+
+    /** Crowns make up for what is missing of a contribution, if the player has said yes to them. */
+    @Test
+    void crownsMakeUpForWhatAContributionLacks() {
+        Player a = parliament(2).get(0);
+        long food = rules.laws.price(a.village(), content.law("l-spending"), "", clock.now).get("food");
+        a.edit(h -> {
+            h.village.resources.put("food", food / 2);
+            h.village.resources.put("crowns", 1_000L);
+        });
+        long crowns = rules.haste.worth(a.village(), Map.of("food", food - food / 2));
+        assertEquals("NOT_ENOUGH", membership(a, "law", "name", "l-spending").code());
+        ok(membership(a, "law", "name", "l-spending", "crowns", crowns));
+        assertEquals(List.of(0L, 1_000 - crowns), List.of(a.village().amount("food"), a.village().amount("crowns")));
+        assertEquals(1, a.village().lawCount);
     }
 
     @Test
@@ -241,7 +257,7 @@ class ParliamentTest extends OnServer {
             Village.Lesson l = new Village.Lesson();
             l.subject = "tech-croprotation";
             l.startedAt = clock.now;
-            l.endsAt = clock.now + HOUR;
+            l.endsAt = clock.now + 75 * 60_000L;
             h.village.lessons.put(Laws.LIBRARY, l);
             h.village.at(farm).job = new Village.Job();
             h.village.at(farm).job.endsAt = clock.now + 20 * HOUR;
@@ -253,10 +269,10 @@ class ParliamentTest extends OnServer {
         assertEquals("tech-croprotation", both.get(0).get("what").asText());
         long lesson = both.get(0).get("id").asLong();
         long build = both.get(1).get("id").asLong();
-        assertEquals(3, both.get(1).get("helpers").asInt());
-        assertEquals(75, both.get(1).get("minutes").asInt());
+        assertEquals(5, both.get(1).get("helpers").asInt(), "at the tenth level of the law");
+        assertEquals(90, both.get(1).get("minutes").asInt());
         ok(membership(us.get(1), "help", "target", lesson));
-        assertEquals(15 * 60_000L, a.village().lessons.get(Laws.LIBRARY).endsAt - clock.now, "45 minutes at the fifth level of the law");
+        assertEquals(15 * 60_000L, a.village().lessons.get(Laws.LIBRARY).endsAt - clock.now, "60 minutes at the fifth level of the law");
         ok(membership(us.get(2), "help", "target", lesson));
         assertTrue(a.village().lessons.isEmpty(), "the rest is done at once");
         assertEquals(1, a.village().learned.get("tech-croprotation"));
@@ -270,7 +286,7 @@ class ParliamentTest extends OnServer {
         assertTrue(now < later);
         assertEquals(now, us.get(1).get("/v1/alliance").body().get("helps").get(0).get("until").asLong());
         ok(membership(us.get(1), "help", "target", build));
-        assertEquals(now - 75 * 60_000L, a.village().at(farm).job.endsAt);
+        assertEquals(now - 90 * 60_000L, a.village().at(farm).job.endsAt);
         assertEquals("OK", a.act(a.action("cancel", "", farm, 0, 0, 1)));
         assertEquals(0, us.get(2).get("/v1/alliance").body().get("helps").size(), "nobody is asked to help with what has been called off");
         assertEquals("NOTHING_THERE", membership(us.get(2), "help", "target", build).code());
@@ -307,7 +323,7 @@ class ParliamentTest extends OnServer {
         });
         clock.forward(2_000);
         ok(membership(b, "help", "target", id));
-        assertEquals(ends - 45 * 60_000L, a.village().lessons.get(second).endsAt);
+        assertEquals(ends - 60 * 60_000L, a.village().lessons.get(second).endsAt);
     }
 
     @Test

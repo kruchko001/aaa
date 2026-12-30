@@ -26,6 +26,11 @@ namespace Astra.Rules
 
         // ------------------------------------------------------------------ the Temple
 
+        /// <summary>Whether the town has learned what this blessing asks for.</summary>
+        public bool Known(Village v, ItemDef d) {
+            return d.asks == "" || rules.growth.Sum(v, d.asks, false) > 0;
+        }
+
         /// <summary>target is the blessing. It works at once, and has to be over before it can be asked for again.</summary>
         internal string Bless(Village v, PlayerAction a, long now) {
             ItemDef item = content.Item(a.target);
@@ -35,8 +40,14 @@ namespace Astra.Rules
             if (rules.Best(v, TEMPLE) < item.temple) {
                 return VillageRules.FACILITY_REQUIRED;
             }
+            if (!Known(v, item)) {
+                return VillageRules.LESSON_REQUIRED;
+            }
             if (rules.goods.Working(v, item) != null) {
                 return VillageRules.ALREADY_DONE;
+            }
+            if (rules.Shut(v, TEMPLE)) {
+                return VillageRules.BUSY;
             }
             string gate = rules.Pay(v, item.price, 1);
             if (gate == VillageRules.OK) {
@@ -56,13 +67,25 @@ namespace Astra.Rules
             return (int)Math.Min(all, int.MaxValue);
         }
 
-        /// <summary>What is given or found is kept beyond that; only trading needs room.</summary>
+        /// <summary>For so many of each kind, even without a Storehouse: the Town Center keeps some. What is given or found is kept beyond that; what troops bring home is not, and trading needs room.</summary>
         public int GoodsRoom(Village v) {
-            int room = def.goodsRoom;
+            int room = 0;
             foreach (Village.Building b in v.buildings) {
                 room += b.level > 0 ? content.Building(b.type).At(b.level).goodsRoom : 0;
             }
             return (int)VillageRules.Portion(room, 100 + rules.growth.Sum(v, "room:goods", false)) + rules.growth.Sum(v, "more:goods", false);
+        }
+
+        /// <summary>Whether as many goods as that find room in the town. Nobody knows before which ones will come.</summary>
+        public bool Sells(Village v, TradeDef t) {
+            long common = 0;
+            long national = 0;
+            foreach (CurrencyDef c in content.currencies) {
+                long free = c.good ? Math.Max(0, GoodsRoom(v) - v.Amount(c.id)) : 0;
+                common += def.common.Contains(c.id) ? free : 0;
+                national += def.common.Contains(c.id) ? 0 : free;
+            }
+            return common >= t.goods && national >= t.national;
         }
 
         /// <summary>x says which of the offers at the counter.</summary>
@@ -74,7 +97,7 @@ namespace Astra.Rules
                 return VillageRules.FACILITY_REQUIRED;
             }
             TradeDef t = def.trades[a.x];
-            if (GoodsHeld(v) + t.goods + t.national > GoodsRoom(v)) {
+            if (!Sells(v, t)) {
                 return VillageRules.CAPACITY;
             }
             string gate = rules.Pay(v, Haste.Crowns(t.crowns), 1);
@@ -86,6 +109,11 @@ namespace Astra.Rules
                 rules.goods.Give(v, goods, v.cargo);
             }
             return gate;
+        }
+
+        /// <summary>Which level counts for its shipments: that of the best of its kind, whichever one was asked.</summary>
+        public BuildingLevel Ships(Village v, Village.Building b) {
+            return content.Building(b.type).At(rules.Best(v, b.type));
         }
 
         /// <summary>What the shipments of this building bring: whatever it stores.</summary>
@@ -112,14 +140,13 @@ namespace Astra.Rules
             if (v.Amount(what) >= rules.Storage(v, what)) {
                 return VillageRules.STORAGE_FULL;
             }
-            string gate = rules.Pay(v, content.Building(b.type).At(b.level).shipsFor, 1);
+            string gate = rules.Pay(v, Ships(v, b).shipsFor, 1);
             if (gate == VillageRules.OK) {
                 int spread = def.shipSpread;
                 // A device cannot know the chance: it counts on the least until the answer comes.
                 int percent = 100 - spread + (v.luck == 0 ? 0 : rules.growth.Roll(v, 2 * spread + 1));
-                long ships = VillageRules.Portion(content.Building(b.type).At(b.level).ships, percent);
-                rules.Stock(v, what, ships);
-                v.Count("got:" + what, ships);
+                long brings = VillageRules.Portion(Ships(v, b).ships, percent);
+                v.Count("got:" + what, rules.Grant(v, what, brings));
                 v.Count("shipped", 1);
             }
             return gate;
@@ -130,11 +157,13 @@ namespace Astra.Rules
         /// <summary>The largest deposit of this resource.</summary>
         public long VaultRoom(Village v, string resource) {
             int best = rules.Best(v, VAULT);
-            if (best == 0) {
-                return 0;
-            }
+            return best == 0 ? 0 : VaultAt(v, resource, best);
+        }
+
+        /// <summary>The same if the Vault has that level.</summary>
+        public long VaultAt(Village v, string resource, int level) {
             bool oil = resource == "oil";
-            long room = oil ? content.Building(VAULT).At(best).vaultOil : content.Building(VAULT).At(best).vault;
+            long room = oil ? content.Building(VAULT).At(level).vaultOil : content.Building(VAULT).At(level).vault;
             return VillageRules.Portion(room + rules.growth.Sum(v, oil ? "more:vault:oil" : "more:vault", false), 100 + rules.growth.Sum(v, oil ? "vault:oil" : "vault", false));
         }
 
@@ -161,7 +190,7 @@ namespace Astra.Rules
             if (!rules.Standing(v, VAULT)) {
                 return VillageRules.FACILITY_REQUIRED;
             }
-            if (v.deposited > 0) {
+            if (v.deposited > 0 || rules.Shut(v, VAULT)) {
                 return VillageRules.BUSY;
             }
             long amount = Math.Min(v.Amount(a.target), VillageRules.Portion(VaultRoom(v, a.target), a.count));
@@ -180,6 +209,9 @@ namespace Astra.Rules
         internal string Withdraw(Village v, long now) {
             if (v.deposited == 0) {
                 return VillageRules.NOTHING_THERE;
+            }
+            if (rules.Shut(v, VAULT)) {
+                return VillageRules.BUSY;
             }
             if (OutAt(v) == 0) {
                 v.deposited = VaultHolds(v, now);

@@ -14,6 +14,7 @@ namespace Astra.Rules
             public int building;
             public int level;
             public int rank;
+            /// <summary>Where the player can choose what to pay with: whatever the town has rather enough of.</summary>
             public Bag price;
             /// <summary>What it cost without the laws, Blessings, wonders and nation of this town.</summary>
             public Bag list;
@@ -30,7 +31,7 @@ namespace Astra.Rules
         }
 
         /// <summary>Everything there is to build now, one line for each kind of building and for each age of wonders.</summary>
-        public List<Tip> Tips(Village v) {
+        public List<Tip> Tips(Village v, long now) {
             List<Tip> sorted = new();
             int era = rules.Era(v);
             int group = 0;
@@ -38,7 +39,7 @@ namespace Astra.Rules
                 if (def.group > 0 && def.group == group) {
                     continue;
                 }
-                Tip t = Idea(v, def, era);
+                Tip t = Idea(v, def, era, now);
                 if (t != null) {
                     group = def.group;
                     t.rank = Rank(v, def, t.level);
@@ -81,9 +82,9 @@ namespace Astra.Rules
         }
 
         /// <summary>Another one if the age allows it, otherwise a better one. Of walls and roads there can be so many that it is the other way round.</summary>
-        private Tip Idea(Village v, BuildingDef def, int era) {
+        private Tip Idea(Village v, BuildingDef def, int era, long now) {
             bool many = def.Is("wall") || def.Is(Land.YARD);
-            Tip better = Better(v, def, era);
+            Tip better = Better(v, def, era, now);
             if (better != null && many) {
                 return better;
             }
@@ -103,22 +104,39 @@ namespace Astra.Rules
             return Offer(def, 0, 1, rules.land.PlacePrice(v, def), rules.land.ListPrice(v, def));
         }
 
-        private Tip Better(Village v, BuildingDef def, int era) {
+        private Tip Better(Village v, BuildingDef def, int era, long now) {
             int lowest = 0;
             int level = 0;
             foreach (Village.Building b in v.buildings) {
-                int now = def.Is(Land.ROAD) ? v.paved : b.level; // all roads get better together
-                bool rises = b.type == def.id && b.job == null && now < def.levels.Count;
-                if (rises && (lowest == 0 || now < level)) {
+                int has = def.Is(Land.ROAD) ? v.paved : b.level; // all roads get better together
+                bool rises = b.type == def.id && b.job == null && has < def.levels.Count;
+                if (rises && (lowest == 0 || has < level)) {
                     lowest = b.id;
-                    level = now;
+                    level = has;
                 }
             }
-            bool busy = def.Is(Land.ROAD) ? v.paving != null : def.id == Voyages.DOCK && rules.voyages.Busy(v);
+            bool busy = def.Is(Land.ROAD) ? v.paving != null : rules.Occupied(v, def, now);
             if (lowest == 0 || busy || def.At(level + 1).era > era || def.At(level + 1).playerLevel > rules.PlayerLevel(v)) {
                 return null;
             }
-            return Offer(def, lowest, level + 1, rules.BuildPrice(v, def, level + 1), def.At(level + 1).cost);
+            Bag price = rules.BuildPrice(v, def, level + 1);
+            Bag other = rules.OtherPrice(v, def, level + 1);
+            return other != null && Rather(v, other, price) ? Offer(def, lowest, level + 1, other, def.At(level + 1).otherCost) : Offer(def, lowest, level + 1, price, def.At(level + 1).cost);
+        }
+
+        /// <summary>Of two prices for the same: whether the town lacks less for the first one, or just as much and that one is lower.</summary>
+        private bool Rather(Village v, Bag one, Bag two) {
+            long less = All(rules.haste.Missing(v, two, 1)) - All(rules.haste.Missing(v, one, 1));
+            return less > 0 || less == 0 && All(one) < All(two);
+        }
+
+        /// <summary>Food and gold are worth the same, so they can be counted together.</summary>
+        private static long All(Bag price) {
+            long sum = 0;
+            foreach (long n in price.Values) {
+                sum += n;
+            }
+            return sum;
         }
 
         private static Tip Offer(BuildingDef def, int building, int level, Bag price, Bag list) {

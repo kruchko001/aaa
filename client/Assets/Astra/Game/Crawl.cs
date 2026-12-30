@@ -297,8 +297,8 @@ namespace Astra.Game
 
         private string Sign(Button b) => Place + " > " + Plain(b.name);
 
-        /// <summary>What would lead out of the crawl: another language, or a measurement of several minutes.</summary>
-        private static bool Dangerous(Button b) => b.name.Contains("language ") || b.name.Contains("Deutsch") || b.name.Contains("Fran") || b.name.Contains("Espa") || b.name.Contains("English") || b.name.Contains("Phone trial");
+        /// <summary>What would lead out of the crawl: another language, a measurement of several minutes, or the end of the game.</summary>
+        private static bool Dangerous(Button b) => b.name.Contains("language ") || b.name.Contains("Deutsch") || b.name.Contains("Fran") || b.name.Contains("Espa") || b.name.Contains("English") || b.name.Contains("Phone trial") || b.name == "Button " + Texts.Get("quit");
 
         /// <summary>All that a player sees, in short: it changes with whatever a button does.</summary>
         private long Look()

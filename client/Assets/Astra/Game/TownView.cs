@@ -13,7 +13,7 @@ namespace Astra.Game
     /// The town as a picture of GameClient.Shown. It never changes the town itself: a finger becomes a
     /// PlayerAction, and whatever Shown says afterwards is drawn.
     /// </summary>
-    internal sealed class TownView : MonoBehaviour, IPointerUser
+    internal sealed partial class TownView : MonoBehaviour, IPointerUser
     {
         private sealed class Node
         {
@@ -24,6 +24,8 @@ namespace Astra.Game
             /// <summary>A trap that has gone off.</summary>
             public bool sprung;
             public float height, bounce;
+            /// <summary>Somebody is at this tree or mine: which visit it is, see Land. And since when it rests, which changes when they come home.</summary>
+            public long nth, since;
         }
 
         /// <summary>A building in the player's hand: a new one, or one that stands already.</summary>
@@ -33,7 +35,7 @@ namespace Astra.Game
             public int id, x, y, turn;
             /// <summary>The player has turned it: it no longer turns by itself to the nearest side of the town.</summary>
             public bool turned;
-            public GameObject ghost, plate;
+            public GameObject ghost, plate, reach;
             public Body body;
         }
 
@@ -47,6 +49,7 @@ namespace Astra.Game
         /// <summary>Where one can walk, and where the workers live.</summary>
         private Hometown home;
         private Folk folk;
+        private Camp camp;
         private Country country;
         private Tolls tolls;
         private App app;
@@ -87,6 +90,7 @@ namespace Astra.Game
         private void Settle()
         {
             folk = Folk.Make(app, transform);
+            camp = Camp.Make(app, transform);
             country = Country.Make(app, transform);
             tolls = Tolls.Make(app, transform);
         }
@@ -107,7 +111,7 @@ namespace Astra.Game
                 overgrown.Add(plot);
                 Destroy(o);
             }
-            foreach (MonoBehaviour part in new MonoBehaviour[] { folk, country, tolls }) Destroy(part.gameObject);
+            foreach (MonoBehaviour part in new MonoBehaviour[] { folk, camp, country, tolls }) Destroy(part.gameObject);
             nodes.Clear();
             wild.Clear();
             walls.Clear();
@@ -121,7 +125,11 @@ namespace Astra.Game
         public Village.Thing SelectedThing => Thing == 0 ? null : Client.Shown.Lying(Thing);
         public Country Country => country;
         public Folk People => folk;
-        public void CollectToll() => tolls.Collect();
+        /// <summary>One tap is enough for all gold, wherever it lies: the toll first, then what the Caravans have brought.</summary>
+        public void CollectToll()
+        {
+            if (tolls.Collect(0)) Others("gold", 0, 0);
+        }
 
         // ---------------------------------------------------------------- drawing what is
 
@@ -159,6 +167,11 @@ namespace Astra.Game
                         app.Overlay.Rise(n.root.transform.position + Vector3.up * n.height, Texts.Get("town.level", b.level), Kit.Gold, 26);
                     }
                 }
+                if (Client.Content.Thing(b.type) is { } kind)
+                {
+                    if (filled && n.nth > 0 && n.since != b.since) Gathered(b, n, kind);
+                    (n.nth, n.since) = (b.errand == null ? 0 : Client.Rules.land.Nth(v, kind, b.errand), b.since);
+                }
                 if (carry != null && carry.id == b.id) continue;
                 n.root.transform.localPosition = Centre(b.type, b.x, b.y);
                 Sort(n, 0);
@@ -178,6 +191,7 @@ namespace Astra.Game
             country.Sync();
             tolls.Sync();
             folk.Sync(home);
+            camp.Sync();
             List<int> gone = null;
             foreach (int id in nodes.Keys)
                 if (!seen.Contains(id)) (gone ??= new List<int>()).Add(id);
@@ -191,6 +205,15 @@ namespace Astra.Game
             else Mark();
             if (carry != null && carry.id != 0 && !nodes.ContainsKey(carry.id)) DropCarry();
             filled = true;
+        }
+
+        /// <summary>What a citizen brings home from a Fruit Tree or a Gold Mine rises over it, as it does everywhere on the land.</summary>
+        private void Gathered(Village.Building b, Node n, Content.ThingDef kind)
+        {
+            Vector3 at = n.root.transform.position;
+            App.Sound.Play("claim");
+            app.Effects.Fountain(kind.pays == "gold" ? "coin" : "fruit", at + Vector3.up, 6);
+            app.Overlay.Rise(at + Vector3.up * n.height, "+" + Texts.Amounts(Client.Content, country.Found(kind, n.nth, false, b)), Kit.Gold, 24);
         }
 
         /// <summary>It shines, and is heard as what it is and as something finished.</summary>
@@ -312,18 +335,12 @@ namespace Astra.Game
 
         private Node Build(Village.Building b, Content.BuildingDef def, (string type, int level, bool working, int turn, string nation) look)
         {
-            int size = def.size;
             Node n = new() { look = look, sprung = b.sprung, root = new GameObject(b.type) };
             n.root.transform.SetParent(transform, false);
-            // where nothing stood before there is a building site, otherwise a scaffold in front of the old building; what is built of supplies or as a Wonder has no scaffold at first
-            bool anew = look.working && b.level == 0 && !def.ruin, bare = false;
-            string site = "scene/site";
-            if (anew && Pictures.Book.sites.TryGetValue("building/" + b.type, out string own)) (site, bare) = (own, true);
-            n.body = anew ? Body.Put(site, size, size, n.root.transform, Vector3.zero)
-                : Nations.PutBuilding(look.nation, def, look.level, look.turn, n.root.transform, Vector3.zero);
+            (n.body, n.scaffold) = look.working ? Nations.PutWorks(look.nation, def, look.level, b.level == 0, look.turn, n.root.transform, Vector3.zero)
+                : (Nations.PutBuilding(look.nation, def, look.level, look.turn, n.root.transform, Vector3.zero), null);
             n.height = n.body.Height;
             if (b.sprung) n.body.Spring();
-            if (look.working && !bare) n.scaffold = Body.Put("scene/scaffold", size, size, n.root.transform, Vector3.zero);
             string made = b.type == Voyages.DOCK ? "voyage" : b.type == VillageRules.BLACKSMITH ? "anvil" : b.type == Growth.MANUFACTORY ? Client.Content.manufactory.materials[0].id : Client.Content.EventBuilding(b.type) != null ? Loot.Given(Client.Content, Client.Rules.Era(Client.Shown), b.type) : Client.Rules.wonders.Gives(def) ? Loot.Gift(def) : def.At(Math.Max(1, look.level)).produces;
             if (made.Length > 0)
             {
@@ -341,7 +358,7 @@ namespace Astra.Game
             n.body.Lift = lift;
             n.body.Sort();
             if (n.scaffold == null) return;
-            n.scaffold.Lift = lift + 2;
+            n.scaffold.Lift = lift + (Yard.Of(n.look.type) == null ? 2 : Camp.AroundYard);
             n.scaffold.Sort();
         }
 
@@ -367,6 +384,7 @@ namespace Astra.Game
                 Vector3 top = n.root.transform.position + Vector3.up * (n.height + 0.35f);
                 if (b.job != null) app.Overlay.Label(top, Texts.Time(b.job.endsAt - now), Kit.Ink);
                 if (b.errand != null) app.Overlay.Label(top, Texts.Time(b.errand.endsAt - now), Kit.Ink);
+                if (b.type == VillageRules.BLACKSMITH && b.job == null && b.level is > 0 and < 10) app.Effects.Smoulder(n.root.transform.position + Vector3.up * (n.height - 0.1f)); // later ones have no chimney
                 if (look && b.level > 0 && Client.Content.Thing(b.type) != null) n.body.Ripen(b.errand == null && Client.Rules.land.RipeAt(Client.Shown, b) <= now);
                 if (n.bounce > 0)
                 {
@@ -402,15 +420,24 @@ namespace Astra.Game
 
         public void Select(int id)
         {
+            Alone();
             (Selected, Plot, Thing) = (id, -1, 0);
             Mark();
             Handled?.Invoke();
         }
 
-        /// <summary>The next one of the same kind, and after the last one the first again. Null if there is no other; pieces of road are never looked through.</summary>
+        /// <summary>The buildings of which one looks through all, one after the other. The same is true of traps, whatever their kind.</summary>
+        private static readonly HashSet<string> Looked = new()
+        {
+            "farm", "caravan", "oilwell", "mill", "market", "tower", "garrison", "ballistatower", "bunker", "stables", "snipertower", "catapult", "airdefense", "redoubt",
+        };
+
+        /// <summary>The next one of the same kind, and after the last one the first again. Null if there is no other, or if nobody looks through this kind.</summary>
         public Village.Building After(Village.Building b)
         {
-            List<Village.Building> same = b.type == Land.ROAD ? new() : Client.Shown.buildings.FindAll(o => o.type == b.type);
+            bool trap = Client.Content.Building(b.type).Is("trap");
+            if (!trap && !Looked.Contains(b.type)) return null;
+            List<Village.Building> same = Client.Shown.buildings.FindAll(o => trap ? Client.Content.Building(o.type).Is("trap") : o.type == b.type);
             return same.Count < 2 ? null : same[(same.FindIndex(o => o.id == b.id) + 1) % same.Count];
         }
 
@@ -438,7 +465,7 @@ namespace Astra.Game
                 return;
             }
             Village.Building b = SelectedBuilding;
-            if (b == null || carry != null) return;
+            if (b == null || carry != null || MarkTogether()) return;
             Content.BuildingDef def = Client.Content.Building(b.type);
             mark = new GameObject("Mark");
             mark.transform.SetParent(transform, false);
@@ -447,15 +474,21 @@ namespace Astra.Game
             AddReach(mark.transform, at, def, def.At(Math.Max(1, b.level)));
         }
 
-        /// <summary>While a road is chosen or in the hand, those shine that lead to the Town Center.</summary>
+        /// <summary>While a road or the Town Center is chosen, or a road is in the hand, everything shines that is joined to the Town Center: the roads, and the buildings that make them busier.</summary>
         private void ShowGlow()
         {
             foreach (GameObject o in glow) Destroy(o);
             glow.Clear();
-            bool road = carry != null ? carry.def.Is(Land.ROAD) : SelectedBuilding != null && SelectedBuilding.type == Land.ROAD;
-            if (!road) return;
+            Content.BuildingDef about = carry != null ? carry.def : SelectedBuilding == null ? null : Client.Content.Building(SelectedBuilding.type);
+            if (about == null || !about.Is(Land.ROAD) && (carry != null || about.category != "core")) return;
             int grid = Client.Content.rules.gridSize;
-            foreach (int tile in Client.Rules.land.Network(Client.Shown).roads)
+            Land.Paths joined = Client.Rules.land.Network(Client.Shown);
+            foreach (Village.Building b in Client.Shown.buildings)
+            {
+                Content.BuildingDef def = Client.Content.Building(b.type);
+                if (def.category == "core" || joined.buildings.Contains(b.id)) glow.Add(Marks.Plate(transform, Centre(b.type, b.x, b.y), def.size + 0.1f, new Color(1f, 0.86f, 0.4f, 0.4f)));
+            }
+            foreach (int tile in joined.roads)
             {
                 SpriteRenderer r = Pictures.Put(Pictures.Of(Pictures.Book.Of("scene/glow", 1).body), transform, Body.Road + 200);
                 r.transform.localPosition = new Vector3(tile % grid + 0.5f, 0, tile / grid + 0.5f);
@@ -467,13 +500,30 @@ namespace Astra.Game
         {
             if (level.range > 0) Marks.Ring(parent, at, app.TownWindows.Reach(def, level) / 1000f, new Color(1f, 0.95f, 0.75f));
             if (level.minRange > 0) Marks.Ring(parent, at, level.minRange / 1000f, new Color(1f, 0.55f, 0.45f));
+            foreach (int tiles in def.gives.Select(g => g.near).Where(n => n > 0).Distinct()) Marks.Ring(parent, at, tiles, new Color(0.6f, 1f, 0.7f)); // a wonder helps what touches this circle
+            foreach (int reach in new[] { def.stallReach, def.tendReach }.Where(r => r > 0)) Marks.Ring(parent, at, reach / 1000f, new Color(1f, 0.95f, 0.75f)); // and this is how far it has a hand in a battle
         }
 
         /// <summary>Whether somebody can walk there in a straight line without going through a wall or a house.</summary>
         internal bool Open(Vector3 from, Vector3 to) => home.Open(from, to);
 
+        /// <summary>The building whose sign lies under the finger, 0 for none. The sign floats above the roof, and whoever wants what it tells of taps on it and not on the house.</summary>
+        private int Signed(Vector2 screen)
+        {
+            const float Finger = 1.4f; // a little more than what is seen
+            (int id, float away) best = (0, float.MaxValue);
+            foreach (Village.Building b in Client.Shown.buildings)
+            {
+                if (!nodes.TryGetValue(b.id, out Node n) || n.sign == null || n.sign.sprite == null || !n.sign.gameObject.activeInHierarchy) continue;
+                Vector3 half = n.sign.sprite.bounds.extents;
+                float away = app.Rig.Beside(n.sign.bounds.center, screen).magnitude;
+                if (away <= Finger * Mathf.Max(half.x, half.y) * n.sign.transform.lossyScale.x && away < best.away) best = (b.id, away);
+            }
+            return best.id;
+        }
+
         private int At(Vector2 screen) => Stage.Under(app.Rig, screen, Client.Shown.buildings.Where(b => nodes.ContainsKey(b.id))
-            .Select(b => (b.id, b.x, b.y, Client.Content.Building(b.type).size, nodes[b.id].height)));
+            .Select(b => (b.id, b.x, b.y, b.turn, Client.Content.Building(b.type), nodes[b.id].body)));
 
         // ---------------------------------------------------------------- the hand
 
@@ -486,8 +536,12 @@ namespace Astra.Game
 
         private void TakeNew(Content.BuildingDef def, Vector3 near)
         {
-            (int x, int y) = Stage.Nearest(def.size, near, (a, b) => Client.Rules.Free(Client.Shown, def, Outward(def, a, b), a, b, 0));
+            (int x, int y, bool found) = Stage.Nearest(def.size, near, (a, b) => Client.Rules.Free(Client.Shown, def, Outward(def, a, b), a, b, 0));
             Take(def, 0, x, y, Outward(def, x, y));
+            Vector3 at = Centre(def.id, carry.x, carry.y);
+            Vector2 seen = app.Rig.ToScreen(at);
+            if (seen.x < Screen.width * 0.12f || seen.x > Screen.width * 0.88f || seen.y < Screen.height * 0.3f || seen.y > Screen.height * 0.88f) app.Rig.LookAt(at, app.Rig.Size); // it would lie under the buttons, or out of sight
+            if (!found) app.Overlay.Notice(Texts.Get("land.full"), true);
         }
 
         /// <summary>What can be turned shows its outer side to the nearest edge of the town, until the player thinks better of it.</summary>
@@ -508,7 +562,6 @@ namespace Astra.Game
                 carry.body = Nations.PutBuilding(Client.Shown.nation, def, def.Is(Land.ROAD) ? Client.Shown.paved : 1, turn, transform, at);
                 carry.body.Lift = InHand;
                 carry.ghost = carry.body.gameObject;
-                AddReach(carry.ghost.transform, Vector3.zero, def, def.At(1));
             }
             else
             {
@@ -518,6 +571,9 @@ namespace Astra.Game
                 Sort(nodes[id], InHand);
             }
             carry.plate = Marks.Plate(transform, at, def.size + 0.3f, Color.green);
+            carry.reach = new GameObject("Reach");
+            carry.reach.transform.SetParent(transform, false);
+            AddReach(carry.reach.transform, Vector3.zero, def, def.At(Math.Max(1, Client.Shown.At(id)?.level ?? 1)));
             Mark();
             Shift(x, y);
             Handled?.Invoke();
@@ -532,11 +588,8 @@ namespace Astra.Game
             carry.ghost.transform.position = at + Vector3.up * 0.15f;
             if (!carry.turned && Outward(carry.def, carry.x, carry.y) != carry.turn) Face(Outward(carry.def, carry.x, carry.y));
             carry.body.Sort();
-            carry.plate.transform.position = at;
-            carry.plate.GetComponent<MeshRenderer>().sortingOrder = carry.body.UnderFoot;
-            bool free = Client.Rules.Free(Client.Shown, carry.def, carry.turn, carry.x, carry.y, carry.id);
-            Solids.Colour(carry.plate, free ? new Color(0.4f, 1f, 0.55f, 0.5f) : new Color(1f, 0.25f, 0.2f, 0.6f));
-            carry.body.Tint(free ? Color.white : new Color(1f, 0.7f, 0.7f));
+            carry.plate.transform.position = carry.reach.transform.position = at;
+            Fit(carry.plate, carry.body, Client.Rules.Free(Client.Shown, carry.def, carry.turn, carry.x, carry.y, carry.id));
         }
 
         /// <summary>Turns what is in the hand, before the player's eyes only.</summary>
@@ -555,6 +608,11 @@ namespace Astra.Game
                 Face((carry.turn + 1) % 4);
                 Shift(carry.x, carry.y);
                 App.Sound.Play("tap");
+                return;
+            }
+            if (Several)
+            {
+                TurnTogether();
                 return;
             }
             Village.Building b = SelectedBuilding;
@@ -576,6 +634,12 @@ namespace Astra.Game
         {
             if (Placing == null) return;
             Carry c = carry;
+            if (!Client.Rules.Ground(Client.Shown, c.def.size, c.x, c.y))
+            {
+                App.Sound.Play("no");
+                app.Overlay.Notice(Texts.Get("land.wild"), true);
+                return;
+            }
             app.Try(new PlayerAction { type = "place", target = c.def.id, x = c.x, y = c.y, turn = c.turn }, () =>
             {
                 App.Sound.Play("place");
@@ -603,6 +667,7 @@ namespace Astra.Game
             Carry c = carry;
             carry = null;
             Destroy(c.plate);
+            Destroy(c.reach);
             if (c.id == 0) Destroy(c.ghost);
             else if (Client.Shown.At(c.id) is Village.Building b && nodes.TryGetValue(c.id, out Node n))
             {
@@ -626,8 +691,7 @@ namespace Astra.Game
         {
             if (carry == null)
             {
-                if (Selected == 0 || At(screen) != Selected) return false;
-                Village.Building b = SelectedBuilding;
+                if (SelectedBuilding is not { } b || !Chosen(At(screen))) return false;
                 Vector3 g = app.Rig.Ground(screen);
                 grip = new Vector3(g.x - b.x, 0, g.z - b.y);
                 return true; // it is taken up by the first real move, see Drag
@@ -644,6 +708,11 @@ namespace Astra.Game
         {
             Vector3 p = app.Rig.Ground(screen);
             int x = Mathf.RoundToInt(p.x - grip.x), y = Mathf.RoundToInt(p.z - grip.z);
+            if (Several)
+            {
+                Push(x, y);
+                return;
+            }
             if (carry == null)
             {
                 Village.Building b = SelectedBuilding;
@@ -655,10 +724,15 @@ namespace Astra.Game
 
         public void Drop()
         {
+            if (push != null)
+            {
+                PutDown();
+                return;
+            }
             if (carry == null)
             {
                 Village.Building b = SelectedBuilding; // pressed and let go: a tap on what was chosen already
-                if (b != null && !Collect(b)) Select(0);
+                if (b != null && !Collect(b) && !TappedAgain()) Select(0);
                 return;
             }
             if (carry.id == 0) return; // stays in hand until it is confirmed
@@ -677,7 +751,8 @@ namespace Astra.Game
                 Shift(Mathf.FloorToInt(p.x - (carry.def.size - 1) / 2f), Mathf.FloorToInt(p.z - (carry.def.size - 1) / 2f));
                 return;
             }
-            int id = At(screen), thing = country.Under(screen, id == 0 ? int.MinValue : nodes[id].body.UnderFoot);
+            int id = Signed(screen), thing = 0;
+            if (id == 0) thing = country.Under(screen, (id = At(screen)) == 0 ? int.MinValue : nodes[id].body.UnderFoot);
             if (thing != 0)
             {
                 Village.Thing t = Client.Shown.Lying(thing);
@@ -698,7 +773,7 @@ namespace Astra.Game
             else Select(id);
         }
 
-        public void Hold(Vector2 screen, float seconds) { }
+        public bool Hold(Vector2 screen, float seconds) => false;
 
         /// <summary>Sends a citizen to a Fruit Tree or a Gold Mine.</summary>
         public void Gather(int id)
@@ -712,7 +787,7 @@ namespace Astra.Game
         public void Fetch(int id) => app.Bring(new PlayerAction { type = "collect", building = id });
 
         /// <summary>Whether a wonder has its gift ready.</summary>
-        internal bool Gift(Village.Building b) => Client.Rules.wonders.Stands(b) && b.job == null && Client.Rules.wonders.ReadyAt(Client.Shown, b) <= Client.Now;
+        internal bool Gift(Village.Building b) => Client.Rules.wonders.Stands(Client.Shown, b) && b.job == null && Client.Rules.wonders.ReadyAt(Client.Shown, b) <= Client.Now;
 
         /// <summary>The gift of a wonder. Whether there is peace only counts for what is shown at once: the server looks for itself.</summary>
         public void Unwrap(int id)
@@ -731,7 +806,7 @@ namespace Astra.Game
         }
 
         /// <summary>A producer is ready after so long at the latest, if more than so much is there.</summary>
-        private const long RipeMs = 600_000, Handful = 5;
+        internal const long RipeMs = 600_000, Handful = 5;
 
         /// <summary>
         /// How long until a building shows its sign and a tap collects: once a tenth of what it holds is there, or after ten minutes. Until then a tap only chooses
@@ -741,7 +816,7 @@ namespace Astra.Game
         {
             Content.BuildingDef def = client.Content.Building(b.type);
             Content.BuildingLevel level = def.At(Math.Max(1, b.level));
-            long waiting = client.Rules.Waiting(client.Shown, b, client.Now), rate = client.Rules.Rate(client.Shown, level);
+            long waiting = client.Rules.Waiting(client.Shown, b, client.Now), rate = client.Rules.Rate(client.Shown, level, b);
             if (b.level == 0 || b.job != null || level.produces.Length == 0 || rate <= 0) return long.MaxValue;
             long Until(long amount) => amount <= waiting ? 0 : (amount - waiting) * 3_600_000 / rate + 1;
             long tenth = Until((client.Rules.Holds(client.Shown, def, b.level) + 9) / 10);
@@ -785,7 +860,7 @@ namespace Astra.Game
             }
             if (Client.Content.Building(b.type).category == "core" && tolls.Ready)
             {
-                tolls.Collect();
+                CollectToll();
                 return true;
             }
             if (Client.Content.Thing(b.type) != null)
@@ -799,10 +874,17 @@ namespace Astra.Game
             if (!Harvest(b.id, 0)) return true;
             string like = Client.Content.resources.Exists(r => r.id == level.produces) ? level.produces : "gold"; // fragments and parts clink, too
             App.Sound.Play("collect-" + like);
-            int turn = 0; // one tap is enough for all of a kind
-            foreach (int id in Client.Shown.buildings.FindAll(o => o.type == b.type && o.id != b.id).ConvertAll(o => o.id))
-                if (Client.Rules.Waiting(Client.Shown, Client.Shown.At(id), Client.Now) > 0 && !Harvest(id, ++turn)) break;
+            int turn = Others(level.produces, b.id, 0);
+            if (level.produces == "gold") tolls.Collect(turn + 1);
             return true;
+        }
+
+        /// <summary>One tap is enough for all that bring the same. How many came in after the one that was tapped.</summary>
+        private int Others(string brings, int but, int turn)
+        {
+            foreach (int id in Client.Shown.buildings.FindAll(o => o.id != but && o.level > 0 && Client.Content.Building(o.type).At(o.level).produces == brings).ConvertAll(o => o.id))
+                if (Client.Rules.Waiting(Client.Shown, Client.Shown.At(id), Client.Now) > 0 && !Harvest(id, ++turn)) break;
+            return turn;
         }
 
         /// <summary>A number that is higher than others get, thanks to a law, a councilor or whatever else helps.</summary>
@@ -817,7 +899,7 @@ namespace Astra.Game
             PlayerAction a = new() { type = "collect", building = id };
             if (turn == 0 ? !app.Try(a) : Client.Do(a) != VillageRules.OK) return false;
             app.Effects.Fountain(Effects.Bit(level.produces), PlaceOf(id) + Vector3.up, 3 + (int)Math.Min(6, 6 * waiting / Math.Max(1, level.holds)));
-            bool more = Client.Rules.Rate(Client.Shown, level) > level.ratePerHour;
+            bool more = Client.Rules.Rate(Client.Shown, level, b) > level.ratePerHour;
             app.Overlay.Rise(PlaceOf(id) + Vector3.up * 1.5f, "+" + Texts.Number(Client.Shown.Amount(level.produces) - before), more ? Better : Kit.Ink, 26, turn * 0.1f);
             return true;
         }

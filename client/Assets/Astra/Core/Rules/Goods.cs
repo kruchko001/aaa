@@ -12,6 +12,10 @@ namespace Astra.Rules
         public const string EMBASSY = "embassy";
         public const string STRONGHOLD = "stronghold";
         public const string TREATY = "treaty";
+        /// <summary>In a note of what came in: this one had no room.</summary>
+        public const string LOST = "lost:";
+        /// <summary>Traps that went off are set again by themselves, for nothing.</summary>
+        internal const string REARM = "rearm";
 
         /// <summary>Coalitions from this level on ask for less once a law says so.</summary>
         private const int HIGH = 5;
@@ -49,7 +53,7 @@ namespace Astra.Rules
         public Bag Worth(RewardDef r, int era) {
             Bag all = new();
             if (r.share > 0) {
-                foreach (KeyValuePair<string, long> e in content.eras[era - 1].bounty) {
+                foreach (KeyValuePair<string, long> e in content.eras[era - 1].wage) {
                     all[e.Key] = VillageRules.Portion(e.Value, r.share);
                 }
             }
@@ -66,18 +70,46 @@ namespace Astra.Rules
             }
         }
 
-        /// <summary>Gives what the town went and got for itself, which counts as collected.</summary>
+        /// <summary>Gives what the town went and got for itself, which counts as collected as far as there is room for it.</summary>
         internal void Earn(Village v, RewardDef r) {
-            Collected(v, Worth(r, rules.Era(v)));
+            Bag all = Worth(r, rules.Era(v));
+            foreach (KeyValuePair<string, long> e in Spills(v, all)) {
+                all[e.Key] = all.Get(e.Key) - e.Value;
+            }
+            Collected(v, all);
             Give(v, r, v.cargo);
         }
 
-        /// <summary>Puts a reward into the town and notes in note what it was, even if the stores had no room for all of it.</summary>
-        public void Give(Village v, RewardDef r, Bag note) {
-            foreach (KeyValuePair<string, long> e in Worth(r, rules.Era(v))) {
-                rules.Stock(v, e.Key, e.Value);
-                note.Plus(e.Key, e.Value);
+        /// <summary>The food, gold, oil and Rubies of this for which the town has no room.</summary>
+        public Bag Spills(Village v, Bag all) {
+            Bag over = new();
+            foreach (KeyValuePair<string, long> e in all) {
+                long rest = rules.Spills(e.Key) ? e.Value - Math.Max(0, rules.Storage(v, e.Key) - v.Amount(e.Key)) : 0;
+                if (rest > 0) {
+                    over[e.Key] = rest;
+                }
             }
+            return over;
+        }
+
+        /// <summary>Puts all of this into the town and notes in note what came in, and with LOST before it that for which the stores had no room.</summary>
+        public void Bring(Village v, Bag all, Bag note) {
+            Bag over = Spills(v, all);
+            foreach (KeyValuePair<string, long> e in all) {
+                rules.Stock(v, e.Key, e.Value);
+                long rest = over.Or(e.Key, 0);
+                if (e.Value > rest) {
+                    note.Plus(e.Key, e.Value - rest);
+                }
+                if (rest > 0) {
+                    note.Plus(LOST + e.Key, rest);
+                }
+            }
+        }
+
+        /// <summary>Puts a reward into the town and notes in note what it was.</summary>
+        public void Give(Village v, RewardDef r, Bag note) {
+            Bring(v, Worth(r, rules.Era(v)), note);
             for (int i = 0; i < r.goods + r.national; i++) {
                 string good = AnyGood(v, i >= r.goods);
                 if (good != "") {
@@ -119,13 +151,27 @@ namespace Astra.Rules
                 if (!Fits(v, r)) {
                     return VillageRules.CAPACITY;
                 }
+                if (item.shipment && !Lands(v, r)) {
+                    return VillageRules.STORAGE_FULL;
+                }
             }
             v.cargo.Clear();
             if (v.luck != 0) {
-                Earn(v, chest[rules.growth.Roll(v, chest.Count)]);
+                RewardDef r = chest[rules.growth.Roll(v, chest.Count)];
+                Earn(v, item.spread == 0 ? r : Richer(r, rules.growth.Roll(v, 2 * item.spread + 1) - item.spread, false));
             }
             v.Count("opened", 1);
             return VillageRules.OK;
+        }
+
+        /// <summary>Whether the stores have a little room for what a shipment brings: that is enough to open it, and what does not fit is lost.</summary>
+        private bool Lands(Village v, RewardDef r) {
+            foreach (string what in Worth(r, rules.Era(v)).Keys) {
+                if (content.Common(what) && rules.Storage(v, what) - v.Amount(what) < content.depot.shipRoom) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         /// <summary>The last of these that begins at so many or fewer; the first one if none does.</summary>
@@ -152,7 +198,7 @@ namespace Astra.Rules
         }
 
         /// <summary>Puts the trade goods into the town that its troops bring home from a battle won with so many stars against somebody of nation, and notes them. Only the server does this.
-        /// Something that was learned can make each of them more likely, and more of each come if any does.</summary>
+        /// Something that was learned can make each of them more likely, and more of each come if any does. Barbarians have no nation that is known for anything.</summary>
         public void Won(Village v, int stars, string nation, int more, int least, Bag note) {
             int era = rules.Era(v) - 1;
             foreach (WinDef w in content.depot.wins) {
@@ -164,8 +210,25 @@ namespace Astra.Rules
                 if (rules.growth.Roll(v, 1000) >= w.chance[era] * 10 + luck) {
                     continue;
                 }
-                long count = Math.Max(least, w.least[era] + rules.growth.Roll(v, w.more[era] - w.least[era] + 1) + more);
-                note.Plus(good, rules.Grant(v, good, count));
+                Carry(v, good, Math.Max(least, w.least[era] + rules.growth.Roll(v, w.more[era] - w.least[era] + 1) + more), note);
+            }
+        }
+
+        /// <summary>The same for a battle of the campaign: common goods, and only chance decides which.</summary>
+        public void WonMission(Village v, int stars, Bag note) {
+            for (int i = 0; stars >= content.depot.missionStars && i < content.depot.missionGoods; i++) {
+                Carry(v, AnyGood(v, false), 1, note);
+            }
+        }
+
+        /// <summary>What troops bring home is lost if there is no room for it, trade goods too.</summary>
+        private void Carry(Village v, string good, long count, Bag note) {
+            long kept = rules.Grant(v, good, count);
+            if (kept > 0) {
+                note.Plus(good, kept);
+            }
+            if (kept < count) {
+                note.Plus(LOST + good, count - kept);
             }
         }
 
@@ -173,6 +236,10 @@ namespace Astra.Rules
 
         /// <summary>What the blessings at work give of one kind.</summary>
         public int Sum(Village v, string kind) {
+            return Tenths(v, kind) / 10;
+        }
+
+        public int Tenths(Village v, string kind) {
             int total = 0;
             foreach (Village.Boost b in v.boosts) {
                 ItemDef i = content.Item(b.item);
@@ -181,14 +248,14 @@ namespace Astra.Rules
             return total;
         }
 
-        /// <summary>What a blessing gives of one kind in this town.</summary>
+        /// <summary>What a blessing gives of one kind in this town, in tenths.</summary>
         public int Given(Village v, ItemDef i, string kind) {
-            int amount = Growth.AmountOf(i.gives, kind);
+            int amount = 10 * Growth.AmountOf(i.gives, kind);
             if (amount == 0 || i.works == 0 && Uses(i) == 0) {
                 return amount;
             }
             int more = rules.growth.Learned(v, "blessing") + rules.growth.Learned(v, "bless:" + i.id); // nothing else than learning does this, or it would go in circles
-            return (int)VillageRules.Portion(amount, 100 + more / 10);
+            return (int)VillageRules.More(amount, more);
         }
 
         /// <summary>For how many battles it is good, 0 if it goes by the clock.</summary>
@@ -243,14 +310,31 @@ namespace Astra.Rules
             }
         }
 
-        /// <summary>The town has attacked, or was attacked: what is good for so many battles has served in one more.</summary>
-        public void Served(Village v, bool attack, long now) {
+        /// <summary>The town has attacked: what is good for so many attacks has served in one more. What helps the troops of one hall has done so only if some of
+        /// them came onto the field. came: the words for all who did, see Growth#wordsFor.</summary>
+        public void Attacked(Village v, Names came, long now) {
             for (int i = v.boosts.Count - 1; i >= 0; i--) {
-                Village.Boost b = v.boosts[i];
-                ItemDef item = content.Item(b.item);
-                if (b.uses == 0 || item == null || attack != item.attacks > 0) {
-                    continue;
+                ItemDef item = content.Item(v.boosts[i].item);
+                string kind = item == null || item.attacks == 0 ? "" : item.gives[0].kind;
+                if (kind != "" && (kind.IndexOf(":") < 0 || came.Contains(kind.Substring(kind.IndexOf(":") + 1)))) {
+                    Serve(v, v.boosts[i], now);
                 }
+            }
+        }
+
+        /// <summary>The town was attacked. What sets its traps again has served if any had gone off, everything else that protects it only if it has suffered enough.</summary>
+        public void Defended(Village v, bool suffered, bool sprung, long now) {
+            for (int i = v.boosts.Count - 1; i >= 0; i--) {
+                ItemDef item = content.Item(v.boosts[i].item);
+                if (item != null && item.defences > 0 && (item.gives[0].kind == REARM ? sprung : suffered)) {
+                    Serve(v, v.boosts[i], now);
+                }
+            }
+        }
+
+        /// <summary>One battle less. What the town was granted goes by the clock alone.</summary>
+        private void Serve(Village v, Village.Boost b, long now) {
+            if (b.uses > 0) {
                 b.uses--;
                 if (b.uses == 0) {
                     rules.Keeping(v, now, () => v.boosts.Remove(b));
@@ -372,10 +456,9 @@ namespace Astra.Rules
         public Bag CoalitionPrice(Village v, CoalitionDef c) {
             Bag price = new();
             int level = v.UnitLevel(c.id);
-            int less = Math.Min(Growth.MOST_OFF, rules.growth.Sum(v, "cost:coalition", false));
             int fewer = rules.growth.Sum(v, "cost:coalition:goods", false) + (level >= HIGH ? rules.growth.Sum(v, "cost:coalition:goods:" + HIGH, false) : 0);
             foreach (KeyValuePair<string, long> e in c.levels[level - 1].goods) {
-                price[e.Key] = Math.Max(1, VillageRules.Portion(e.Value, 100 - less) - fewer);
+                price[e.Key] = Math.Max(1, e.Value - fewer);
             }
             return price;
         }
@@ -408,6 +491,9 @@ namespace Astra.Rules
             }
             if (v.formed.Count >= room) {
                 return VillageRules.LIMIT_REACHED;
+            }
+            if (rules.Shut(v, EMBASSY)) {
+                return VillageRules.BUSY;
             }
             string gate = rules.Pay(v, CoalitionPrice(v, c), 1);
             if (gate != VillageRules.OK) {

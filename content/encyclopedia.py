@@ -10,6 +10,7 @@ import re
 
 # Rules that are written in the Java classes and nowhere else in the content. EncyclopediaTest compares them.
 MOST_OFF = 85    # Growth.MOST_OFF
+LEAST_TRAINING = 5    # VillageRules.LEAST_TRAINING: so much of its time always stays
 BENEFITS = 5     # Museum.BENEFITS
 FUSE = 3         # Council.FUSE
 PLACES = 2       # Manufactory.PLACES
@@ -33,7 +34,7 @@ def topics(c):
         """How many technologies or skills a school has, and which."""
         return [s for s in c["growth"]["subjects"] if s["school"] == id]
 
-    limits = ("Battle Modifier Limits", "Benefits of the same kind are added up, wherever they come from. But no price, no time and no strength of an enemy ever falls by more than {0}%.", MOST_OFF)
+    limits = ("Battle Modifier Limits", "Benefits of the same kind are added up, wherever they come from. But no price, no time and no strength of an enemy ever falls by more than {0}%. Only training can be shortened further, by {1}% at most.", MOST_OFF, 100 - LEAST_TRAINING)
 
     m = c["museum"]
     topic("museum", "Museum", house("museum")[0]["era"])
@@ -49,7 +50,7 @@ def topics(c):
     page("World War Hall", "This hall opens as soon as your Alliance Gate stands. On War Day nothing on display here can be changed, so prepare it in time.")
     page("World War Artifacts", "Artifacts of this hall count in your attacks in a World War and at your War Base. In all other battles they do nothing.")
     page("Artifact Strength", "How much a benefit gives depends on its tier. Of 100 benefits of a crafted artifact about {0} are of tier 1, {1} of tier 2 and {2} of tier 3. Tiers 4 and 5 are those of Legendary and Mythical artifacts.", *m["tierOdds"])
-    page("Leveling Up Benefits", "Every benefit can be raised to level {0}. Every level adds one percent. This takes Blueprints and whatever the type of the artifact asks for, and it brings XP.", len(m["levels"]) + 1)
+    page("Leveling Up Benefits", "Every benefit can be raised to level {0}. Every level adds one percent. This takes Blueprints and whatever the type of the artifact asks for.", len(m["levels"]) + 1)
     page("Re-rolling Benefits", "For {0} Crowns a benefit is replaced by another one, which keeps its level. From then on only this benefit of the artifact can be rerolled, as often as you like. High tiers are more likely than in crafting.", m["rerollCrowns"])
     page("Unlocking Artifacts", "The next star of an artifact takes Museum Resources and time, from {0} h for the second star to {1} h for the fifth. The Museum works on one artifact at a time, and that one is not on display meanwhile.",
          m["unlocks"][0]["seconds"] // 3600, m["unlocks"][BENEFITS - 2]["seconds"] // 3600)
@@ -57,7 +58,7 @@ def topics(c):
     page("Artifact Active Benefits", "The page Active Benefits adds up everything that is on display, for each hall by itself.")
     page(*limits)
     page("Artifact Storage", "Your Museum has room for {0} artifacts. For {1} Crowns you get {2} places more, until there are {3}.", m["room"], m["roomCrowns"], m["roomEach"], m["room"] + m["roomEach"] * m["roomMost"])
-    page("Selling Artifacts", "For every star of an artifact that you sell you get {0} Mysterious Fragments. Some Blueprints come back too, more of them if its benefits were leveled up. Legendary artifacts bring Museum Resources as well.", m["sellFragments"])
+    page("Selling Artifacts", "A sold artifact brings Mysterious Fragments and Blueprints: the more stars it has and the higher the levels of its open benefits, the more. Legendary and Mythical artifacts bring Supplies, Researchers and Benefactors instead.")
     page("Hermitage Museum Wonder", "This Wonder gives each hall one more exhibit, for any type but Mythical. It also sends you a Museum Resource Chest every {0} hours.", m["chestHours"])
     page("Mythical Artifacts", "A Mythical artifact is a stronger version of a Legendary one and has {0} benefits. Each of them can be on display only once.", BENEFITS + 1)
     page("Artifact Showcase", "Legendary and Mythical artifacts can also stand in the Showcase. There an artifact gives a single benefit, and you choose which. It gives nothing there while the same artifact stands in an exhibit.")
@@ -70,7 +71,7 @@ def topics(c):
     page("War Coalitions", "In your Embassy other peoples join you for Trade Goods. A coalition fights in one World War, either in your attacks or in your War Base.")
     page("War Day", "Everybody has {0} attacks, and only one on the same War Base. An attack is used up as soon as it begins, so take your time before it.", a["warAttacks"])
     page("Best Attack", "Only the best attack on each War Base counts. It is the one with the most stars. With the same stars it is the one that has destroyed more, and then the quicker one.")
-    page("War Scoring", "The stars of all best attacks are added up, {0} at most for each War Base. The alliance with more stars wins. If both have the same, the one that has destroyed more wins, and then the one that was quicker.", len(c["rules"]["starShares"]) + WHOLE)
+    page("War Scoring", "The stars of all best attacks are added up, {0} at most for each War Base. The alliance with more stars wins. If both have the same, only the bases that were attacked count: whoever has destroyed more of them on average wins, and then whoever was quicker.", len(c["rules"]["starShares"]) + WHOLE)
     page("War Results", "You keep what an attack carries off. After the war every base where you won a star brings a war bonus: the stronger the base, the more. A draw brings {0}% of it and a defeat {1}%, with {2}, {3} or {4} Rubies for a win, a draw or a defeat. Collect it at your Command Post.", a["warShares"]["draw"], a["warShares"]["loss"], *(a["warRubies"][k] for k in ("win", "draw", "loss")))
     page("Alliance XP", "A win brings your alliance {0} Alliance XP. The first stars on every War Base bring some too, the higher its age, the more. There is a bonus from {1}% of all stars on, and another one from {2}%.", a["xpWin"], *(s[0] for s in a["xpShares"]))
     page("Alliance Levels", "Alliance XP raise the level of your alliance, up to level {0}. Every level has a perk that helps all members.", len(a["levels"]))
@@ -97,7 +98,7 @@ def topics(c):
     topic("laws", "Alliance Laws", house("parliament")[0]["era"])
     page("Alliance Laws Overview", "Your alliance can pass {0} laws that help all its members. Each of them has {1} levels.", len(l["laws"]), l["most"])
     page("Parliament", "Without a Parliament of your own you can neither contribute to laws nor have anything from them. The higher its level, the more often a contribution counts several times.")
-    page("Laws", "Every level of a law asks for more Research Points than the one before. A law opens when those before it have reached level {0}.", l["nextAt"])
+    page("Laws", "Every level of a law asks for at least as many Research Points as the one before. A law opens when those before it have reached level {0}.", l["nextAt"])
     page("Researching Laws", "Each law is paid in food, gold or oil. With every contribution of a day the price rises. After {0} of them you can only go on with Crowns, {1} times at most. At midnight UTC everything begins anew.", len(l["shares"]), len(l["crowns"]))
     page("Research Points", "Every contribution becomes Research Points for the law you choose. They belong to your alliance and stay with it, even if you leave.")
     page("Contribution Multipliers", "With some luck a contribution counts {0}, {1}, {2} or even {3} times.", *l["times"][1:])
@@ -108,7 +109,7 @@ def topics(c):
     topic("library", "Library and University", house("library")[0]["era"])
     page("Overview", "In the Library you research technologies. There are {0} of them, most with several levels. What you have learned stays with you, whatever happens to your town.", len(tech))
     page("Books", "The Library has {0} books. Each is about one part of the game, such as your economy, your troops or your defenses. Most technologies ask for others first, or for a higher age.", len(books))
-    page("Research Slots", "The Library researches one technology at a time, and the University teaches one skill. For {0} Crowns a house gets a second place, for good.", c["haste"]["desk"])
+    page("Research Slots", "The Library researches one technology at a time, and the University teaches one skill. For {0} Crowns a house gets a second place, for good. The Blacksmith has one for a second upgrade.", c["haste"]["desk"])
     page("Capstones", "Some books end with a capstone, a last technology for which all others of the book have to be complete.")
     page("University", "Here {0} leaders of history teach {1} skills. Citizens help with a lesson and are busy until it is over.", len(masters) - len(paid), sum(s.get("pays") != "sapphires" for s in skills))
     page("Strike Study", "The skills of the Strike Study are paid in Sapphires and need no Citizens. They have many small levels, and every level takes its time.")
@@ -118,7 +119,7 @@ def topics(c):
     page("Seasonal Leaderboards", "A season lasts {0} days. All players compete on one leaderboard, all alliances on another.", s["days"])
     page("Active Phase", "During the Active Phase every battle against another player changes your Triumph. It ends {0} days before the season does.", s["claimDays"])
     page("Triumph", "Triumph decides your place. Everybody begins a season without any, and nobody can have less than none.")
-    page("Triumph Earned in Battle", "The more stars you win, the more Triumph you get. An opponent of a higher age brings more, one of a lower age less. If you hold out in defense without losing a star, that brings Triumph too. In a World War you win {0}% more.", s["warPercent"])
+    page("Triumph Earned in Battle", "The more stars you win, the more Triumph you get. An opponent of a higher age brings more, one of a lower age less. If you hold out in defense without losing a star, that brings Triumph too. In a World War you win {0}% more. An attack without a star costs {1} Triumph.", s["warPercent"], s["attackLost"][0])
     page("Alliance Triumph", "The Triumph you win counts for your alliance as well, if you began the season with it. What you lose is not taken from it. An alliance needs {0} members for a rank.", s["members"])
     page("Ranking", "There are {0} ranks for players, and place {1} is enough for the lowest. Alliances have {2} ranks, and there it takes place {3}. If two have the same Triumph, the one who had it first is ahead.",
          len(s["ranks"]), s["ranks"][0]["place"], len(s["allianceRanks"]), s["allianceRanks"][0]["place"])
@@ -164,7 +165,7 @@ def topics(c):
     page("Area of Operation", "Directives work in a circle around the drone. The circle grows with every level of the Drone Factory.")
     page("Directives", "There are {0} Directives for attacks and {1} for defense. {2} of them you know as soon as the Drone Factory stands. The others, and higher levels, are researched there, except for Charged Directives.", len(sides[0]), len(sides[1]), sum(x["first"] for x in d["directives"]))
     charged = [x for x in d["directives"] if x["charged"]]
-    page("Charged Directives", "{0} Directives cannot be researched. They come in chests, and one such chest waits at the Drone Factory every {1} days. Each battle in which the drone flies takes one charge, and with the last one the Directive is gone. Only Offensive Drones can use them.",
+    page("Charged Directives", "{0} Directives cannot be researched. They come in chests. Once you have learned Tesla's Innovations, one such chest waits at the Drone Factory every {1} days. Each battle in which the drone flies takes one charge, and with the last one the Directive is gone. Only Offensive Drones can use them.",
          len(charged), next(x for x in c["buildings"] if x["id"] == "dronefactory")["giftSeconds"] // 86400)
     page("Charged Directive Rarities", "Charged Directives are Uncommon, Rare or Legendary. A rarer one does all that the others do and something more, and some have more charges.")
     page("War Defensive Drones", "The drone over your War Base has Directives of its own. If you choose none, it uses those of your town.")
@@ -203,15 +204,15 @@ def topics(c):
     n = r["detachments"]
     topic("detachments", "Detachments", n["era"])
     page("Detachments", "A Detachment is a group of troops that comes onto the field with one tap. A loadout has {0} of them, and you can keep {1} loadouts.", n["each"], n["sets"])
-    page("Detachment Editor", "Here you decide which troops go together and which Commander leads them. The loadout you have chosen comes along in all your attacks.")
-    page("Troop Capacity", "A Detachment takes up to {0} kinds of troops. No kind may use more than {1}% of your Troop Space.", n["kinds"], n["percent"])
+    page("Detachment Editor", "Here you decide which troops go together and which Commander or General leads them. The loadout you have chosen comes along in all your attacks.")
+    page("Troop Capacity", "A Detachment takes up to {0} kinds of ground troops. Together they may use {1}% of your Troop Space. Planes are deployed one by one beside it.", n["kinds"], n["percent"])
     page("Editor Tips", "Put troops together that walk at the same speed, with strong ones in front and long ranges behind. Keep a few in no Detachment: they can be deployed one by one wherever something is missing.")
     page("Deployment Restrictions", "Troops can only be deployed on open ground, at some distance from the next building.")
-    page("Rallying Detachments", "Tap the rally sign and then a building or a place. All your troops go there first, {0}% faster than usual. After {1} seconds you can call them again.", r["rallySpeed"], r["rallySeconds"])
+    page("Rallying Detachments", "Tap the rally sign and then a building or a place. All your troops go there first, {0}% faster than usual. After {1} seconds you can call them again. Once a Detachment is on the field, its card calls only its own troops, whenever they are ready for it.", r["rallySpeed"], r["rallySeconds"])
 
     g = c["growth"]
     topic("commanders", "Commanders", min(u["era"] for u in c["units"] if u["id"] in {x["unit"] for x in g["commanders"]}))
-    page("Commanders", "A Commander leads one of your Detachments and comes along in every attack. You call and train them in the Castle, and they need no rest after a battle.")
+    page("Commanders", "Every Commander you have comes along in every attack, in front of one of your Detachments or alone, and all of them defend your town. They come with the levels of your Castle and are trained there, and they need no rest after a battle.")
     page("Levels of Commanders", "The level of your Castle decides how far a Commander can rise, up to level {0}. Each level brings more hitpoints and damage.", max(len(u["levels"]) for u in c["units"] if u["id"] in {x["unit"] for x in g["commanders"]}))
     page("Passive Benefits", "Every {0} levels a Commander learns something more. Some of it helps only them, most of it the whole Detachment.", g["commanders"][0]["gives"][0]["level"])
 

@@ -17,6 +17,7 @@ import java.util.TreeSet;
  */
 public final class Land {
     public static final String ROAD = "road";
+    private static final String HOUSE = "house";
     /** What is no real building: roads, trees and mines. */
     public static final String YARD = "yard";
     public static final String CAMP = "mercenarycamp";
@@ -27,6 +28,8 @@ public final class Land {
     /** Great game, which is rare. */
     private static final String STAGS = "stags";
     private static final int CLEARING = 2;
+    /** Nothing makes a tree or a mine full again sooner than that. */
+    private static final long REST_MS = 10_000L;
 
     private static final long HOUR_MS = 3_600_000L;
 
@@ -83,6 +86,9 @@ public final class Land {
 
     public int most(Village v, WildDef g) {
         int most = g.most.get(rules.era(v) - 1);
+        if (g.id.equals(STAGS)) {
+            return most == 0 ? 0 : most + rules.growth.sum(v, "most:stag", false);
+        }
         return g.id.equals(GAME) ? most * (100 + rules.goods.sum(v, GAME)) / 100 + rules.growth.sum(v, "most:game", false) : most;
     }
 
@@ -141,8 +147,7 @@ public final class Land {
             }
         }
         for (WildDef g : def.groups) {
-            boolean room = there(v, g.id) < most(v, g);
-            if (!room) {
+            if (!room(v, g)) {
                 v.comesAt.remove(g.id);
             } else if (!v.comesAt.containsKey(g.id)) {
                 v.comesAt.put(g.id, at + pause(v, g));
@@ -179,7 +184,7 @@ public final class Land {
         }
         for (Village.Building b : v.buildings) {
             if (b.errand != null && b.errand.endsAt <= at) {
-                bring(v, content.thing(b.type), b.errand, false);
+                bring(v, content.thing(b.type), b.errand, false, b);
                 b.since = b.errand.endsAt;
                 b.errand = null;
             }
@@ -187,7 +192,7 @@ public final class Land {
         List<Village.Thing> gone = new ArrayList<>();
         for (Village.Thing t : v.things) {
             if (t.errand != null && t.errand.endsAt <= at) {
-                bring(v, content.thing(t.kind), t.errand, t.left <= 1);
+                bring(v, content.thing(t.kind), t.errand, t.left <= 1, null);
                 t.errand = null;
                 t.left--;
                 if (t.left <= 0) {
@@ -202,12 +207,35 @@ public final class Land {
         for (WildDef g : def.groups) {
             if (v.wildSeed != 0 && v.comesAt.getOrDefault(g.id, Long.MAX_VALUE) <= at) {
                 v.comesAt.remove(g.id);
-                if (there(v, g.id) < most(v, g)) {
-                    come(v, g);
+                if (room(v, g)) {
+                    if (g.id.equals(GAME)) {
+                        herd(v, g);
+                    } else {
+                        come(v, g);
+                    }
                 }
             }
         }
         wake(v, at);
+    }
+
+    /** Whether something of this group may come. Stags count among the game as well, although they come by themselves. A herd that is on its way comes as a whole. */
+    private boolean room(Village v, WildDef g) {
+        boolean game = g.id.equals(GAME);
+        return game && v.herd > 0 || there(v, g.id) + (game ? there(v, STAGS) : 0) < most(v, g);
+    }
+
+    /**
+     * Game comes in herds: two at once, if there is room for one. Nobody counts again before the player does something. Until then one more comes after every further pause,
+     * in all one more than there is room for, so whoever was away for long finds more than usual.
+     */
+    private void herd(Village v, WildDef g) {
+        come(v, g);
+        if (v.herd == 0) {
+            come(v, g);
+            v.herd++;
+        }
+        v.herd = v.herd >= most(v, g) ? 0 : v.herd + 1;
     }
 
     /** Whoever clears trees and rocks may find an animal behind them, even if there are enough already. */
@@ -393,14 +421,91 @@ public final class Land {
 
     /** What it brings in food, gold or oil. */
     public long gain(Village v, ThingDef t) {
-        if (t.pays.isEmpty()) {
+        return t.pays.isEmpty() ? 0 : paid(v, t, usual(v, t));
+    }
+
+    /** What the table says for this age. */
+    public long usual(Village v, ThingDef t) {
+        return t.amounts.get(in(v, t.amounts.size()));
+    }
+
+    /** What the visit with that number finds there: a little more or less than usual. */
+    private long found(Village v, ThingDef t, long nth) {
+        long usual = usual(v, t);
+        long off = nth == 0 ? 0 : usual * t.varies / 100;
+        return usual - off + lot(t, nth, 3, 2 * off + 1);
+    }
+
+    /**
+     * A lot out of so many for the visit with that number; each question has a turn of its own, from the third on. Nothing but the number decides, so a device knows it as well as the server,
+     * and nobody gets another one by waiting, or by calling somebody back and sending them again.
+     */
+    private long lot(ThingDef t, long nth, int turn, long lots) {
+        long chance = nth * 1000 + def.things.indexOf(t);
+        for (int i = 0; i < turn; i++) { // so that numbers that follow each other have nothing in common
+            chance = (chance ^ (chance >>> 32)) * 6364136223846793005L + 1442695040888963407L;
+        }
+        return (chance >>> 33) % lots;
+    }
+
+    /** Whether it makes a difference which visit it is. */
+    private static boolean differs(ThingDef t) {
+        return t.varies > 0 || t.goods > 0;
+    }
+
+    /** So many visits to one of these have come home. */
+    public long home(Village v, ThingDef t) {
+        return v.stats.getOrDefault(counts(t) + ":" + t.id, 0L);
+    }
+
+    /** The number of the next visit to one of these: after all that have come home, and those that are under way. */
+    public long nth(Village v, ThingDef t) {
+        return nth(v, t, null);
+    }
+
+    /** The number with which somebody comes home who is under way. Whoever is back first has the lower one: so none is left out, and none is there twice, whoever is called back or brought home for Crowns. */
+    public long nth(Village v, ThingDef t, Village.Errand e) {
+        if (!differs(t)) {
             return 0;
         }
-        int more = rules.growth.sum(v, "yield:" + t.id, false);
-        if (t.group.isEmpty() || hunted(t)) {
-            more += rules.growth.sum(v, "harvest", false) + rules.growth.sum(v, t.group.isEmpty() ? "yield:gather" : "yield:game", false);
+        long n = home(v, t) + 1;
+        for (Village.Thing lies : v.things) {
+            n += lies.kind.equals(t.id) && before(lies.errand, e) ? 1 : 0;
         }
-        return VillageRules.portion(t.amounts.get(in(v, t.amounts.size())), content.common(t.pays) ? 100 + more : 100);
+        for (Village.Building b : v.buildings) {
+            n += b.type.equals(t.id) && before(b.errand, e) ? 1 : 0;
+        }
+        return n;
+    }
+
+    private static boolean before(Village.Errand one, Village.Errand other) {
+        return one != null && (other == null || one.endsAt < other.endsAt);
+    }
+
+    /** The trade goods that come along with the visit of that number, mostly none. The app tells nobody before that. */
+    public TreeMap<String, Long> along(Village v, ThingDef t, long nth) {
+        TreeMap<String, Long> all = new TreeMap<>();
+        if (t.goods > 0) {
+            all.put(content.depot.common.get((int) lot(t, nth, 4, content.depot.common.size())), (long) t.goods);
+        } else if (lot(t, nth, 4, 1000) < chance(v, t)) {
+            int least = t.least.get(in(v, t.least.size()));
+            all.put(t.good, least + lot(t, nth, 5, t.more.get(in(v, t.more.size())) - least + 1));
+        }
+        return all;
+    }
+
+    /** What somebody has in the hand who has found so much, with everything that is added in this town. */
+    public long paid(Village v, ThingDef t, long found) {
+        return paid(v, t, found, null);
+    }
+
+    /** The same for a tree or a mine in its place: some wonders help what stands close to them, and some stores do. */
+    public long paid(Village v, ThingDef t, long found, Village.Building b) {
+        int more = rules.growth.sum(v, "yield:" + t.id, false) + placed(v, b);
+        if (t.group.isEmpty() || hunted(t)) {
+            more += rules.growth.sum(v, "harvest", false) + rules.growth.sum(v, t.group.isEmpty() ? "yield:gather" : "yield:game", false) + rules.growth.around(v, "yield:gather", b);
+        }
+        return VillageRules.portion(found, content.common(t.pays) ? 100 + more : 100);
     }
 
     /** A list has a value for every age, or one for all of them. */
@@ -408,18 +513,22 @@ public final class Land {
         return Math.min(rules.era(v), size) - 1;
     }
 
-    /** How long somebody is away for it. */
+    /** How long somebody is away for it. Hunting and gathering can become quicker until a second is left. */
     public long errandMs(Village v, ThingDef t) {
+        return errandMs(v, t, null);
+    }
+
+    public long errandMs(Village v, ThingDef t, Village.Building b) {
         String kind = t.group.isEmpty() ? "time:gather" : hunted(t) ? "time:hunt" : "";
-        int off = kind.isEmpty() ? 0 : Math.min(Growth.MOST_OFF, rules.growth.sum(v, kind, false));
         int era = rules.era(v);
-        return VillageRules.portion((era <= t.soon.size() ? t.soon.get(era - 1) : t.seconds) * 1000L, 100 - off);
+        long ms = (era <= t.soon.size() ? t.soon.get(era - 1) : t.seconds) * 1000L;
+        return kind.isEmpty() ? ms : Math.max(1000, VillageRules.portion(ms, 100 - Math.min(100, rules.growth.sum(v, kind, false) + rules.growth.around(v, kind, b))));
     }
 
     /** How much of it is owed to a blessing. */
-    private long blessed(Village v, ThingDef t) {
+    private long blessed(Village v, ThingDef t, long nth) {
         boolean helps = t.group.isEmpty() || hunted(t);
-        return helps ? VillageRules.portion(t.amounts.get(in(v, t.amounts.size())), rules.goods.sum(v, "harvest")) : 0;
+        return helps ? VillageRules.portion(found(v, t, nth), rules.goods.sum(v, "harvest")) : 0;
     }
 
     public Map<String, Long> price(Village v, ThingDef t) {
@@ -431,10 +540,15 @@ public final class Land {
         return price;
     }
 
-    /** Everything this visit brings for certain: a trade good that may come along is not in it. {@code last}: nothing of it is left afterwards. */
-    public TreeMap<String, Long> brings(Village v, ThingDef t, boolean last) {
+    /** Everything the visit with that number brings for certain: a trade good that may come along is not in it. {@code last}: nothing of it is left afterwards. */
+    public TreeMap<String, Long> brings(Village v, ThingDef t, long nth, boolean last) {
+        return brings(v, t, nth, last, null);
+    }
+
+    /** The same for a tree or a mine in its place. */
+    public TreeMap<String, Long> brings(Village v, ThingDef t, long nth, boolean last, Village.Building b) {
         TreeMap<String, Long> all = new TreeMap<>();
-        long gain = gain(v, t);
+        long gain = t.pays.isEmpty() ? 0 : paid(v, t, found(v, t, nth), b);
         if (gain > 0) {
             all.put(t.pays, gain);
         }
@@ -454,9 +568,33 @@ public final class Land {
         return t.armies == 0 ? 0 : t.armies * content.tactic(t.army).space;
     }
 
-    /** When a Fruit Tree or a Gold Mine can be visited again. */
+    /** How long a Fruit Tree or a Gold Mine rests after a visit: in its place, or somewhere in the town. */
+    public long restMs(Village v, ThingDef t, Village.Building b) {
+        long ms = VillageRules.portion(t.rest.get(rules.era(v) - 1) * 1000L, 100 - Math.min(100, rules.growth.sum(v, "time:regrow", false) + rules.growth.around(v, "time:regrow", b)));
+        return Math.max(REST_MS, ms);
+    }
+
+    /** When it can be visited again. */
     public long ripeAt(Village v, Village.Building b) {
-        return b.since + content.thing(b.type).rest.get(rules.era(v) - 1) * 1000L;
+        return b.since + restMs(v, content.thing(b.type), b);
+    }
+
+    /** The Fruit Trees and Gold Mines that can be visited now. */
+    List<Village.Building> ripe(Village v, long now) {
+        List<Village.Building> ripe = new ArrayList<>();
+        for (Village.Building b : v.buildings) {
+            if (content.thing(b.type) != null && b.job == null && b.errand == null && b.level > 0 && ripeAt(v, b) <= now) {
+                ripe.add(b);
+            }
+        }
+        return ripe;
+    }
+
+    /** However long they rest after a change, what was ripe before it can still be visited. */
+    void stay(Village v, List<Village.Building> ripe, long now) {
+        for (Village.Building b : ripe) {
+            b.since = Math.min(b.since, now - restMs(v, content.thing(b.type), b));
+        }
     }
 
     /** How often in a thousand visits a trade good comes along in this town. */
@@ -490,22 +628,18 @@ public final class Land {
         if (d.armies > 0 && rules.usedCapacity(v, CAMP) + armyRoom(d) > rules.capacity(v, CAMP)) {
             return VillageRules.CAPACITY;
         }
-        if (rules.busyCitizens(v) + d.workers > rules.citizens(v)) {
+        if (!rules.hands(v, d.workers)) {
             return VillageRules.NO_CITIZEN;
         }
-        String gate = rules.pay(v, price(v, d), 1);
+        Map<String, Long> price = price(v, d);
+        String gate = rules.pay(v, price, 1);
         if (!gate.equals(VillageRules.OK)) {
             return gate;
         }
         Village.Errand e = new Village.Errand();
         e.startedAt = now;
-        e.endsAt = now + errandMs(v, d);
-        int chance = chance(v, d);
-        if (d.goods > 0) {
-            e.good = rules.goods.anyGood(v, false);
-        } else if (chance >= 1000 || chance > 0 && v.luck != 0 && rules.growth.roll(v, 1000) < chance) {
-            e.good = d.good;
-        }
+        e.endsAt = now + errandMs(v, d, b);
+        e.paid.putAll(price);
         if (b != null) {
             b.errand = e;
         } else {
@@ -517,23 +651,58 @@ public final class Land {
         return VillageRules.OK;
     }
 
-    private void bring(Village v, ThingDef t, Village.Errand e, boolean last) {
-        for (Map.Entry<String, Long> got : brings(v, t, last).entrySet()) {
-            rules.stock(v, got.getKey(), got.getValue());
-            v.count("got:" + got.getKey(), content.common(got.getKey()) ? got.getValue() : 0);
+    /** The errand of whoever has gone to that tree, that mine or that thing, by its number. Null if nobody has. */
+    public Village.Errand errand(Village v, int id) {
+        Village.Building b = v.at(id);
+        Village.Thing t = v.lying(id);
+        return b != null ? b.errand : t != null ? t.errand : null;
+    }
+
+    /**
+     * {@code building} is the number of the tree, the mine or the thing. Whoever has gone there is back at once, brings nothing, and leaves everything as it was. Half of what it takes to clear something is
+     * given back, however soon that is. Nobody lets go of an animal.
+     */
+    String cancelWork(Village v, Action a) {
+        Village.Building b = v.at(a.building);
+        Village.Thing t = v.lying(a.building);
+        if (errand(v, a.building) == null) {
+            return VillageRules.NOTHING_THERE;
         }
-        v.count("blessed:harvest", content.common(t.pays) ? blessed(v, t) : 0);
-        if (!e.good.isEmpty()) {
-            int more = t.goods > 0 ? 0 : t.more.get(in(v, t.more.size())) - t.least.get(in(v, t.least.size()));
-            long count = t.goods > 0 ? t.goods : t.least.get(in(v, t.least.size())) + (more > 0 ? draw(v, more + 1) : 0);
-            v.resources.merge(e.good, count, Long::sum);
+        ThingDef d = content.thing(b != null ? b.type : t.kind);
+        if (hunted(d)) {
+            return VillageRules.BAD_REQUEST;
+        }
+        for (Map.Entry<String, Long> e : errand(v, a.building).paid.entrySet()) {
+            rules.stock(v, e.getKey(), e.getValue() / 2);
+        }
+        if (b != null) {
+            b.errand = null;
+        } else {
+            t.errand = null;
+        }
+        return VillageRules.OK;
+    }
+
+    /** Under which name it is counted. */
+    private static String counts(ThingDef t) {
+        return hunted(t) ? "hunted" : cleared(t) ? "cleared" : t.group.isEmpty() ? "gathered" : "found";
+    }
+
+    private void bring(Village v, ThingDef t, Village.Errand e, boolean last, Village.Building b) {
+        long nth = nth(v, t, e);
+        for (Map.Entry<String, Long> got : brings(v, t, nth, last, b).entrySet()) {
+            long kept = rules.stock(v, got.getKey(), got.getValue());
+            v.count("got:" + got.getKey(), content.common(got.getKey()) ? kept : 0);
+        }
+        v.count("blessed:harvest", content.common(t.pays) ? blessed(v, t, nth) : 0);
+        for (Map.Entry<String, Long> got : along(v, t, nth).entrySet()) {
+            v.resources.merge(got.getKey(), got.getValue(), Long::sum);
         }
         if (t.armies > 0) {
             v.stock.merge(t.army, t.armies, Integer::sum);
         }
-        String what = hunted(t) ? "hunted" : cleared(t) ? "cleared" : t.group.isEmpty() ? "gathered" : "found";
-        v.count(what, 1);
-        v.count(what + ":" + t.id, hunted(t) || t.group.isEmpty() ? 1 : 0); // some quests ask for one kind of game, or for trees and not for mines
+        v.count(counts(t), 1);
+        v.count(counts(t) + ":" + t.id, hunted(t) || t.group.isEmpty() || differs(t) ? 1 : 0); // some quests ask for one kind of game, or for trees and not for mines
         v.count("cleared", t.id.startsWith(RUINS) ? 1 : 0); // they cost nothing, but they are in the way as well
     }
 
@@ -572,7 +741,17 @@ public final class Land {
         for (Content.PlacedDef p : layout) {
             paved = p.type.equals(ROAD) ? Math.max(paved, p.level) : paved;
         }
-        return paved == 0 ? 0 : network(layout).buildings.size() * def.roads.health.get(Math.min(paved, def.roads.health.size()) - 1);
+        return sheltered(network(layout), paved);
+    }
+
+    /** The same for a town as it stands. */
+    public int sheltered(Village v) {
+        return sheltered(network(v), v.paved);
+    }
+
+    /** The same with roads of this level. */
+    public int sheltered(Paths n, int paved) {
+        return paved == 0 ? 0 : n.buildings.size() * def.roads.health.get(Math.min(paved, def.roads.health.size()) - 1);
     }
 
     /** The same for buildings that belong to nobody yet: here they are counted by their place in the list. */
@@ -621,6 +800,36 @@ public final class Land {
         return n;
     }
 
+    /** How much more a building brings because of its place, in percent: on a road to the Town Center, and beside the store for what it makes. */
+    public int placed(Village v, Village.Building b) {
+        if (b == null) {
+            return 0;
+        }
+        int road = rules.growth.sum(v, "connected:" + b.type, false);
+        int store = rules.growth.sum(v, "beside:" + b.type, false);
+        return (road > 0 && network(v).buildings.contains(b.id) ? road : 0) + (store > 0 && beside(v, b) ? store : 0);
+    }
+
+    private boolean beside(Village v, Village.Building b) {
+        BuildingDef def = content.building(b.type);
+        for (Village.Building o : v.buildings) {
+            if (o.type.equals(def.beside)) {
+                BuildingDef store = content.building(o.type);
+                if (def.within > 0 ? Growth.reaches(store, o.x, o.y, def.within, def, b.x, b.y) : touches(def, b, store, o)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Whether two buildings stand edge to edge. */
+    private static boolean touches(BuildingDef one, Village.Building a, BuildingDef other, Village.Building b) {
+        boolean above = a.x < b.x + other.size && b.x < a.x + one.size;
+        boolean level = a.y < b.y + other.size && b.y < a.y + one.size;
+        return above && (a.y + one.size == b.y || b.y + other.size == a.y) || level && (a.x + one.size == b.x || b.x + other.size == a.x);
+    }
+
     /** The tiles that touch a building with an edge. */
     private List<Integer> around(Content.PlacedDef b) {
         int across = content.rules.gridSize;
@@ -641,19 +850,25 @@ public final class Land {
         }
     }
 
-    /** So many percent of what a lonely road brings: the more buildings lie on it, the more. */
+    /** So many percent of what a lonely road brings: the more buildings lie on it, the more, and a wonder that draws travelers has to lie on it as well. */
     private int busyness(Village v, Paths n) {
-        return 100 + def.roads.each * n.buildings.size() + rules.growth.sum(v, "toll", false) + content.alliances.perk(v.allianceLevel, "toll");
+        int drawn = 0;
+        for (Village.Building b : v.buildings) {
+            for (Content.TraitDef t : content.building(b.type).gives) {
+                drawn += t.kind.equals("connected:toll") && rules.growth.complete(b) && n.buildings.contains(b.id) ? rules.growth.gives(v, t) : 0;
+            }
+        }
+        return 100 + def.roads.each * n.buildings.size() + rules.growth.sum(v, "toll", false) + drawn + content.alliances.perk(v.allianceLevel, "toll");
     }
 
-    /** Gold in an hour, on roads of this level. */
+    /** Gold in an hour, on roads of this level, for showing. */
     public long tollRate(Village v, Paths n, int paved) {
         return VillageRules.portion(n.roads.size() * def.roads.toll.get(paved - 1), busyness(v, n));
     }
 
-    /** As much gold as can lie on roads of this level. */
+    /** As much gold as can lie on roads of this level: whole coins on every tile. */
     public long tollMost(Village v, Paths n, int paved) {
-        return n.roads.size() * VillageRules.portion(def.roads.most.get(paved - 1), busyness(v, n));
+        return n.roads.size() * ((long) def.roads.most.get(paved - 1) * busyness(v, n) / 100);
     }
 
     /** What the travelers have left so far. Nobody pays while the roads are being paved. */
@@ -661,9 +876,9 @@ public final class Land {
         if (v.paving != null) {
             return v.toll;
         }
-        long rate = tollRate(v, n, v.paved);
-        long grown = Math.min(tollMost(v, n, v.paved), v.toll + Math.max(0, now - v.tollSince) * rate / HOUR_MS);
-        return Math.max(v.toll, grown);
+        long hundredths = (long) n.roads.size() * def.roads.toll.get(v.paved - 1) * busyness(v, n); // an hour; only what comes of it in the whole time is rounded
+        long since = Math.min(1_000 * HOUR_MS, Math.max(0, now - v.tollSince)); // they are full long before
+        return Math.max(v.toll, Math.min(tollMost(v, n, v.paved), v.toll + since * hundredths / (100 * HOUR_MS)));
     }
 
     /** Counts the toll before something changes that it depends on. */
@@ -698,9 +913,16 @@ public final class Land {
         return n;
     }
 
-    /** What one more of these costs: some get dearer with every one the town has. */
+    /** What one more of these costs: some get dearer with every one the town has. Of all that makes building cheaper, a new House and new road only know what holds for every building. */
     public Map<String, Long> placePrice(Village v, BuildingDef d) {
-        return rules.cheaperBuilding(v, d, listed(v, d));
+        if (!d.id.equals(HOUSE) && !d.is(ROAD)) {
+            return rules.cheaperBuilding(v, d, listed(v, d));
+        }
+        Map<String, Long> price = new TreeMap<>();
+        for (Map.Entry<String, Long> e : listed(v, d).entrySet()) {
+            price.put(e.getKey(), VillageRules.portion(e.getValue(), 100 - Math.min(Growth.MOST_OFF, rules.growth.sum(v, "cost:building", false))));
+        }
+        return price;
     }
 
     /** The same for a town to which nothing makes building cheaper. */
@@ -728,7 +950,7 @@ public final class Land {
         if (d.at(v.paved + 1).era > rules.era(v)) {
             return VillageRules.ERA_REQUIRED;
         }
-        if (rules.busyCitizens(v) + rules.workers(v, d, v.paved + 1) > rules.citizens(v)) {
+        if (!rules.hands(v, rules.workers(v, d, v.paved + 1))) {
             return VillageRules.NO_CITIZEN;
         }
         Map<String, Long> price = rules.buildPrice(v, d, v.paved + 1);

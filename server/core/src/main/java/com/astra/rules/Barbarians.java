@@ -87,8 +87,9 @@ public final class Barbarians {
             }
         }
         int edge = r.gridSize * 1000;
-        int near = Math.max(100, low * 1000 - r.deployGap - 600);
-        int far = Math.min(edge - 100, high * 1000 + r.deployGap + 600);
+        boolean owned = r.land.length > 0; // there is always room at the edge of the field, but not everywhere beside a town that has land of its own
+        int near = owned ? r.margin * 500 : Math.max(100, low * 1000 - r.deployGap - 600);
+        int far = owned ? edge - near : Math.min(edge - 100, high * 1000 + r.deployGap + 600);
         int from = low * 1000;
         int width = (high - low) * 1000;
         boolean left = random.nextBoolean();
@@ -116,9 +117,18 @@ public final class Barbarians {
         }
         int middle = edge / 2;
         for (int slot = 0; slot < r.tactics.size(); slot++) {
+            BattleRecord.TacticSlot t = r.tactics.get(slot);
+            if (t.by >= 0) { // a general does what only he can do soon after he has come, and then as often as he can
+                int own = r.army.get(t.by).detachment;
+                int came = orders.stream().filter(o -> o.kind.equals(own > 0 ? Order.DETACH : Order.DEPLOY) && o.slot == (own > 0 ? own : t.by)).mapToInt(o -> o.tick).min().orElse(tick);
+                for (int at = came + 3_000 / r.tickMs; at < r.maxTicks; at += t.again > 0 ? t.again : r.maxTicks) {
+                    orders.add(new Order(at, Order.INVOKE, slot, middle, middle));
+                }
+                continue;
+            }
             boolean troops = r.tactics.get(slot).kind.equals("troops");
             for (int i = 0; i < r.tactics.get(slot).count; i++) {
-                tick += 2_000 / r.tickMs + random.nextInt(6_000 / r.tickMs);
+                tick = Math.max(tick + 2_000 / r.tickMs + random.nextInt(6_000 / r.tickMs), r.tactics.get(slot).waits);
                 if (troops) {
                     int along = from + random.nextInt(width);
                     orders.add(new Order(tick, Order.INVOKE, slot, left ? near : far, along));

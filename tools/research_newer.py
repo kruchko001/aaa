@@ -109,7 +109,7 @@ def _levels(which, id):
     e, out = entity(which, id), {}
     for u in e.iter("upgrade") if e is not None else ():
         pairs = lambda tag: [(d.get("name"), d.get("amount")) for d in u.iterfind(tag + "/delta")]
-        out.setdefault(int(u.get("level")), dict(age=u.get("unlockAge") or "", minutes=u.get("time") or "", citizens=u.get("numCitizens") or "", cost=pairs("persistentCostDeltas"),
+        out.setdefault(int(u.get("level")), dict(age=u.get("unlockAge") or "", minutes=u.get("time") or "", citizens=u.get("numCitizens") or "", cost=pairs("persistentCostDeltas"), other=pairs("persistentAlternateCostDeltas"),
                                                  items=pairs("nonPersistentItemDeltas"), player=pairs("nonPersistentPlayerDeltas")))
     return out
 
@@ -135,3 +135,32 @@ def _troops(which):
 
 def troops(config):
     return _troops(called(config))
+
+
+@functools.cache
+def shots():
+    """By its name, when a shot leaves and when it is there, in seconds after the strike began. How far it has to go does not matter."""
+    late = lambda p: float(p.get("delay") or 0)
+    return {p.get("name"): [late(p), round(late(p) + 70 / float(p.get("speed")) ** 2, 4)] for p in new.iter("projectile") if p.get("speed")}
+
+
+def fighting(id, level, nation=""):
+    """How a level of a troop strikes, which no table of the research says. shot: when it leaves and when it is there; whoever has none strikes by hand. hover: it reaches
+    helicopters. pins: whoever it hits does so much less damage and is so much slower for so many seconds; two of the hired have no time for it, so it does nothing."""
+    rows = troops(new)[id].iterfind("config") if id in troops(new) else ()
+    row = next((c for c in rows if c.get("level") == str(level) and (c.get("nation") or "") == nation), {})
+    out = dict(shot=shots().get(row.get("projectileAnimation")), hover=row.get("canTargetAirHoverUnits") == "true")
+    if float(row.get("suppressionDuration") or 0) > 0 and float(row.get("suppressionDamage") or 0) > 0:
+        out["pins"] = [float(row.get(k)) for k in ("suppressionDamage", "suppressionSpeed", "suppressionDuration")]
+    return {k: v for k, v in out.items() if v}
+
+
+def manner(id):
+    """What is the same on all of its levels. melee: it has to see whom it strikes. cone: its blows go to everybody on that side. stalls: a building it has hit works at half
+    its pace for so many seconds. scatter: how wide the pattern is in which its rockets come down. bombsFrom: so far from its target a Bomber begins, in tiles."""
+    rows = troops(new)[id].findall("config") if id in troops(new) else []
+    each = {k: {c.get(k) for c in rows} for k in ("isMeleeUnit", "isConeAttack", "coneAttackAngle", "buildingSuppression", "buildingSuppressionDuration", "multiAttackRadius", "bombingDistance")}
+    assert all(len(v) <= 1 for v in each.values()) and each["coneAttackAngle"] <= {None} and each["buildingSuppression"] <= {None, "2"}, id
+    only = lambda k: next((float(v) for v in each[k] if v), 0)
+    out = dict(melee=each["isMeleeUnit"] == {"true"}, cone=each["isConeAttack"] == {"true"}, stalls=only("buildingSuppressionDuration"), scatter=only("multiAttackRadius"), bombsFrom=only("bombingDistance"))
+    return {k: v for k, v in out.items() if v}

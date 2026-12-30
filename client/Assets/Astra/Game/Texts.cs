@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using Astra.Rules;
 using UnityEngine;
 
@@ -88,6 +89,9 @@ namespace Astra.Game
         public static string Fill(string text, params object[] values) =>
             string.Format(CultureInfo.InvariantCulture, text, values.Select(v => v switch { int i => Number(i), long l => Number(l), _ => v }).ToArray());
 
+        /// <summary>A text about so many of something. Where one alone is called differently, the language has a second text for it: the same key behind "one.".</summary>
+        public static string Count(long n, string key, params object[] values) => Get(n == 1 && Has("one." + key) ? "one." + key : key, values);
+
         /// <summary>A name and what there is to say about it, "Detachment A: 24".</summary>
         public static string About(string name, object what) => Get("about", name, what);
 
@@ -114,10 +118,16 @@ namespace Astra.Game
         /// <summary>1,234,567, or as the language writes it; the region set on the device plays no part.</summary>
         public static string Number(long n) => n.ToString("N0", CultureInfo.InvariantCulture).Replace(",", group);
 
+        /// <summary>A place on a leaderboard. The server counts no further than this.</summary>
+        public static string Place(int n) => n > 10_000 ? Number(10_000) + "+" : Number(n);
+
         /// <summary>Where there is little room: 25,500 stays, 780,000 becomes 780K, 10,400,000 becomes 10.4M. Where there is even less, 25,500 becomes 25.5K.</summary>
         public static string Short(long n, bool less = false) =>
             n < (less ? 10_000 : 100_000) ? Number(n) : n < 100_000 ? Decimal(n / 100 / 10m, "0.#") + Get("number.thousand")
             : n < 1_000_000 ? n / 1000 + Get("number.thousand") : Decimal(n / 10_000 / 100m, "0.##") + Get("number.million");
+
+        /// <summary>"45%": some languages leave a little room before the sign.</summary>
+        public static string Percent(object n) => Get("percent", n);
 
         /// <summary>4500 thousandths are 4.5.</summary>
         public static string Tenths(long thousandths) => Decimal(thousandths / 1000m, "0.0");
@@ -140,23 +150,38 @@ namespace Astra.Game
         /// <summary>Nobody needs to read "5m 0s".</summary>
         private static string Two(long much, string of, long less, string ofLess) => much + Get(of) + (less > 0 ? " " + less + Get(ofLess) : "");
 
-        /// <summary>What growth gives: "+5% hitpoints of buildings", "5% less time for training".</summary>
-        public static string Gives(Content content, string kind, int percent) => Gives(content, kind, percent.ToString(CultureInfo.InvariantCulture));
+        /// <summary>What growth gives: "+5% hitpoints of buildings", "5% less time for training". most: how much it can become, "5–15".</summary>
+        public static string Gives(Content content, string kind, int amount, int most = 0) =>
+            most == 0 ? Grows(content, kind, amount * 10) : Filled(content, kind, Number(amount) + "–" + Number(most), false);
 
-        /// <summary>The same with two values, "10 > 15": what there is, and what comes next.</summary>
-        public static string Gives(Content content, string kind, string percent)
+        /// <summary>The same in tenths, as everything is counted that is learned. next: what it will be then, "10 > 15".</summary>
+        public static string Grows(Content content, string kind, int tenths, int next = 0) =>
+            Filled(content, kind, Much(kind, tenths) + (next == 0 ? "" : " > " + Much(kind, next)), tenths == 10 && next == 0);
+
+        /// <summary>The amount alone, with the sign that belongs to it: "5%", "0.5x". Some gains have none.</summary>
+        public static string Amount(Content content, string kind, int tenths) =>
+            Regex.Match(content.Kind(kind).name, @"\{0\}(\s?%|x)?").Value.Replace("{0}", Much(kind, tenths));
+
+        /// <summary>The words for one alone stand under the verb of a kind, or under the whole kind where it is about nothing else.</summary>
+        private static string Filled(Content content, string kind, string amount, bool one)
         {
             Content.KindDef k = content.Kind(kind);
-            return k == null ? kind : k.name.Replace("{0}", percent).Replace("{1}", k.of);
+            if (k == null) return kind;
+            if (k.name.Contains("-{0}")) amount = amount.Replace(" > ", " > -"); // it belongs to both numbers
+            string single = "one.gives." + (k.of.Length == 0 ? kind : kind.Substring(0, kind.LastIndexOf(':')));
+            return (one && Has(single) ? Get(single) : k.name).Replace("{0}", amount).Replace("{1}", k.of);
         }
 
-        /// <summary>The same in tenths, as everything is counted that is learned. next: what it will be then.</summary>
-        public static string Grows(Content content, string kind, int tenths, int next = 0) =>
-            Gives(content, kind, Tenth(tenths) + (next == 0 ? "" : " > " + Tenth(next)));
+        /// <summary>How much sooner some work ends is counted in seconds, and it can be hours.</summary>
+        private static string Much(string kind, int tenths) => kind.StartsWith("off:time:", StringComparison.Ordinal) ? Time(tenths * 100L) : Tenth(tenths);
 
-        public static string Tenth(int tenths) => Decimal(tenths / 10m, "0.#");
+        public static string Tenth(int tenths) => tenths % 10 == 0 ? Number(tenths / 10) : Decimal(tenths / 10m, "0.#");
 
         private static readonly string[] Halls = { "barracks", "factory", "airstrip" };
+
+        /// <summary>What a wonder gives, and how far that reaches if it is not for the whole town.</summary>
+        public static string Gives(Content content, Content.TraitDef g, int amount) =>
+            g.near == 0 ? Gives(content, g.kind, amount) : Get("gives.near", Gives(content, g.kind, amount), g.near);
 
         /// <summary>Several bonuses in one line. What the troops of all three halls get alike is said once.</summary>
         public static string Gives(Content content, List<Content.TraitDef> gives)
@@ -181,8 +206,11 @@ namespace Astra.Game
         public static bool Begun(Content.RisingDef g, int level) => g.levels[Math.Clamp(level, 0, g.levels.Count - 1)] != 0;
 
         /// <summary>The same for one of the things that something gives, whose first level is there already or not.</summary>
-        public static string Steps(Content content, Content.RisingDef g, int level) =>
-            Gives(content, g.kind, level == 0 ? g.levels[0].ToString() : level >= g.levels.Count || g.levels[level] == g.levels[level - 1] ? g.levels[Math.Min(level, g.levels.Count) - 1].ToString() : g.levels[level - 1] + " > " + g.levels[level]);
+        public static string Steps(Content content, Content.RisingDef g, int level)
+        {
+            int now = g.levels[Math.Clamp(level, 1, g.levels.Count) - 1], next = level > 0 && level < g.levels.Count ? g.levels[level] : now;
+            return Grows(content, g.kind, now * 10, next == now ? 0 : next * 10);
+        }
 
         public static string Age(Content content, int era) => content.eras[Math.Clamp(era, 1, content.eras.Count) - 1].name;
 

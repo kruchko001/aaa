@@ -25,7 +25,7 @@ public final class Command {
     public static final String ACADEMY = "waracademy";
     public static final String ATTACK = "attack";
     public static final String DEFENCE = "defence";
-    private static final String[] FACILITIES = {"barracks", "airstrip"};
+    private static final String AIRSTRIP = "airstrip";
 
     /** The three places for which directives are chosen: an attack, the town, and its War Base. */
     public static final int AWAY = 0;
@@ -57,13 +57,25 @@ public final class Command {
 
     // ------------------------------------------------------------------ detachments
 
-    /** So many of these can be in one detachment. */
-    public int mostOf(Village v, UnitDef u) {
-        int room = 0;
-        for (String f : FACILITIES) {
-            room += rules.capacity(v, f);
+    /** So much room the troops of one detachment can take, all of them together. Planes have their own room and are in none. */
+    public int roomOf(Village v) {
+        return rules.capacity(v, "barracks") * def.percent / 100;
+    }
+
+    /** So many of these can be in this detachment beside whoever else is in it. */
+    public int mostOf(Village v, int number, UnitDef u) {
+        int room = roomOf(v);
+        if (number < v.detachments.size()) {
+            for (Map.Entry<String, Integer> e : v.detachments.get(number).troops.entrySet()) {
+                room -= e.getKey().equals(u.id) ? 0 : Math.min(fitting(v, e.getKey(), room), e.getValue()) * rules.spaceOf(v, e.getKey());
+            }
         }
-        return room * def.percent / 100 / rules.spaceOf(v, u.id);
+        return fitting(v, u.id, room);
+    }
+
+    /** So many of a kind find a place in so much room of a detachment. */
+    public int fitting(Village v, String unit, int room) {
+        return content.unit(unit).facility.equals(AIRSTRIP) ? 0 : room / rules.spaceOf(v, unit);
     }
 
     /** One detachment of a loadout, or null while nobody has put it together. All of them count from 0. */
@@ -110,7 +122,8 @@ public final class Command {
                 && v.detachments.get(a.building).troops.size() >= def.kinds) {
             return VillageRules.LIMIT_REACHED;
         }
-        if (a.count > mostOf(v, u)) {
+        int before = a.building < v.detachments.size() ? v.detachments.get(a.building).troops.getOrDefault(u.id, 0) : 0;
+        if (a.count > before && a.count > mostOf(v, a.building, u)) { // whoever has too many of them can always do with fewer
             return VillageRules.CAPACITY;
         }
         Village.Detachment d = slot(v, a.building);
@@ -122,9 +135,9 @@ public final class Command {
         return VillageRules.OK;
     }
 
-    /** {@code target} leads this detachment from now on, and no other one of the same loadout; empty for nobody. */
+    /** {@code target} leads this detachment from now on, and no other one of the same loadout; empty for nobody. A general leads it whenever he rides along. */
     String appoint(Village v, Action a) {
-        if (!a.target.isEmpty() && !v.commanders.containsKey(a.target)) {
+        if (!a.target.isEmpty() && !v.commanders.containsKey(a.target) && !v.generals.containsKey(a.target)) {
             return VillageRules.BAD_REQUEST;
         }
         String gate = gate(v, a.building);
@@ -164,29 +177,36 @@ public final class Command {
         return total;
     }
 
-    /** Everything the attacker brings: the detachments of the chosen loadout, then everybody else in the order of the game data, the general among them, and tactics last. */
+    /**
+     * Everything the attacker brings: the detachments of the chosen loadout, then everybody else in the order of the game data, and tactics last. Every commander
+     * comes along, and whichever generals ride: in front of a detachment, or beside all of them.
+     * Whoever finds no room in a detachment marches beside it, so a town that has put too many into one, or planes, leaves nobody at home.
+     */
     public List<Levy> army(Village v) {
         List<Levy> all = new ArrayList<>();
         TreeMap<String, Integer> sent = new TreeMap<>();
+        List<String> riders = rules.growth.riders(v);
         for (int i = 0; i < def.each; i++) {
             Village.Detachment d = detachment(v, v.loadout, i);
             if (d == null) {
                 continue;
             }
-            if (v.commanders.containsKey(d.leader)) {
+            if (v.commanders.containsKey(d.leader) || riders.contains(d.leader)) {
+                sent.put(d.leader, 1);
                 all.add(called(d.leader, 1, i + 1));
             }
+            int room = roomOf(v);
             for (Map.Entry<String, Integer> e : d.troops.entrySet()) {
-                int there = Math.min(e.getValue(), v.inStock(e.getKey()) - sent.getOrDefault(e.getKey(), 0));
+                int there = Math.min(Math.min(e.getValue(), fitting(v, e.getKey(), room)), v.inStock(e.getKey()) - sent.getOrDefault(e.getKey(), 0));
                 if (there > 0) {
+                    room -= there * rules.spaceOf(v, e.getKey());
                     sent.merge(e.getKey(), there, Integer::sum);
                     all.add(called(e.getKey(), there, i + 1));
                 }
             }
         }
-        List<String> riders = rules.growth.riders(v);
         for (UnitDef u : content.units) {
-            int there = riders.contains(u.id) ? 1 : v.inStock(u.id) - sent.getOrDefault(u.id, 0);
+            int there = (v.commanders.containsKey(u.id) || riders.contains(u.id) ? 1 : v.inStock(u.id)) - sent.getOrDefault(u.id, 0);
             if (there > 0) {
                 all.add(called(u.id, there, 0));
             }

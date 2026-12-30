@@ -232,7 +232,7 @@ public class Live {
             case "looted" -> looted;
             case "camps" -> fallen.getOrDefault("barracks", 0) + fallen.getOrDefault("factory", 0) + fallen.getOrDefault("airstrip", 0);
             case "quickStars" -> battle.result().quick ? 1 : 0;
-            case "defences" -> fallen.getOrDefault("kind:defence", 0);
+            case "defences" -> content.buildings.stream().filter(b -> b.traits.contains("defensive_building")).mapToInt(b -> fallen.getOrDefault(b.id, 0)).sum(); // also the Castle and the Stronghold
             case "defenders" -> fallen.getOrDefault("guards", 0);
             default -> throw new IllegalStateException("nobody counts " + stat);
         };
@@ -371,15 +371,19 @@ public class Live {
 
     // ------------------------------------------------------------------ places and rewards
 
-    /** One's place among all, 0 without a point. {@code pool} is -1 for the leaderboard of all. */
-    private int place(Event e, Own own, int pool) {
+    /** One's place among all, 0 without a point, counted no further than {@code furthest}. {@code pool} is -1 for the leaderboard of all. */
+    private int place(Event e, Own own, int pool, int furthest) {
         if (e.def.alliance) {
             Shared s = shared(e.id, own.alliance, false);
-            return s.score == 0 ? 0 : 1 + db.sql("SELECT COUNT(*) FROM live_alliance WHERE event_id = ? AND away = FALSE AND (score > ? OR score = ? AND scored_at < ?)")
-                    .params(e.id, s.score, s.score, s.scoredAt).query(Integer.class).single();
+            return s.score == 0 ? 0 : Boards.place(db, furthest, "SELECT 1 FROM live_alliance WHERE event_id = ? AND away = FALSE AND (score > ? OR score = ? AND scored_at < ?)", e.id, s.score, s.score, s.scoredAt);
         }
-        return own.score == 0 ? 0 : 1 + db.sql("SELECT COUNT(*) FROM live_player WHERE event_id = ? AND (score > ? OR score = ? AND scored_at < ?)"
-                + (pool < 0 ? "" : " AND pool = " + pool)).params(e.id, own.score, own.score, own.scoredAt).query(Integer.class).single();
+        return own.score == 0 ? 0 : Boards.place(db, furthest, "SELECT 1 FROM live_player WHERE event_id = ? AND (score > ? OR score = ? AND scored_at < ?)" + (pool < 0 ? "" : " AND pool = " + pool),
+                e.id, own.score, own.score, own.scoredAt);
+    }
+
+    /** What the place brings. Every town that is sent asks for it, so nobody is counted beyond the last place that brings anything. */
+    private RewardDef brings(List<PlaceDef> places, Event e, Own own, int pool) {
+        return of(places, place(e, own, pool, places.get(places.size() - 1).place));
     }
 
     private static RewardDef of(List<PlaceDef> places, int place) {
@@ -420,8 +424,8 @@ public class Live {
             }
         }
         if (e.phase(now).equals(CLAIM) && !own.counters.isEmpty()) {
-            RewardDef place = of(e.def.places, place(e, own, -1));
-            RewardDef group = e.def.alliance ? null : of(e.def.group, place(e, own, own.pool));
+            RewardDef place = brings(e.def.places, e, own, -1);
+            RewardDef group = e.def.alliance ? null : brings(e.def.group, e, own, own.pool);
             if (place != null) {
                 all.put("place", place);
             }
@@ -465,8 +469,8 @@ public class Live {
             int asAge = e.def.alliance ? def.era : own.era;
             List<List<Long>> targets = e.def.stages.stream().map(x -> x.goals.stream().map(g -> target(g, asAge)).toList()).toList();
             return new Api.LiveEvent(e.id, e.def.id, e.phase(now), e.until(now), e.startsAt, targets, s == null ? own.counters : s.counters, own.counters,
-                    s == null ? own.points : s.points, s == null ? own.score : s.score, own.pass, s == null ? "" : s.name, place(e, own, -1),
-                    e.def.alliance ? 0 : place(e, own, own.pool), List.copyOf(own.claimed), List.copyOf(ready(e, mine, now).keySet()));
+                    s == null ? own.points : s.points, s == null ? own.score : s.score, own.pass, s == null ? "" : s.name, place(e, own, -1, Boards.FURTHEST),
+                    e.def.alliance ? 0 : place(e, own, own.pool, Boards.FURTHEST), List.copyOf(own.claimed), List.copyOf(ready(e, mine, now).keySet()));
         }).toList();
     }
 

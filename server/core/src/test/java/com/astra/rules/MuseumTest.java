@@ -239,7 +239,60 @@ class MuseumTest {
         int before = RULES.growth.sum(v, "guard:hp:all", false);
         Content.LawDef law = CONTENT.laws.laws.stream().filter(l -> l.gives.stream().anyMatch(t -> t.kind.equals("artifacts"))).findFirst().orElseThrow();
         v.laws.put(law.id, CONTENT.laws.most);
-        assertTrue(RULES.growth.sum(v, "guard:hp:all", false) > before);
+        int more = RULES.laws.sum(v, "artifacts");
+        assertTrue(more > 0);
+        assertEquals(before + 10 * more, RULES.growth.sum(v, "guard:hp:all", false), "a point for every benefit that is a percentage");
+        Village.Find spartans = crafted(v, "armor", HOME, 1, "sends:mercenarycamp");
+        assertEquals(MUSEUM.worthAt(spartans, 0, 1), MUSEUM.worthIn(v, spartans, 0, 1), "and nobody more comes");
+    }
+
+    /** Something that can be learned adds a point to all that Legendary artifacts give in the World War Hall, and to nothing else: not even to Mythical ones. */
+    @Test
+    void legendaryArtifactsInTheWarHallCanBecomeBetter() {
+        Village.Find war = precious(v, any(Museum.LEGENDARY, WAR, 0), 3, false);
+        Village.Find mythical = precious(v, ALL.stream().filter(d -> d.mythical && d.hall.equals(WAR)).findFirst().orElseThrow(), 3, true);
+        Village.Find home = precious(v, any(Museum.LEGENDARY, HOME, 0), 3, false);
+        Village.Find common = crafted(v, "weapon", WAR, 1, "damage:soldier");
+        Content.SubjectDef lesson = GrowthTest.subject("warhall");
+        v.learned.put(lesson.id, lesson.most);
+        assertEquals(10, GrowthTest.worth(lesson, "warhall"));
+        for (int level = 1; level <= MUSEUM.levelMost(); level++) {
+            assertEquals(MUSEUM.worthAt(war, 0, level) + 10, MUSEUM.worthIn(v, war, 0, level));
+            assertEquals(MUSEUM.worthAt(mythical, 0, level), MUSEUM.worthIn(v, mythical, 0, level));
+            assertEquals(MUSEUM.worthAt(home, 0, level), MUSEUM.worthIn(v, home, 0, level));
+            assertEquals(MUSEUM.worthAt(common, 0, level), MUSEUM.worthIn(v, common, 0, level));
+        }
+    }
+
+    /** Coalitions fight in World Wars, where the Main Hall does nothing. An artifact that has such a benefit from before keeps it. */
+    @Test
+    void theMainHallKnowsNothingOfCoalitions() {
+        for (TypeDef t : DEF.types) {
+            assertTrue(t.homePool.stream().noneMatch(kind -> kind.endsWith(":coalition")), t.id);
+        }
+        for (FindDef d : ALL) {
+            assertTrue(d.home == null || d.home.stream().noneMatch(kind -> kind.endsWith(":coalition")), d.id);
+        }
+        assertTrue(DEF.types.stream().anyMatch(t -> t.warPool.contains("damage:coalition")));
+        Village.Find old = crafted(v, "weapon", HOME, 1, "damage:coalition");
+        assertTrue(MUSEUM.worthIn(v, old, 0, 1) > 0);
+    }
+
+    @Test
+    void someNeedFewerBlueprints() {
+        Village.Find f = crafted(v, "armor", HOME, 1, "strength:tower");
+        Content.SubjectDef lesson = GrowthTest.subject("museum:blueprints");
+        List<Long> sums = new java.util.ArrayList<>();
+        for (int learned = 0; learned <= lesson.most; learned++) {
+            v.learned.put(lesson.id, learned);
+            long all = 0;
+            for (int level = 1; level < MUSEUM.levelMost(); level++) {
+                f.levels.set(0, level);
+                all += MUSEUM.levelPrice(v, f, 0).get("blueprints");
+            }
+            sums.add(all);
+        }
+        assertEquals(List.of(10_440L, 9_918L, 9_396L), List.of(sums.get(0), sums.stream().filter(n -> n < 10_440).findFirst().orElseThrow(), sums.get(lesson.most)));
     }
 
     @Test
@@ -467,8 +520,10 @@ class MuseumTest {
         Village.Find shield = crafted(defender, "armor", HOME, 5, "foe:hp:barracks", "foe:damage:barracks", "strength:tower", "foe:damage:soldier", "strength:tower");
         shield.wing = HOME;
         BattleRecord s = battle(attacker, defender, false);
-        assertEquals(percent(unit(r, "soldier").hp, 100 - RULES.growth.sum(defender, "foe:hp:barracks", false)), unit(s, "soldier").hp);
-        assertEquals(percent(unit(r, "soldier").damage, 100 - RULES.growth.sum(defender, "foe:damage:barracks", false) - RULES.growth.sum(defender, "foe:damage:soldier", false)), unit(s, "soldier").damage);
+        int hp = RULES.growth.sum(attacker, "hp:soldier", false) - RULES.growth.sum(defender, "foe:hp:barracks", false);
+        int damage = RULES.growth.sum(attacker, "damage:soldier", false) - RULES.growth.sum(defender, "foe:damage:barracks", false) - RULES.growth.sum(defender, "foe:damage:soldier", false);
+        assertEquals(percent(unit(plain, "soldier").hp, 100 + hp), unit(s, "soldier").hp, "what both sides do is one sum");
+        assertEquals(percent(unit(plain, "soldier").damage, 100 + damage), unit(s, "soldier").damage);
         assertEquals(unit(r, "heavytank").hp, unit(s, "heavytank").hp);
         assertTrue(house(s, "tower").hp > house(r, "tower").hp);
         assertEquals(house(r, "snipertower").hp, house(s, "snipertower").hp);
@@ -492,8 +547,8 @@ class MuseumTest {
         assertEquals(percent(unit(plain, "alexander").damage, 100 + RULES.growth.sum(attacker, "damage:generals", false)), unit(r, "alexander").damage);
         crafted(defender, "armor", HOME, 2, "foe:hp:generals", "foe:damage:generals").wing = HOME;
         BattleRecord met = battle(attacker, defender, false);
-        assertEquals(percent(unit(r, "alexander").hp, 100 - RULES.growth.sum(defender, "foe:hp:generals", false)), unit(met, "alexander").hp);
-        assertEquals(percent(unit(r, "alexander").damage, 100 - RULES.growth.sum(defender, "foe:damage:generals", false)), unit(met, "alexander").damage);
+        assertEquals(percent(unit(plain, "alexander").hp, 100 + RULES.growth.sum(attacker, "hp:generals", false) - RULES.growth.sum(defender, "foe:hp:generals", false)), unit(met, "alexander").hp);
+        assertEquals(percent(unit(plain, "alexander").damage, 100 + RULES.growth.sum(attacker, "damage:generals", false) - RULES.growth.sum(defender, "foe:damage:generals", false)), unit(met, "alexander").damage);
     }
 
     @Test
@@ -505,8 +560,9 @@ class MuseumTest {
         for (int i = 0; i < 30; i++) {
             crafted(attacker, "weapon", HOME, 5, "foe:strength:tower", "foe:strength:tower", "foe:guns:tower", "foe:guns:tower", "foe:guns:tower").wing = HOME;
         }
+        defender.learned.put(GrowthTest.subject("strength:tower").id, 5);
         BattleRecord r = battle(attacker, defender, false);
-        assertEquals(percent(house(plain, "tower").hp, 100 - Growth.MOST_OFF), house(r, "tower").hp);
+        assertEquals(percent(house(plain, "tower").hp, 100 - Growth.MOST_OFF), house(r, "tower").hp, "so much of what it is without anything");
         assertTrue(house(r, "tower").damage > 0);
     }
 
@@ -555,6 +611,27 @@ class MuseumTest {
         }
         for (int tier = 1; tier <= 3; tier++) {
             assertEquals(DEF.tierOdds.get(tier - 1) / 100.0, tiers[tier] / (5 * n), .01);
+        }
+    }
+
+    /** Fewer Mysterious Fragments are taken once a day for a single artifact, and once a day for five. */
+    @Test
+    void theFirstArtifactOfADayIsCheaper() {
+        v.learned.put("tech-advancedreconstruction", 4);
+        long day = 86_400_000L;
+        for (int count : new int[] {1, DEF.many}) {
+            long usual = count == 1 ? DEF.craft : DEF.manyCost;
+            long less = count == 1 ? 10 : 50;
+            for (long now : new long[] {T0, T0 + day}) {
+                v.resources.put("fragments", 1_000L);
+                assertEquals(usual - less, MUSEUM.craftPrice(v, count, now));
+                assertEquals("OK", RULES.apply(v, act("craft", "fragments", 0, 0, 0, count), now));
+                assertEquals(1_000 - usual + less, v.amount("fragments"));
+                assertEquals(usual, MUSEUM.craftPrice(v, count, now));
+                assertEquals("OK", RULES.apply(v, act("craft", "fragments", 0, 0, 0, count), now));
+                assertEquals(1_000 - 2 * usual + less, v.amount("fragments"));
+                v.finds.clear();
+            }
         }
     }
 
@@ -720,6 +797,13 @@ class MuseumTest {
         }
     }
 
+    /** Every star costs what the research asks of the one before it. It has no price for a sixth one: that is asked for as much as the fifth. */
+    @Test
+    void whatTheStarsCost() {
+        assertEquals(List.of("{supplies=400} 1 h", "{supplies=600} 12 h", "{researchers=175, supplies=800} 24 h", "{benefactors=200, supplies=1000} 72 h", "{benefactors=200, supplies=1000} 72 h"),
+                DEF.unlocks.stream().map(u -> new TreeMap<>(u.cost) + " " + u.seconds / 3600 + " h").toList());
+    }
+
     @Test
     void theSixthStarIsForMythicalOnes() {
         FindDef d = ALL.stream().filter(x -> x.mythical).findFirst().orElseThrow();
@@ -760,13 +844,13 @@ class MuseumTest {
                 Map<String, Long> price = MUSEUM.levelPrice(v, f, 1);
                 String pays = d.pays.isEmpty() ? t.pays : d.pays;
                 Content.PolishDef next = DEF.levels.get(level - 1);
-                assertEquals(Map.of("blueprints", (long) DEF.blueprints * level, pays, pays.equals("oil") ? next.oil : next.plain), price, t.id);
-                long learned = v.keptXp;
+                assertEquals(Map.of("blueprints", (long) next.blueprints, pays, pays.equals("oil") ? next.oil : next.plain), price, t.id);
+                long learned = RULES.xp(v);
                 price.forEach(v.resources::put);
                 int worth = MUSEUM.worthAt(f, 1, f.levels.get(1));
                 ok(MUSEUM.levelUp(v, act("levelUp", "", f.id, 1, 0, 1), T0)); // past the daily goals, which pay for it
                 assertEquals(level + 1, f.levels.get(1));
-                assertEquals(learned + next.xp, v.keptXp);
+                assertEquals(learned, RULES.xp(v), "it is no XP that the level asks for and none that it brings");
                 assertEquals(1, f.levels.get(0));
                 assertTrue(MUSEUM.worthAt(f, 1, f.levels.get(1)) >= worth);
                 price.keySet().forEach(r -> assertEquals(0, v.amount(r), r));
@@ -776,6 +860,7 @@ class MuseumTest {
             assertEquals("BAD_REQUEST", run("levelUp", "", f.id, 2, T0), "that star is not open");
             assertEquals("BAD_REQUEST", run("levelUp", "", f.id, -1, T0));
         }
+        assertEquals(List.of(40, 400, 600, 800, 1000, 1400, 1800, 2000, 2400), DEF.levels.stream().map(l -> l.blueprints).toList());
         v = developed(5);
         FindDef war = any("equipment", WAR, 0);
         Village.Find f = precious(v, war, 1, false);
@@ -812,33 +897,93 @@ class MuseumTest {
         assertEquals("BAD_REQUEST", run("reroll", "", precious(v, any(Museum.LEGENDARY, HOME, 0), 3, false).id, 0, T0), "what a Legendary one gives never changes");
     }
 
+    /** Blueprints that are missing can be had for Crowns, as food and gold can: 2.3 for each, and half a Crown counts as one. */
+    @Test
+    void missingBlueprintsCostCrowns() {
+        for (long[] n : new long[][] {{1, 2}, {2, 5}, {3, 7}, {10, 23}, {15, 35}, {40, 92}, {2400, 5520}}) {
+            assertEquals(n[1], RULES.haste.worth(v, Map.of("blueprints", n[0])), n[0] + " Blueprints");
+        }
+        Village.Find f = crafted(v, "armor", HOME, 1, "strength:tower");
+        f.levels.set(0, 1);
+        v.resources.put("blueprints", 25L);
+        v.resources.put("gold", 50_000L);
+        v.resources.put("crowns", 35L);
+        assertEquals("NOT_ENOUGH", run("levelUp", "", f.id, 0, T0));
+        Action a = act("levelUp", "", f.id, 0, 0, 1);
+        a.crowns = true;
+        a.agreed = 35;
+        ok(RULES.apply(v, a, T0));
+        assertEquals(2, f.levels.get(0));
+        assertEquals(List.of(0L, 0L), List.of(v.amount("blueprints"), v.amount("crowns"))); // not the gold: this was a daily goal, which has brought some
+    }
+
     @Test
     void whatIsSoldComesBackInParts() {
+        long[][] fresh = {{25, 15}, {90, 40}, {300, 300}, {800, 800}, {2_000, 1_500}}; // Mysterious Fragments and Blueprints for one, two ... stars at the first level
+        for (int stars = 1; stars <= 5; stars++) {
+            Village.Find f = crafted(v, "armor", HOME, stars, "strength:tower", "strength:tower", "guns:tower", "guard:hp:all", "guard:hp:all");
+            for (int i = 0; i < 5; i++) {
+                f.levels.set(i, i < stars ? 1 : 7); // what is not open does not count
+            }
+            assertEquals(Map.of("fragments", fresh[stars - 1][0], "blueprints", fresh[stars - 1][1]), MUSEUM.price(v, f), stars + " stars");
+        }
+        v.finds.clear();
         Village.Find f = crafted(v, "armor", HOME, 3, "strength:tower", "strength:tower", "guns:tower", "guard:hp:all", "guard:hp:all");
+        f.levels.set(1, 1);
         ok(run("display", HOME, f.id, 0, T0));
         assertEquals("BUSY", run("sell", "", f.id, 0, T0));
         ok(run("display", "", f.id, 0, T0));
         v.resources.put("fragments", 0L);
         v.resources.put("blueprints", 0L);
-        long spent = 0;
-        for (int level = 1; level < MUSEUM.levelMost(); level++) {
-            spent += (long) DEF.blueprints * level;
-        }
-        Map<String, Long> price = MUSEUM.price(v, f);
         ok(run("sell", "", f.id, 0, T0));
-        assertEquals(DEF.sellFragments * 3L, v.amount("fragments"));
-        assertEquals(price.get("blueprints"), v.amount("blueprints"));
-        assertEquals(DEF.sellBlueprints + DEF.sellMore * 3 + VillageRules.portion(5 * spent, DEF.sellBack), v.amount("blueprints"));
+        assertEquals(2_100, v.amount("fragments"), "21 levels, 2.5 for each, 40 times as three stars say");
+        assertEquals(2_100, v.amount("blueprints"), "5 for each, 20 times");
         assertTrue(v.finds.isEmpty());
+        assertEquals("BAD_REQUEST", run("sell", "", f.id, 0, T0));
+        assertTrue(fresh[0][0] < DEF.craft, "crafting to sell is no business");
+    }
 
-        Village.Find l = precious(v, any(Museum.LEGENDARY, HOME, 0), 2, false);
-        for (String r : DEF.sellRare.keySet()) {
-            v.resources.put(r, 0L);
+    /** Whoever sells one of these gets Museum Resources instead: some for the artifact, and more for what its benefits give and for the levels of those that are open. */
+    @Test
+    void aLegendaryOneBringsMuseumResources() {
+        for (boolean mythical : new boolean[] {false, true}) {
+            FindDef d = ALL.stream().filter(x -> x.type.equals(Museum.LEGENDARY) && x.hall.equals(HOME) && x.mythical).findFirst().orElseThrow();
+            Village.Find l = precious(v, d, 2, mythical);
+            l.levels.set(0, 4);
+            l.levels.set(3, 6);
+            double points = 0;
+            for (int i = 0; i < l.levels.size(); i++) {
+                points += MUSEUM.worthIn(v, l, i, l.levels.get(i)) / 10.0;
+            }
+            Map<String, Long> price = MUSEUM.price(v, l);
+            Map<String, Long> says = Map.of("supplies", (long) (1200 + 4 * points + 15 * 2.25 * 5 + 1e-6), "researchers", (long) (70 + 0.3 * points + 1.9 * 5 + 1e-6), "benefactors", (long) (85 + 0.25 * points + 2.5 * 5 + 1e-6));
+            assertEquals(says, price, d.id);
+            says.keySet().forEach(r -> v.resources.put(r, 0L));
+            ok(run("sell", "", l.id, 0, T0));
+            says.forEach((r, n) -> assertEquals(n, v.amount(r), r));
+            assertEquals("BAD_REQUEST", run("sell", "", l.id, 0, T0));
         }
-        ok(run("sell", "", l.id, 0, T0));
-        DEF.sellRare.forEach((r, n) -> assertEquals(2 * n, v.amount(r), r));
-        assertEquals("BAD_REQUEST", run("sell", "", l.id, 0, T0));
-        assertTrue(DEF.sellFragments < DEF.craft, "crafting to sell is no business");
+    }
+
+    /** What a lesson adds is cut off, not rounded: a small artifact brings no more for a few percent. */
+    @Test
+    void everyLevelOfPrivateCollectionsCounts() {
+        List<Long> small = new java.util.ArrayList<>();
+        List<Long> large = new java.util.ArrayList<>();
+        for (int level = 1; level <= 5; level++) {
+            v.learned.put("tech-privatecollections", level);
+            for (int stars : new int[] {1, 3}) {
+                Village.Find f = crafted(v, "armor", HOME, stars, "strength:tower", "strength:tower", "guns:tower");
+                f.levels.replaceAll(l -> 1);
+                long price = MUSEUM.price(v, f).get("blueprints");
+                long before = v.amount("blueprints");
+                ok(run("sell", "", f.id, 0, T0));
+                assertEquals(before + price, v.amount("blueprints"), "what the window has said");
+                (stars == 1 ? small : large).add(price);
+            }
+        }
+        assertEquals(List.of(300L, 315L, 315L, 330L, 360L), large, "nothing for the first and the third level: these are about Mysterious Fragments");
+        assertEquals(List.of(15L, 15L, 15L, 16L, 18L), small);
     }
 
     // ------------------------------------------------------------------ Museum Resources
@@ -853,8 +998,8 @@ class MuseumTest {
         for (int stars = 1; stars <= odds.size(); stars++) {
             back += odds.get(stars - 1) * MUSEUM.price(v, crafted(v, "armor", HOME, stars)).get("fragments");
         }
-        long one = MUSEUM.craftPrice(v, 1);
-        assertTrue(one < DEF.craft && back > 100L * DEF.sellFragments, "something is learned");
+        long one = MUSEUM.craftPrice(v, 1, T0);
+        assertTrue(one < DEF.craft && odds.get(0) < 90, "something is learned");
         assertTrue(back < 100 * one, "a hundred artifacts bring " + back + " Mysterious Fragments, each costs " + one);
 
         Village.Find f = crafted(v, "armor", HOME, 1, "strength:tower");

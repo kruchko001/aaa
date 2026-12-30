@@ -19,6 +19,8 @@ spring:
     # Whoever has waited for a lock must see what the one before has written. MySQL's own default would show the state from before the wait.
     hikari.transaction-isolation: TRANSACTION_READ_COMMITTED
   jackson.deserialization.fail-on-unknown-properties: false
+  # The app sends no forms. Spring would write theirs to the disk before anybody has asked who sends them.
+  servlet.multipart.enabled: false
 # Thousands of players wait for an answer at once. A thread of its own costs next to nothing for each of them.
 spring.threads.virtual.enabled: true
 server:
@@ -39,7 +41,7 @@ server:
 management.endpoints.web.exposure.include: health
 astra:
   # Oldest client protocol that may still write. Older ones are refused before they touch a save.
-  min-protocol: 17
+  min-protocol: 18
   # An order may not come from a step the battle cannot have reached yet. Only automated tests switch this off.
   pace-check: ${ASTRA_PACE_CHECK:true}
   sweep-ms: 15000

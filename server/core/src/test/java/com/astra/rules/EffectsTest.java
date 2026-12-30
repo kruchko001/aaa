@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.astra.content.Content;
+import com.astra.sim.Battle;
 import com.astra.sim.BattleRecord;
 import com.astra.sim.BattleResult;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -32,8 +33,17 @@ class EffectsTest {
     private static final long HOUR = 3_600_000L;
     private static final long DAY = 24 * HOUR;
     /** Bonuses for whole battles are paid out by the server, which has tests of its own for them; the reports of spies are written there too. */
-    private static final Set<String> ON_THE_SERVER = Set.of("bounty", "bounty:oil", "domination", "domination:gold", "domination:oil", "goods:battle", "won:fragments", "warReward",
+    private static final Set<String> ON_THE_SERVER = Set.of("bounty:food", "bounty:gold", "bounty:oil", "domination", "domination:food", "domination:gold", "domination:oil", "goods:battle", "won:fragments", "warWon:platinum",
             "warReward:food", "warReward:gold", "warReward:oil", "rubies", "loot", "loot:food", "loot:gold", "loot:oil", "allianceXp:first", "allianceXp:forty", "allianceXp:sixty", "allianceXp:win", "spy:research", "spy:support", "spy:museum");
+    /** Effects that are easily taken for others, with the one value of a battle that each of them changes. */
+    private static final Map<String, String> ONLY = Map.ofEntries(Map.entry("wave:apc", "apc.wave"), Map.entry("wave:transport", "transport.wave"), Map.entry("war:wave:transport", "transport.wave"),
+            Map.entry("wave:garrison", "garrison.guardWave"), Map.entry("waves:apc", "apc.waveEvery"), Map.entry("waves:recon", "recon.waveEvery"), Map.entry("waves:transport", "transport.waveEvery"),
+            Map.entry("sooner:apc", "apc.waveEvery"), Map.entry("sooner:recon", "recon.waveEvery"), Map.entry("sooner:transport", "transport.waveEvery"), Map.entry("farther:apc", "apc.range"),
+            Map.entry("cargo:apc", "apc.waveMost"), Map.entry("brings:supportheli", "supportheli.brings"), Map.entry("drops:supportheli", "supportheli.drops"), Map.entry("bonus:armoredcar", "armoredcar.against"), Map.entry("overwalls:armoredcar", "armoredcar.sighted"),
+            Map.entry("foe:coverground:airdefense", "airdefense.coverGround"), Map.entry("foe:coverground:decoytrap", "decoytrap.coverGround"), Map.entry("drone:again", "drone 0.pause"),
+            Map.entry("lasts:protect", "tactic protect.lasts"), Map.entry("wider:batteringram", ".chargeReach"), Map.entry("rally:seconds", "rallyPause"), Map.entry("rally:seconds:1", "led 1.rallyPause"),
+            Map.entry("rally:seconds:2", "led 2.rallyPause"), Map.entry("rally:seconds:3", "led 3.rallyPause"), Map.entry("fardamage:tower", "tower.farDamage"),
+            Map.entry("mends:missilesilo", "missilesilo.mends"), Map.entry("first:stables", "stables.guardFirst"), Map.entry("first:garrison", "garrison.guardFirst"), Map.entry("wait:missile", "tactic missile.waits"));
     /** It happens once, when somebody has learned it: see GrowthTest. */
     private static final String JOINS = "joins:";
     /** The content of its own, because the test changes who teaches what. */
@@ -49,6 +59,11 @@ class EffectsTest {
 
         Probe() {
             content.growth.kinds.forEach(k -> k.taught = List.of());
+            Content.GainDef second = new Content.GainDef(); // training costs something only for whoever rides beside another general
+            second.kind = "most:generals";
+            second.tenths = 10;
+            second.subject = content.growth.subjects.get(0).id;
+            content.kind(second.kind).taught = List.of(second);
             Set<String> seen = new TreeSet<>();
             for (Content.SubjectDef s : content.growth.subjects) { // one of each kind of lesson
                 if (seen.add(s.school + s.field + s.pays)) {
@@ -56,6 +71,7 @@ class EffectsTest {
                 }
             }
             town = VillageRulesTest.living(LAST);
+            town.laws.keySet().stream().filter(l -> l.startsWith("l-help")).toList().forEach(l -> town.laws.put(l, 5)); // no law allows more than its highest level
             town.learned.put(content.growth.subjects.get(0).id, 1);
             town.finds.clear();
             town.finds.add(MuseumTest.crafted(town, "armor", "home", 3, "strength:tower", "strength:tower", "guns:tower", "guard:hp:all", "guard:hp:all"));
@@ -80,7 +96,7 @@ class EffectsTest {
                     town.unitLevels.put(u.id, u.levels.size());
                 }
             }
-            content.tactics.forEach(t -> town.stock.put(t.id, 1));
+            content.tactics.stream().filter(t -> !content.lent(t.id)).forEach(t -> town.stock.put(t.id, 1));
             town.fuelled = true;
             town.leader = "suntzu";
             town.detachments.clear();
@@ -96,7 +112,7 @@ class EffectsTest {
                 int place = 0;
                 for (Content.MunitionDef m : content.manufactory.munitions.reversed()) {
                     if (place < Manufactory.PLACES && m.fits.contains(w.id)) {
-                        ManufactoryTest.carry(town, m.id, 1, w.id, place++);
+                        ManufactoryTest.carry(town, m.id, place == 0 && !w.role.equals("house") ? 10 : 1, w.id, place++); // in level 10 those of a house are loyal already
                     }
                 }
             }
@@ -129,7 +145,26 @@ class EffectsTest {
                     }
                 }
             }
+            int road = rules.land.network(roads).roads.iterator().next();
+            for (Content.BuildingDef d : content.buildings) {
+                if (!d.beside.isEmpty()) {
+                    Village.Building store = roads.buildings.stream().filter(b -> b.type.equals(d.beside)).findFirst().orElseThrow();
+                    leftOf(store.x, store.y, d);
+                    leftOf(road % content.rules.gridSize, road / content.rules.gridSize, d);
+                }
+            }
             plain = look();
+        }
+
+        /** One more building, right beside whatever begins there. */
+        private void leftOf(int x, int y, Content.BuildingDef d) {
+            Village.Building b = new Village.Building();
+            b.id = roads.nextId++;
+            b.type = d.id;
+            b.level = 1;
+            b.x = x - d.size;
+            b.y = y;
+            roads.buildings.add(0, b);
         }
 
         private Village copy(Village v) {
@@ -231,9 +266,9 @@ class EffectsTest {
                 note.accept("help " + help, rules.laws.helpLevel(v, help));
             }
             note.accept("training a general", rules.growth.trainingPrice(v, "suntzu"));
+            note.accept("fuel for the drone", rules.growth.trainingPrice(v, Command.DRONES));
             note.accept("retrain", rules.haste.replacePrice(v, new TreeMap<>(Map.of("soldier", 2))));
-            Village tired = copy(v);
-            note.accept("next treaty", after(tired, T0, act("treaty", "", 0, 0, 0, 1), t -> t.treatyAt));
+            note.accept("next treaty of the Eiffel Tower", rules.wonders.treatyWait(v, content.building("eiffeltower")));
             note.accept("vault interest", rules.depot.interest(v));
             note.accept("goods room", rules.depot.goodsRoom(v));
 
@@ -250,15 +285,35 @@ class EffectsTest {
             }
             note.accept("free minutes", rules.haste.freeMs(v, Haste.BUILDING));
             content.land.groups.forEach(g -> note.accept("most " + g.id, rules.land.most(v, g)));
+            for (Village.Building b : v.buildings) {
+                if (content.thing(b.type) != null) {
+                    note.accept("ripe " + b.type, rules.land.ripeAt(v, b));
+                } else if (content.building(b.type).group > 0) {
+                    note.accept("gift of " + b.type, rules.wonders.wait(v, content.building(b.type)));
+                    note.accept("another wonder instead of " + b.type, rules.wonders.replacePrice(v, b));
+                }
+            }
+            Village.Building factory = new Village.Building();
+            factory.type = Command.DRONES;
+            factory.level = 1;
+            factory.since = Wonders.NO_CHEST;
+            note.accept("chest of the Drone Factory", rules.wonders.stands(v, factory));
             note.accept("what comes to the land", wild(false));
             note.accept("what is behind trees", wild(true));
             note.accept("toll rate", rules.land.tollRate(roads, rules.land.network(roads), roads.paved));
+            for (Village.Building b : roads.buildings) {
+                Content.BuildingDef d = content.building(b.type);
+                if (!d.beside.isEmpty()) {
+                    note.accept("in its place " + d.id + " " + b.id, content.thing(d.id) == null ? rules.rate(roads, d.at(b.level), b) : rules.land.brings(roads, content.thing(d.id), 1, false, b));
+                }
+            }
 
             // blessings, expeditions, the day
             for (Content.ItemDef i : content.items) {
                 for (Content.TraitDef t : i.gives) {
                     note.accept("blessing " + i.id + " " + t.kind, rules.goods.given(v, i, t.kind));
                 }
+                note.accept("may ask for " + i.id, rules.depot.known(v, i));
                 if (i.works > 0) {
                     note.accept("blessing time " + i.id, rules.goods.lasts(v, i));
                 }
@@ -294,12 +349,17 @@ class EffectsTest {
                 went.coreFelled = percent == 10;
                 note.accept("peace after " + percent + " percent", raids.peaceMs(v, went) / HOUR);
             }
+            Village caught = copy(v);
+            Battle battle = new Battle(records.build(caught, RecordBuilder.layoutOf(caught), "", Map.of(), 5));
+            battle.structures.forEach(s -> s.sprung = s.stat.kind.equals("trap"));
+            raids.defended(caught, battle, T0);
+            note.accept("traps that somebody has to set again", caught.buildings.stream().filter(b -> b.sprung).count());
             Village hurt = copy(v);
             raids.wound(hurt, "alexander", 0, raids.restAfterAttack("alexander"), T0);
             note.accept("rest of a general", hurt.generals.get("alexander").restUntil - T0);
             note.accept("brought back after a raid", rules.growth.sum(v, "refund", false));
             note.accept("museum storage", rules.museum.storage(v));
-            note.accept("museum craft price", rules.museum.craftPrice(v, 5));
+            note.accept("museum craft price", rules.museum.craftPrice(v, 1, T0) + " " + rules.museum.craftPrice(v, content.museum.many, T0));
             note.accept("museum star odds", rules.museum.starOdds(v));
             content.museum.unlocks.forEach(u -> {
                 note.accept("museum unlock price " + u.seconds, rules.museum.unlockPrice(v, u));
@@ -352,6 +412,8 @@ class EffectsTest {
                 note(all, day + " attack", records.build(v, layout(), "", Map.of("gold", 1_000L), 5, out));
                 RecordBuilder.Edge in = (war ? RecordBuilder.Edge.of(content, 0, 0) : new RecordBuilder.Edge()).with(rules.growth.shieldOf(v, war));
                 in.hosts = war ? records.hosts(v, 1, List.of(), Map.of()) : records.homeHosts(v);
+                in.shield.roads = 1_000;
+                in.shield.add("sends:castle", 10); // so that a Sword Saint is there as well
                 Village enemy = copy(v);
                 enemy.learned.clear();
                 note(all, day + " defence", records.build(enemy, layout(), "greece", Map.of("gold", 1_000L), 5, in));
@@ -359,13 +421,14 @@ class EffectsTest {
             return all;
         }
 
-        /** One of everything, at its highest level. */
+        /** One of everything, at its highest level, and all of it on a road. */
         private List<Content.PlacedDef> layout() {
             List<Content.PlacedDef> all = new ArrayList<>();
             for (Content.BuildingDef d : content.buildings) {
                 Content.PlacedDef p = new Content.PlacedDef();
                 p.type = d.id;
                 p.level = d.levels.size();
+                p.linked = true;
                 p.x = all.size() % content.rules.gridSize;
                 p.y = all.size() / content.rules.gridSize;
                 all.add(p);
@@ -380,6 +443,7 @@ class EffectsTest {
             TreeMap<String, Long> found = new TreeMap<>();
             for (String nation : content.depot.national.keySet()) {
                 for (int i = 0; i < 200; i++) {
+                    content.currencies.stream().filter(c -> c.good).forEach(c -> v.resources.remove(c.id)); // what there is no room for is lost
                     rules.goods.won(v, 1 + i % 5, nation, 0, 0, found);
                 }
             }
@@ -447,6 +511,9 @@ class EffectsTest {
                     all.put(battle + ": " + e.getKey(), e.getValue().toString());
                 }
             });
+            for (int i = 0; i < r.rallyPauses.length; i++) {
+                all.put(battle + ": led " + (i + 1) + ".rallyPause", "" + r.rallyPauses[i]);
+            }
             for (int i = 0; i < r.army.size(); i++) {
                 BattleRecord.ArmySlot slot = r.army.get(i);
                 String name = battle + ": " + (slot.guest ? "ally " : slot.detachment > 0 ? "led " + slot.detachment + " " : "") + r.unitStats.get(slot.stat).type;
@@ -476,6 +543,7 @@ class EffectsTest {
                     all.put(guard + " count", g.count + " " + g.reach + " " + g.first + " " + g.every);
                     unit(all, guard, r, g.stat);
                 }
+                s.avengers.forEach(g -> unit(all, name + " avenger " + r.unitStats.get(g.stat).type, r, g.stat));
             }
             for (BattleRecord.DroneStat d : r.drones) {
                 JSON.valueToTree(d).fields().forEachRemaining(e -> all.put(battle + ": drone " + d.side + "." + e.getKey(), e.getValue().toString()));
@@ -503,9 +571,10 @@ class EffectsTest {
             gain.kind = k.id;
             gain.tenths = 400;
             gain.subject = content.growth.subjects.get(0).id;
+            List<Content.GainDef> before = content.kind(k.id).taught;
             content.kind(k.id).taught = List.of(gain);
             TreeMap<String, String> now = look();
-            content.kind(k.id).taught = List.of();
+            content.kind(k.id).taught = before;
             if (now.equals(plain)) { // what only a law can give
                 Content.LawDef law = content.law("l-economic");
                 List<Content.RisingDef> usual = law.gives;
@@ -544,9 +613,12 @@ class EffectsTest {
             kinds.forEach(k -> System.out.println("KIND " + k.id + " | " + k.name + " | " + k.of + " | " + all.get(k.id).size() + " | "
                     + all.get(k.id).entrySet().stream().map(e -> e.getKey() + " " + e.getValue()).collect(Collectors.joining(" ; "))));
         }
+        ONLY.forEach((kind, value) -> all.get(kind).keySet().forEach(name -> assertTrue(name.endsWith(value), kind + " changes " + name)));
         Set<String> idle = new TreeSet<>(ON_THE_SERVER);
         idle.add("gunners:castle"); // only with those who come out of the Castle: see AccompaniedTest
         idle.add("damage:recon"); // a munition says so of everybody it fits, but a Recon never shoots
+        idle.addAll(List.of("parliament:cannon", "parliament:guards")); // the town has them already: see SystemsTest
+        idle.add("connected:toll"); // it counts only from the wonder that has to lie on the road: see LandTest
         for (Content.KindDef k : kinds) {
             if (k.id.startsWith(JOINS)) {
                 idle.add(k.id);

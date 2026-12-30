@@ -97,7 +97,7 @@ namespace Astra.Game
                 if (u == null) Join(Content.Tactic(g.Key).facility, Loot.Tactic(Content.Tactic(g.Key)), "x" + g.Sum(l => l.count));
                 else if (u.trainable) Join(u.facility, Nations.UnitPicture(v.nation, u.id, v.UnitLevel(u.id)), "x" + g.Sum(l => l.count));
             }
-            foreach (Village.Guest g in v.guests) Join("guests", Icons.Of("unit/" + g.unit, g.level), "x" + g.count);
+            foreach (Village.Guest g in v.guests) Join("guests", Nations.UnitPicture(g.nation, g.unit, g.level), "x" + g.count);
 
             foreach (string hall in new[] { "barracks", "factory", "airstrip", "waracademy", Goods.STRONGHOLD, "mercenarycamp" })
                 if (rules.Capacity(v, hall) > 0) Party(column, hall, rules.UsedCapacity(v, hall) + " / " + rules.Capacity(v, hall), halls.GetValueOrDefault(hall), "prepare.nobody", () => app.TownWindows.Army(hall));
@@ -112,12 +112,11 @@ namespace Astra.Game
             long left = app.Client.ShieldUntil - app.Client.Now;
             if (left > 0) TownWindows.Note(column, Texts.Get("prepare.peace"), Kit.Bad, 30);
             if (v.broken > 0) TownWindows.Note(column, Texts.Get("prepare.broken", v.broken), Kit.Gold, 30);
-            long fee = Content.rules.searchCost[rules.Era(v) - 1];
             RectTransform foot = app.Windows.Foot();
             app.Detachments.Way(foot, Prepare);
-            Key go = app.TownWindows.Buy(foot, Texts.Get("prepare.find"), new Bag { ["gold"] = fee }, app.Search, 320, 66, 0, true);
+            Key go = app.TownWindows.Buy(foot, Texts.Get("prepare.find"), app.Fee, app.Search, 320, 66, 0, true);
             go.Skin = Kit.Warn;
-            go.interactable = (army.Count > 0 || v.guests.Count > 0) && v.Amount("gold") >= fee;
+            go.interactable = army.Count > 0 || v.guests.Count > 0;
         });
 
         /// <summary>One line of the army: its hall, how much of it there is, who it is, and the way to more.</summary>
@@ -164,7 +163,7 @@ namespace Astra.Game
             VillageRules rules = app.Client.Rules;
             Village v = app.Client.Shown;
             int stars = v.victoryStars, asks = rules.daily.VictoryStars(v), medals = stars > 0 ? v.victoryMedals : app.Client.Rating;
-            if (stars >= asks) app.Bring(new PlayerAction { type = "victoryChest" });
+            if (stars >= asks) app.Mind(new[] { rules.daily.Victory(v) }, () => app.Bring(new PlayerAction { type = "victoryChest" }));
             else app.Windows.Open(Texts.Get("victory"), column =>
             {
                 RectTransform row = TownWindows.Shelf(column, Icons.Of("sign/chest"), 104);
@@ -178,7 +177,7 @@ namespace Astra.Game
                 {
                     RectTransform line = Kit.Plate(column, 48, 10, t.brings == now ? Kit.Plain : Kit.Shelf);
                     Kit.Size(Kit.Label(line, Texts.Get("victory.from", Texts.Number(t.from)), 17, TextAnchor.MiddleLeft, t.brings == now ? Kit.Gold : Kit.Ink), 200, 40);
-                    Loot.Row(Kit.Size(Kit.Row(line, 0), -1, 40, 1), Content, Loot.Of(rules, t.brings, rules.Era(v)), 32);
+                    Loot.Row(Kit.Size(Kit.Row(line, 0), -1, 40, 1), Content, Loot.Of(rules, t.brings, rules.Era(v)), 32, null, 560);
                 }
             });
         }
@@ -197,8 +196,6 @@ namespace Astra.Game
         // ---------------------------------------------------------------- ranking
 
         private const string Players = "ranking.towns", ByMedals = "ranking.alliances", ByGlory = "ranking.glory";
-        /// <summary>The server counts no further than this.</summary>
-        private const int Furthest = 10_000;
 
         /// <summary>Players by their Medals, alliances by those of their members, and alliances by the Glory they have won in World Wars.</summary>
         public void Ranking(string tab = Players) => app.Run(async () =>
@@ -218,7 +215,7 @@ namespace Astra.Game
                 }
                 Rank me = all.me;
                 TownWindows.Note(column, Texts.Get(me.place == 0 ? "ranking.none" : "ranking.visit"), null, 24);
-                if (me.place > all.best.Count) Town(column, me, me.place > Furthest ? Texts.Number(Furthest) + "+" : Texts.Number(me.place), true);
+                if (me.place > all.best.Count) Town(column, me, Texts.Place(me.place), true);
                 foreach (Rank r in all.best)
                 {
                     bool mine = r.account == me.account;
@@ -244,7 +241,7 @@ namespace Astra.Game
             Kit.Size(Kit.Label(row, name, 20, TextAnchor.MiddleLeft, mine ? Kit.Gold : Kit.Ink), -1, 36, 1);
             Kit.Size(Kit.Label(row, what, 17, TextAnchor.MiddleLeft, Kit.Dim), width, 36);
             Kit.Size(Kit.Picture(row, badge), 36, 36);
-            Kit.Size(Kit.Label(row, step, 17, TextAnchor.MiddleLeft, Kit.Dim), 120, 36);
+            Kit.Size(Kit.OneLine(Kit.Label(row, step, 17, TextAnchor.MiddleLeft, Kit.Dim)), 170, 36);
             Kit.Size(Kit.Label(row, Texts.Number(points), 20, TextAnchor.MiddleRight), 90, 36);
             return row;
         }

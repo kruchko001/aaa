@@ -10,12 +10,17 @@ namespace Astra.Game
     internal sealed class Sound : MonoBehaviour
     {
         private const string MusicKey = "astra.music", SoundKey = "astra.sound", OldKey = "astra.muted";
-        private const float MusicVolume = 0.35f;
-        /// <summary>Seconds in which one piece goes and the next one comes.</summary>
-        private const float Going = 0.7f, Coming = 1.1f;
+        /// <summary>How loud a sound is at its loudest. The music is measured by the same.</summary>
+        private const float Full = 0.6f;
+        /// <summary>For each piece of music how loud it is, and the seconds in which it comes and goes.</summary>
+        private static readonly Dictionary<string, (float loud, float comes, float goes)> Pieces = new()
+        {
+            ["music-home"] = (0.75f * Full, 5.5f, 1.5f), ["music-guide"] = (0.75f * Full, 5.5f, 1.5f), ["music-before"] = (0.7f * Full, 1.5f, 1.5f), ["music-battle"] = (0.7f * Full, 0, 0.5f),
+            ["music-win"] = (0.7f * Full, 0, 0.5f), ["music-lose"] = (0.7f * Full, 0.1f, 1.5f), ["music-commander"] = (0.7f * Full, 1.5f, 1.5f), ["jingle"] = (0.7f * Full, 0, 0.5f),
+        };
         /// <summary>At most so many of one role at a time, and never two within this many seconds: forty bows are not forty times as loud.</summary>
         private const int Alike = 3;
-        private const float Apart = 0.06f;
+        private const float Apart = 0.05f;
 
         /// <summary>One loudspeaker, and what it says just now.</summary>
         private sealed class Voice
@@ -80,7 +85,7 @@ namespace Astra.Game
         public static Sound Make()
         {
             Sound s = new GameObject("Sound").AddComponent<Sound>();
-            s.voices = new Voice[Device.Weak ? 8 : 16];
+            s.voices = new Voice[Device.Weak ? 10 : 30];
             for (int i = 0; i < s.voices.Length; i++) s.voices[i] = new Voice { source = s.gameObject.AddComponent<AudioSource>() };
             s.music = s.gameObject.AddComponent<AudioSource>();
             s.noise = s.gameObject.AddComponent<AudioSource>();
@@ -115,7 +120,7 @@ namespace Astra.Game
 
         public bool Has(string role) => parts.ContainsKey(role);
 
-        public void Play(string role, float volume = 0.6f)
+        public void Play(string role, float volume = Full)
         {
             if (!soundOn || !parts.TryGetValue(role, out Part part)) return;
             float now = Time.unscaledTime;
@@ -177,24 +182,25 @@ namespace Astra.Game
         private void Update()
         {
             if (!musicOn || wanted.Length == 0) return;
-            float dt = Time.unscaledDeltaTime * MusicVolume;
+            float dt = Time.unscaledDeltaTime;
             bool hush = Time.unscaledTime < hushed;
+            (float loud, float comes, float goes) = playing.Length == 0 ? default : Pieces[playing];
             if (playing == wanted)
             {
-                float loud = hush ? 0 : MusicVolume;
-                if (music.volume != loud) music.volume = Mathf.MoveTowards(music.volume, loud, dt / (hush ? Going : Coming));
+                float to = hush ? 0 : loud;
+                if (music.volume != to) music.volume = Mathf.MoveTowards(music.volume, to, hush ? dt * loud / goes : comes == 0 ? loud : dt * loud / comes);
                 return;
             }
             if (music.isPlaying && music.volume > 0)
             {
-                music.volume -= dt / Going;
+                music.volume -= dt * loud / goes;
                 return;
             }
             if (hush) return;
             playing = wanted;
             music.clip = parts[playing].Clip(0);
             music.loop = playing is not ("music-win" or "music-lose" or "jingle");
-            music.volume = music.loop ? 0 : MusicVolume; // a fanfare begins at once
+            music.volume = Pieces[playing].comes == 0 ? Pieces[playing].loud : 0; // some begin at once
             music.Play();
         }
     }

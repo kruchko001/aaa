@@ -21,8 +21,9 @@ namespace Astra.Game
 
         private Content Content => app.Client.Content;
 
-        public void Open(Outcome o, string opponent, BattleRecord record, long battleId, string kind, bool cutOff = false, bool differs = false, bool late = false)
+        public void Open(Outcome o, string opponent, BattleRecord record, long battleId, string kind, bool cutOff = false, bool differs = false, bool late = false, bool whole = false)
         {
+            app.Told(battleId);
             BattleResult r = o.result;
             bool spared = kind is App.Strike or App.Friendly; // nobody gets lost in these
             brought = spared;
@@ -33,7 +34,7 @@ namespace Astra.Game
                 Upper(Field(all, 0, 206), o, opponent, kind);
                 Middle(Field(all, 212, 254), o, kind);
                 Troops(all, r, record, spared);
-                string says = cutOff ? "result.cutOff" : differs ? late ? "result.late" : "result.differs" : kind == App.Strike ? "result.strike" : kind == App.Friendly ? "result.friendly" : r.defencesDown ? "" : "result.hint";
+                string says = cutOff ? whole ? "result.whole" : "result.cutOff" : differs ? late ? "result.late" : "result.differs" : kind == App.Strike ? "result.strike" : kind == App.Friendly ? "result.friendly" : r.defencesDown ? "" : "result.hint";
                 if (says.Length > 0) Kit.Pin(Kit.OneLine(Kit.Over(all, Texts.Get(says), 17, TextAnchor.MiddleCenter)), 0.5f, 0, 0, 78, 900, 26);
                 RectTransform foot = Kit.Pin(Kit.Row(all, 18, TextAnchor.MiddleCenter), 0.5f, 0, 0, 8, 930, 68);
                 Key share = Kit.Size(Kit.Button(foot, Texts.Get("replay.share"), () => app.Reports.Share(battleId), Kit.Plain, null, 24), 280, 68);
@@ -68,7 +69,7 @@ namespace Astra.Game
             RectTransform left = Kit.Pin(Kit.Column(field, 0), 0, 1, Side, -10, 230, 150), right = Kit.Pin(Kit.Column(field, 2, TextAnchor.UpperRight), 1, 1, -Side, -10, 230, 170);
             Kit.Size(Kit.OneLine(Kit.Over(left, opponent, 20, TextAnchor.MiddleLeft)), 230, 28).fontStyle = FontStyle.Bold;
             Kit.Size(Kit.Over(left, Texts.Get("result.damage"), 17, TextAnchor.MiddleLeft, Kit.Dim), 230, 24).fontStyle = FontStyle.Italic;
-            Kit.Size(Kit.Over(left, r.percent + "%", 32, TextAnchor.MiddleLeft, Kit.Gold), 230, 40).fontStyle = FontStyle.Bold;
+            Kit.Size(Kit.Over(left, Texts.Percent(r.percent), 32, TextAnchor.MiddleLeft, Kit.Gold), 230, 40).fontStyle = FontStyle.Bold;
             void Number(string key, string n)
             {
                 RectTransform line = Kit.Size(Kit.Row(right, 8, TextAnchor.MiddleRight), 230, 30);
@@ -103,20 +104,23 @@ namespace Astra.Game
                 foreach ((string id, long n) in what)
                 {
                     none = false;
+                    bool lost = id.StartsWith(Goods.LOST);
                     RectTransform line = Kit.Size(Kit.Row(list, 6, side), 300, size + 4);
-                    Kit.Size(Kit.Whole(line, Loot.Picture(Content, id)), size, size);
-                    Text t = Kit.Over(line, sign + Texts.Number(n), Mathf.RoundToInt(size * 0.7f), TextAnchor.MiddleLeft, sign.Length > 0 ? Kit.Good : Kit.Ink);
+                    Kit.Size(Kit.Whole(line, Loot.Picture(Content, lost ? id.Substring(Goods.LOST.Length) : id)), size, size);
+                    Text t = Kit.Over(line, lost ? Texts.Get("result.full", Texts.Number(n)) : sign + Texts.Number(n), Mathf.RoundToInt(size * 0.7f), TextAnchor.MiddleLeft, lost ? Kit.Bad : sign.Length > 0 ? Kit.Good : Kit.Ink);
                     t.fontStyle = FontStyle.Bold;
                     t.horizontalOverflow = HorizontalWrapMode.Overflow;
                 }
                 if (none) Kit.Size(Kit.Over(list, Texts.Get("result.none"), 18, side), 300, 28);
             }
             bool Good(string id) => id == Loot.Goods || Content.Currency(id) is { good: true };
-            List<(string id, long n)> more = Loot.Of(Content, o.bonus).Concat(Loot.Of(Content, o.firstClear)).GroupBy(x => x.id).Select(g => (g.Key, g.Sum(x => x.n))).ToList(),
+            List<(string id, long n)> more = Loot.Of(Content, o.bonus).Where(x => !Good(x.id)).Concat(Loot.Of(Content, o.firstClear)).GroupBy(x => x.id).Select(g => (g.Key, g.Sum(x => x.n))).ToList(),
                 taken = Loot.Of(Content, o.banked).Concat(Loot.Of(Content, o.warLoot)).ToList();
             Some(List(0, "result.bonus"), more, "+", more.Count > 6 ? 24 : 30);
             Some(List(0.5f, "result.loot"), taken.Where(x => !Good(x.id)), "", 38);
-            Some(List(1, "result.goods"), taken.Where(x => Good(x.id)), "", 34);
+            IEnumerable<(string id, long n)> goods = taken.Concat(Loot.Of(Content, o.bonus)).Where(x => Good(x.id)).GroupBy(x => x.id).Select(g => (g.Key, g.Sum(x => x.n))),
+                full = (o.bonus ?? new Bag()).Where(e => e.Key.StartsWith(Goods.LOST)).Select(e => (e.Key, e.Value)); // there was no room for these
+            Some(List(1, "result.goods"), goods.Concat(full), "", 34);
         }
 
         /// <summary>Who came along and who is missing now. Troops of a Detachment and troops of the army are two entries, but one kind to the player.</summary>
@@ -140,18 +144,21 @@ namespace Astra.Game
                 Kit.Rim(t);
                 Kit.Suit(k, (spared ? Wide : Wide / 2) - 10, High * 0.6f); // in one line
             }
-            List<(Pic look, int n)> who = Enumerable.Range(0, record.army.Count).Select(i => (u: record.unitStats[record.army[i].stat], n: brought ? record.army[i].count : record.unitStats[record.army[i].stat].general ? r.leaders[i] == 0 ? 1 : 0 : record.army[i].count - r.returning[i]))
-                .Where(x => x.n > 0).GroupBy(x => Nations.UnitName(Content, record.attackerNation, x.u.type, x.u.level))
-                .Select(g => (Nations.UnitPicture(record.attackerNation, g.First().u.type, g.First().u.level), g.Sum(x => x.n))).ToList();
+            List<(Pic look, int n)> who = Enumerable.Range(0, record.army.Count).Select(i => (u: record.unitStats[record.army[i].stat], of: Nations.Worn(record, record.army[i]), n: brought ? record.army[i].count : record.unitStats[record.army[i].stat].general ? r.leaders[i] == 0 ? 1 : 0 : record.army[i].count - r.returning[i]))
+                .Where(x => x.n > 0).GroupBy(x => Nations.UnitName(Content, x.of, x.u.type, x.u.level))
+                .Select(g => (Nations.UnitPicture(g.First().of, g.First().u.type, g.First().u.level), g.Sum(x => x.n))).ToList();
             RectTransform row = Kit.Pin(Kit.Row(all, 4, TextAnchor.MiddleCenter), 0.5f, 1, 0, -524, 930, 92);
             if (who.Count == 0) Kit.Over(row, Texts.Get("result.none"), 18, TextAnchor.MiddleCenter);
             float wide = Mathf.Min(78, 930f / Mathf.Max(1, who.Count) - 4);
-            foreach ((Pic look, int n) in who)
-            {
-                RectTransform cell = Kit.Size(Kit.Box(row, "Troops"), wide, 92);
-                Kit.Fill(Kit.Whole(cell, look), 0, 16, 0, 0);
-                Kit.Fill(Kit.OneLine(Kit.Over(cell, n.ToString(), 21, TextAnchor.LowerCenter)).rectTransform, 0, 0, 0, 62).GetComponent<Text>().fontStyle = FontStyle.Bold;
-            }
+            foreach ((Pic look, int n) in who) Kind(row, look, n, wide);
+        }
+
+        /// <summary>So many of one kind.</summary>
+        internal static void Kind(Transform row, Pic look, int n, float wide)
+        {
+            RectTransform cell = Kit.Size(Kit.Box(row, "Troops"), wide, 92);
+            Kit.Fill(Kit.Whole(cell, look), 0, 16, 0, 0);
+            Kit.Fill(Kit.OneLine(Kit.Over(cell, n.ToString(), 21, TextAnchor.LowerCenter)).rectTransform, 0, 0, 0, 62).GetComponent<Text>().fontStyle = FontStyle.Bold;
         }
     }
 }

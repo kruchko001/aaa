@@ -9,10 +9,13 @@ namespace Astra.Game
     /// <summary>What a unit of some level has in a town, as the server's RecordBuilder works it out for a raid.</summary>
     internal sealed class Might
     {
-        public readonly int Hp, Damage, Period, Range, Speed, Splash;
+        public readonly int Hp, Damage, Period, Range, Speed, Splash, Volley, Aboard;
         private readonly int More;
+        public readonly string Aims;
         /// <summary>What a blow counts against whoever carries that mark, in percent.</summary>
         public readonly Tally Against;
+        /// <summary>What it has for buildings instead of its usual weapon, null for nothing: the damage of a shot, the time to the next one, and against whom it is meant.</summary>
+        private readonly (int damage, int period, Tally against)? Rockets;
 
         public Might(Content c, VillageRules rules, Village v, Content.UnitDef u, int level)
         {
@@ -21,23 +24,36 @@ namespace Astra.Game
             List<int> skilled = hall == 0 ? null : c.Building(u.facility).At(hall).skilled.GetValueOrDefault(u.id + ":" + v.nation) ?? c.Building(u.facility).At(hall).skilled.GetValueOrDefault(u.id);
             List<string> words = Growth.WordsFor(u);
             bool laden = Manufactory.Laden(v, u.id);
+            int best = Manufactory.Best(v, u.id);
             int All(string verb) => rules.growth.Total(v, verb, words, false);
-            int Laden(string what) => laden ? rules.growth.Tenths(v, "munition:troops:" + what, false) : 0;
-            Hp = (int)VillageRules.More(l.hp + (skilled?[0] ?? 0), All("hp:") + Laden("hp"));
-            Damage = (int)VillageRules.More(l.damage + (skilled?[1] ?? 0), 10 * rules.Bonus(v.nation, "damage") + All("damage:") + (u.heals ? rules.growth.Tenths(v, "healing", false) : 0) + Laden("damage"));
-            Period = (own != null ? own.periodMs : u.PeriodAt(level)) * 1000 / (1000 + All("quick:") + Laden("quick"));
+            int Laden(string what) => (laden && !(what == "quick" && u.facility == "airstrip") ? rules.growth.Tenths(v, "munition:troops:" + what, false) : 0) + best * rules.growth.Tenths(v, "best:troops:" + what, false);
+            Hp = (int)VillageRules.More(l.hp, All("hp:") + Laden("hp")) + (skilled?[0] ?? 0);
+            int Blow(int damage) => (int)VillageRules.More(damage + (skilled?[1] ?? 0), 10 * rules.Bonus(v.nation, "damage") + All("damage:") + (u.heals ? rules.growth.Tenths(v, "healing", false) : 0) + Laden("damage"));
+            int Pause(int ms) => Math.Max(c.rules.tickMs, (int)VillageRules.More(ms, -All("quick:") - Laden("quick")));
+            Damage = Blow(l.damage);
+            Period = Pause(own != null ? own.periodMs : u.PeriodAt(level));
+            Rockets = l.rockets == null ? null : (Blow(l.rockets.damage), Pause(l.rockets.periodMs), l.rockets.against);
             Range = (int)VillageRules.More(own != null ? own.range : u.RangeAt(level), All("reach:")) + 100 * All("farther:");
-            Speed = (int)VillageRules.More(u.speed, rules.growth.Tenths(v, "speed", false) + All("speed:"));
+            Speed = (int)VillageRules.More(u.SpeedAt(level), rules.growth.Tenths(v, "speed", false) + All("speed:"));
             Splash = (int)VillageRules.More(u.splash, All("splash:")) + 100 * All("wider:");
+            Volley = u.volley == 0 ? 0 : u.volley + All("volley:") / 10;
+            Aboard = u.brings + All("brings:") / 10;
             More = All("bonus:");
+            Aims = u.AimsAt(level);
             Against = own?.against ?? u.AgainstAt(level);
         }
 
-        /// <summary>What a blow counts against this mark: whatever adds to it adds to what is more than usual, or to the only mark there is.</summary>
-        public int Versus(string mark) => !Against.TryGetValue(mark, out int n) ? 100 : n > 100 || Against.Count == 1 ? n + 10 * More : n;
+        /// <summary>Against whom its blows count for more, and by how many percent of the usual.</summary>
+        public IEnumerable<KeyValuePair<string, int>> Better => (Rockets == null ? Against : Against.Concat(Rockets.Value.against)).Where(a => a.Value > 100);
 
-        /// <summary>Damage or healing in one second, in percent of the usual where there is a bonus.</summary>
-        public long Rate(int percent = 100) => Damage * 10L * percent / Period;
+        /// <summary>What a blow counts against this mark: whatever adds to it adds to what is more than usual, or to the only mark there is.</summary>
+        private int Versus(Tally against, string mark) => !against.TryGetValue(mark, out int n) ? 100 : n > 100 || against.Count == 1 ? n + 10 * More : n;
+
+        /// <summary>Damage or healing in one second.</summary>
+        public long Rate() => Damage * 1000L / Period;
+
+        /// <summary>The same against whoever carries this mark, with the weapon that is meant for them.</summary>
+        public long Rate(string mark) => Rockets is { } r && r.against.ContainsKey(mark) ? r.damage * 10L * Versus(r.against, mark) / r.period : Damage * 10L * Versus(Against, mark) / Period;
     }
 
     /// <summary>
@@ -71,8 +87,9 @@ namespace Astra.Game
         {
             Content.UnitDef u = Content.Unit(unit);
             int level = Village.UnitLevel(unit);
-            app.Windows.Name(app.TownWindows.NameOf(unit) + "   " + Texts.Get("level.of", level, u.levels.Count));
-            TownWindows.Sheet(column, Nations.UnitPicture(Village.nation, unit, level), Nations.UnitInfo(Content, Village.nation, unit), Facts(u, level), false);
+            bool had = Rules.TroopLevel(Village, u) > 0; // before their first level has been studied they are shown as they will be with it
+            app.Windows.Name(app.TownWindows.NameOf(unit) + (had ? "   " + Texts.Get("level.of", level, u.levels.Count) : ""));
+            TownWindows.Sheet(column, Nations.UnitPicture(Village.nation, unit, level), Nations.UnitInfo(Content, Village.nation, unit), Facts(u, level, had), false);
             app.Foundry.Carries(column, unit);
             TownWindows.Heading(column, Texts.Get("spy.full"));
             bool Concerns(string kind) => About(u, kind);
@@ -81,21 +98,27 @@ namespace Astra.Game
             if (better) app.TownWindows.Better(u);
         });
 
-        private IEnumerable<(string, string, string, string)> Facts(Content.UnitDef u, int level)
+        private IEnumerable<(string, string, string, string)> Facts(Content.UnitDef u, int level, bool had)
         {
-            Might now = new(Content, Rules, Village, u, level), next = level < u.levels.Count ? new Might(Content, Rules, Village, u, level + 1) : null;
+            Might now = new(Content, Rules, Village, u, level), next = had && level < u.levels.Count ? new Might(Content, Rules, Village, u, level + 1) : null;
             (string, string, string, string) Fact(string sign, string name, Func<Might, string> of) => (sign, name, of(now), next == null ? null : of(next));
             yield return Fact("fact-health", Texts.Get("fact.hp"), m => Texts.Number(m.Hp));
-            yield return Fact(u.heals ? "fact-healing" : "fact-damage", Texts.Get(u.heals ? "troop.healing" : "troop.dps"), m => Texts.Number(m.Rate()));
+            if (now.Volley > 0)
+            {
+                yield return Fact("fact-damage", Texts.Get("troop.rocket"), m => Texts.Number(m.Damage));
+                yield return ("fact-damage", Texts.Get("troop.volley"), Texts.Number(now.Volley), null);
+            }
+            else yield return Fact(u.heals ? "fact-healing" : "fact-damage", Texts.Get(u.heals ? "troop.healing" : "troop.dps"), m => Texts.Number(m.Rate()));
             // several marks can stand for the same sort of thing: the one that counts most
-            foreach (IGrouping<string, string> sort in now.Against.Where(a => a.Value > 100).OrderByDescending(a => a.Value).Select(a => a.Key).GroupBy(k => Texts.Get("troop.mark." + k)).Take(Sorts))
-                yield return Fact("fact-damage", Texts.Get("troop.against", sort.Key), m => Texts.Number(m.Rate(m.Versus(sort.First()))));
+            foreach (IGrouping<string, string> sort in now.Better.OrderByDescending(a => a.Value).Select(a => a.Key).GroupBy(k => Texts.Get("troop.mark." + k)).Take(Sorts))
+                yield return Fact("fact-damage", Texts.Get("troop.against", sort.Key), m => Texts.Number(m.Rate(sort.First())));
             yield return ("fact-target", Texts.Get("troop.target"), Texts.Get("troop.target." + (u.prefer.Length > 0 ? u.prefer : Whoever)), null);
-            if (!u.heals) yield return ("fact-target", Texts.Get("fact.aims"), Texts.Get("fact.aims." + u.aims), null);
+            if (!u.heals) yield return Fact("fact-target", Texts.Get("fact.aims"), m => Texts.Get("fact.aims." + m.Aims));
             yield return ("fact-range", Texts.Get("fact.range"), Texts.Tenths(now.Range), null);
             if (now.Splash > 0) yield return ("storm", Texts.Get("troop.blast"), Texts.Tenths(now.Splash), null);
             yield return ("fact-speed", Texts.Get("troop.speed"), Texts.Get("troop.perSecond", Texts.Tenths(now.Speed)), null);
             yield return ("fact-army", Texts.Get("fact.capacity"), Rules.SpaceOf(Village, u.id).ToString(), null);
+            if (now.Aboard > 0) yield return ("fact-army", Texts.Get("troop.aboard"), now.Aboard.ToString(), null);
             yield return ("fact-time", Texts.Get("troop.time"), Texts.Time(Rules.TrainMs(Village, u.id)), null);
             Bag price = Rules.TrainPrice(Village, u.id);
             yield return (Loot.Of(Content, price).First().id, Texts.Get("troop.cost"), Texts.Amounts(Content, price), null);

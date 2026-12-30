@@ -70,15 +70,23 @@ namespace Astra.Game
         /// <summary>How far the face sinks in, as a share of the height.</summary>
         private const float Sunk = 0.065f;
 
-        /// <summary>Held down, it begins to do its work again and again after this time, so many seconds apart.</summary>
-        private const float After = 0.45f, Every = 0.12f;
+        /// <summary>
+        /// Held down, it begins to do its work again and again after this time, and ever faster: with every second a sum grows by 1 and by three times
+        /// the square of the time it has been held, and each time the sum is this much it does its work once more, but never twice within one picture.
+        /// </summary>
+        private const float After = 0.45f, Ripe = 0.5f;
+        /// <summary>Each time it does so its face swells by this much, for so many seconds.</summary>
+        private const float Swells = 0.1f, SwellsFor = 0.1f;
 
         private Skin skin;
         private CanvasGroup faint;
-        private float next;
+        private float held, sum, swell;
         private bool repeated;
         private Text words;
         private Outline rim;
+
+        /// <summary>A small sign that takes touches from beside it as well: see Kit.Suit.</summary>
+        internal bool reaches;
 
         /// <summary>What lies on it belongs in here.</summary>
         public RectTransform Face { get; private set; }
@@ -118,15 +126,26 @@ namespace Astra.Game
 
         private void Update()
         {
+            float dt = Time.unscaledDeltaTime;
+            if (swell > 0)
+            {
+                swell = Mathf.Max(0, swell - dt);
+                Face.localScale = Vector3.one * (1 + Swells * Mathf.Sin(Mathf.PI * swell / SwellsFor));
+            }
             if (Repeats == null || !IsPressed() || !IsInteractable())
             {
-                next = 0;
+                held = sum = 0;
                 return;
             }
-            if (next == 0) (next, repeated) = (Time.unscaledTime + After, false);
-            if (Time.unscaledTime < next) return;
-            (next, repeated) = (Time.unscaledTime + Every, true);
-            if (Repeats()) onClick.Invoke();
+            if (held == 0) repeated = false;
+            held += dt;
+            if (held < After) return;
+            sum += (1 + 3 * held * held) * dt;
+            if (sum < Ripe) return;
+            sum = 0;
+            if (!Repeats()) return;
+            (repeated, swell) = (true, SwellsFor);
+            onClick.Invoke();
         }
 
         public override void OnPointerClick(PointerEventData e)

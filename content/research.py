@@ -38,8 +38,32 @@ def shipment(house, level):
     return row["gives"][0][SHIPS[house]], row["price"]
 
 
+def wages():
+    """What a goal of the day pays in every age, in food, gold and oil. The first two ages have none of these goals: their amounts are Astra's own, about as large a part of what their stores hold."""
+    goals = FIGURES["dailygoals"]["goals"].values()
+    pays = lambda age, what: max([g["rewards"][age] for g in goals if g["targets"][age] and g["pays"][age] == what], default=0)
+    return [dict(food=50, gold=50), dict(food=150, gold=150)] + [{what: pays(age, what) for what in ("food", "gold", "oil") if pays(age, what)} for age in range(2, 18)]
+
+
+AGELESS = dict(Shipment_Food02="Small Food", Shipment_Gold02="Small Gold", Shipment_TradeGood01="Trade Good", Shipment_TradeGood04="Large Trade Good", Shipment_TradeGood05="Huge Trade Good",
+               Shipment_CoalitionGood01="National Trade Good")
+
+
+def delivery(what):
+    """A shipment that somebody is given lies in the inventory: (its id, its name). Shipment_Cold_War_Small_Oil is ship-cold-war-small-oil, the Cold War Age Small Oil Shipment."""
+    if what in AGELESS:
+        words = age = AGELESS[what]
+    else:
+        *names, size, store = what.removeprefix("Shipment_").split("_")
+        words, age = " ".join([*names, size, store]), " ".join([*names, "Age", size, store])
+    return "ship-" + words.lower().replace(" ", "-"), age + " Shipment"
+
+
 # new land, piece by piece: gold and seconds, and how many pieces an age allows
 LAND = TABLES["land"]
+
+# Crowns for whoever reaches an age
+AGE_CROWNS = [0] + [50] * 5 + [100] * 2 + [150] * 2 + [300] * 4 + [400] * 2 + [500] * 2
 
 # a raid on another town: percent of the stores, and how much at most. Half of that share is taken from what waits in Farms, Caravans and Wells
 SEARCH = [50, 50, 100, 150, 200, 250, 300, 400, 750, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 4500]

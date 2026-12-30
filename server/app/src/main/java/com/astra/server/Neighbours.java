@@ -96,10 +96,10 @@ public class Neighbours {
     void share(long account, long alliance, String name, long battle, long now) {
         record Fought(boolean attacked, String attacker, String opponent, String host) {}
         Fought f = db.sql("""
-                SELECT b.attacker_id = ?, a.name, b.opponent, COALESCE(h.name, '') FROM battle b JOIN account a ON a.id = b.attacker_id
+                SELECT b.attacker_id = ?, a.name, CONCAT(IF(b.kind IN ('mission', 'barbarian'), ?, ''), b.opponent), COALESCE(h.name, '') FROM battle b JOIN account a ON a.id = b.attacker_id
                 LEFT JOIN account h ON h.id = COALESCE(b.defender_id, b.host_id)
                 WHERE b.id = ? AND b.state = 'settled' AND ? IN (b.attacker_id, b.defender_id, b.host_id) AND b.sim BETWEEN ? AND ?""")
-                .params(account, battle, account, BattleRecord.OLDEST, BattleRecord.SIM_VERSION)
+                .params(account, Wars.WILD, battle, account, BattleRecord.OLDEST, BattleRecord.SIM_VERSION)
                 .query((r, n) -> new Fought(r.getBoolean(1), r.getString(2), r.getString(3), r.getString(4))).optional()
                 .orElseThrow(() -> ApiException.conflict("NOTHING_THERE"));
         if (shared(account, battle)) {

@@ -6,18 +6,18 @@ import com.astra.content.Content.RewardDef;
 import com.astra.content.Content.SeasonDef;
 import java.time.Clock;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.stream.IntStream;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * The seasonal leaderboard: Triumph for battles won and lost, on both sides. One's own rank and that of the alliance give
  * bonuses for as long as they are held. A season is a fixed number of days counted from the calendar, so nobody has to begin
- * or end it. In its last days nothing counts any more and the final rewards can be claimed.
+ * or end it. In its last days nothing counts any more: the ranks are counted one last time, and then the final rewards can be claimed.
  */
 @Component
 public class Seasons {
@@ -25,14 +25,20 @@ public class Seasons {
     private static final int LISTED = 50;
     static final int OWN = 1;
     static final int ALLIANCE = 2;
+    /** So long after the last battle that counts everybody has written down what theirs has brought. */
+    private static final long BOOKED_MS = 5_000;
 
     private final JdbcClient db;
     private final SeasonDef def;
     private final Clock clock;
     private final Boards boards;
+    private final TransactionTemplate together;
+    /** The last season known to be ranked for good. */
+    private volatile int over = -1;
 
-    Seasons(JdbcClient db, Content content, Clock clock, Boards boards) {
+    Seasons(JdbcClient db, Content content, Clock clock, Boards boards, TransactionTemplate together) {
         this.boards = boards;
+        this.together = together;
         this.db = db;
         this.def = content.season;
         this.clock = clock;
@@ -55,23 +61,37 @@ public class Seasons {
         return now < rewards(number(now));
     }
 
+    /** Whether the ranks are final. Only then the rewards can be claimed, so that everybody gets them for the same ones. */
+    private boolean claiming(long now) {
+        int season = number(now);
+        if (!active(now) && over != season && db.sql("SELECT COUNT(*) FROM season_over WHERE season = ?").param(season).query(Integer.class).single() > 0) {
+            over = season;
+        }
+        return !active(now) && over == season;
+    }
+
     private long until(long now) {
-        return active(now) ? rewards(number(now)) : begins(number(now) + 1);
+        return claiming(now) ? begins(number(now) + 1) : rewards(number(now));
     }
 
     // ------------------------------------------------------------------ Triumph
 
     private record Change(long account, int triumph) {}
 
+    /** What a battle has changed for both sides. */
+    record Booked(int attacker, int defender) {}
+
+    static final Booked NOTHING = new Booked(0, 0);
+
     /** 0 if the other side is of a higher age, 1 if of the same, 2 if of a lower one. */
     private static int against(int mine, int theirs) {
         return theirs > mine ? 0 : theirs == mine ? 1 : 2;
     }
 
-    /** Books a battle between two players for both sides. Returns what it changed for the attacker. */
-    int fought(long attacker, int attackerEra, Long defender, int defenderEra, int stars, boolean war, long now) {
+    /** Books a battle between two players for both sides. */
+    Booked fought(long attacker, int attackerEra, Long defender, int defenderEra, int stars, boolean war, long now) {
         if (!active(now)) {
-            return 0;
+            return NOTHING;
         }
         int first = against(attackerEra, defenderEra);
         int second = against(defenderEra, attackerEra);
@@ -87,14 +107,16 @@ public class Seasons {
         changes.sort((a, b) -> Long.compare(a.account, b.account)); // always in the same order, so that two battles never wait for each other
         Map<Long, Integer> shares = new TreeMap<>();
         int mine = 0;
+        int theirs = 0;
         for (Change c : changes) {
             int got = book(c, shares, now);
             mine = c.account == attacker ? got : mine;
+            theirs = c.account == attacker ? theirs : got;
         }
         shares.forEach((alliance, n) -> db.sql("""
                 INSERT INTO season_alliance (season, alliance_id, triumph, reached_at) VALUES (?, ?, ?, ?)
                 ON DUPLICATE KEY UPDATE triumph = triumph + VALUES(triumph), reached_at = VALUES(reached_at), away = FALSE""").params(number(now), alliance, n, now).update());
-        return mine;
+        return new Booked(mine, theirs);
     }
 
     /** What is won counts for the alliance as well, if it is the one the season was begun with; what is lost does not. */
@@ -129,7 +151,7 @@ public class Seasons {
     }
 
     private void rank(String table, String who, String best, List<RankDef> ranks, int season) {
-        Map<Long, Integer> steps = new HashMap<>();
+        Map<Long, Integer> steps = new TreeMap<>(); // by rising id, as everybody else who takes several of these rows
         List<Long> order = db.sql(best).params(season, ranks.get(0).place).query(Long.class).list();
         for (int i = 0; i < order.size(); i++) {
             steps.put(order.get(i), step(ranks, i + 1));
@@ -145,21 +167,38 @@ public class Seasons {
         steps.forEach((id, step) -> db.sql("UPDATE " + table + " SET step = ? WHERE season = ? AND " + who + " = ?").params(step, season, id).update());
     }
 
-    /** Brings all ranks up to date. Called again and again; what has not changed is not written. */
+    /**
+     * Brings all ranks up to date. Called again and again; what has not changed is not written. Once no more battles count it does so one last time, however late, and
+     * then they stay: whoever joins or leaves an alliance now takes no reward from anybody.
+     */
     public boolean rankAll() {
-        int season = number(clock.millis());
+        long now = clock.millis();
+        int season = number(now);
+        if (active(now)) {
+            rank(season);
+        } else if (now >= rewards(season) + BOOKED_MS && !claiming(now)) {
+            together.executeWithoutResult(s -> { // of several servers the first one writes the row, and the others wait here until it is done
+                if (db.sql("INSERT IGNORE INTO season_over (season, at) VALUES (?, ?)").params(season, now).update() > 0) {
+                    rank(season);
+                }
+            });
+        }
+        return false;
+    }
+
+    private void rank(int season) {
         rank("season_player", "account_id", "SELECT account_id FROM season_player WHERE season = ? AND triumph > 0 ORDER BY triumph DESC, reached_at, account_id LIMIT ?",
                 def.ranks, season);
         rank("season_alliance", "alliance_id", """
                 SELECT s.alliance_id FROM season_alliance s JOIN alliance a ON a.id = s.alliance_id
                 WHERE s.season = ? AND s.triumph > 0 AND a.members >= %d ORDER BY s.triumph DESC, s.reached_at, s.alliance_id LIMIT ?""".formatted(def.members),
                 def.allianceRanks, season);
-        return false;
     }
 
     void tidy(long now) {
         db.sql("DELETE FROM season_player WHERE season < ? LIMIT 1000").param(number(now) - 1).update();
         db.sql("DELETE FROM season_alliance WHERE season < ? LIMIT 1000").param(number(now) - 1).update();
+        db.sql("DELETE FROM season_over WHERE season < ?").param(number(now) - 1).update();
     }
 
     // ------------------------------------------------------------------ rewards and looking
@@ -183,7 +222,7 @@ public class Seasons {
     /** What the ranks bring in the end, by the bit that marks it as claimed. Nothing before the last days. */
     private Map<Integer, RewardDef> ready(int season, Own own, long now) {
         Map<Integer, RewardDef> all = new TreeMap<>();
-        if (active(now)) {
+        if (!claiming(now)) {
             return all;
         }
         if (own.step > 0 && (own.claimed & OWN) == 0) {
@@ -206,12 +245,17 @@ public class Seasons {
         db.sql("UPDATE season_player SET claimed = claimed | ? WHERE season = ? AND account_id = ?").params(bits, number(now), account).update();
     }
 
+    /** From this age on a town takes part. A younger one that has fought in this season, when it still began earlier, keeps what it has until the season is over. */
+    boolean open(Own own, int era) {
+        return era >= def.era || own.reachedAt > 0;
+    }
+
     /** What the town has to know. */
     Api.SeasonSign sign(Own own, int era, long now) {
-        if (era < def.era) {
+        if (!open(own, era)) {
             return null;
         }
-        return new Api.SeasonSign(active(now) ? Live.ACTIVE : Live.CLAIM, until(now), own.triumph, own.step, ready(number(now), own, now).size());
+        return new Api.SeasonSign(claiming(now) ? Live.CLAIM : Live.ACTIVE, until(now), own.triumph, own.step, ready(number(now), own, now).size());
     }
 
     private record Line(String name, int points, long who) {}
@@ -235,10 +279,10 @@ public class Seasons {
                 WHERE p.season = ? AND p.triumph > 0 ORDER BY p.triumph DESC, p.reached_at, p.account_id LIMIT ?""", account, season, LISTED);
         List<Api.Placed> alliances = best("season alliances", """
                 SELECT a.name, s.triumph, a.id FROM season_alliance s JOIN alliance a ON a.id = s.alliance_id
-                WHERE s.season = ? AND s.triumph > 0 AND a.members >= ? ORDER BY s.triumph DESC, s.reached_at, s.alliance_id LIMIT ?""", home.id, season, def.members, LISTED);
+                WHERE s.season = ? AND s.triumph > 0 AND s.step > 0 ORDER BY s.triumph DESC, s.reached_at, s.alliance_id LIMIT ?""", home.id, season, LISTED);
         int together = db.sql("SELECT triumph FROM season_alliance WHERE season = ? AND alliance_id = ?").params(season, home.id).query(Integer.class).optional().orElse(0);
         boolean counts = home.id != 0 && (own.alliance == null || own.alliance == home.id);
-        return new Api.Season(season, active(now) ? Live.ACTIVE : Live.CLAIM, until(now), own.triumph, place, own.step, home.name, together,
+        return new Api.Season(season, claiming(now) ? Live.CLAIM : Live.ACTIVE, until(now), own.triumph, place, own.step, home.name, together,
                 allianceStep(season, home.id), own.given, counts, home.members, ready(season, own, now).size(), players, alliances);
     }
 }

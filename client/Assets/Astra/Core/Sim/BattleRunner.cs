@@ -13,6 +13,8 @@ namespace Astra.Sim
         private const int StepsPerFrame = 12;
         /// <summary>A missile is on its way for so many steps.</summary>
         public const int Flight = 7;
+        /// <summary>No order that the rules know: with it everybody comes whom allies have donated.</summary>
+        public const string GUESTS = "guests";
 
         public readonly Battle battle;
         /// <summary>Accepted orders so far: what the server will compute the battle from.</summary>
@@ -20,6 +22,8 @@ namespace Astra.Sim
         private readonly List<Order> recorded;
         /// <summary>What was sent and takes its time. The first ones may have arrived already.</summary>
         public readonly List<Order> sent = new();
+        /// <summary>The places of the army where donated troops stand. Those of a coalition are not among them: nobody has given them, so they bear no name.</summary>
+        public readonly List<int> guests = new();
         private readonly double stepSeconds;
         private double carry;
         private int nextRecorded, nextSent, nextAnnounced;
@@ -37,6 +41,8 @@ namespace Astra.Sim
             battle = new Battle(record) { watched = true };
             this.recorded = recorded;
             stepSeconds = record.tickMs / 1000.0;
+            for (int i = 0; i < record.army.Count; i++)
+                if (record.army[i].guest && !string.IsNullOrEmpty(record.army[i].from)) guests.Add(i);
         }
 
         public bool IsReplay => recorded != null;
@@ -47,10 +53,24 @@ namespace Astra.Sim
         public bool Give(string kind, int slot, int x, int y)
         {
             if (IsReplay) return false;
+            if (kind == GUESTS) return Welcome(x, y);
             Order o = new Order(battle.Tick(), kind, slot, x, y);
             if (!battle.Give(o)) return false;
             orders.Add(o);
             return true;
+        }
+
+        /// <summary>Donated troops come together, around one place. Each of them has an order of their own, as if they had been sent one by one, and whoever would stand too near to a building comes to that place itself.</summary>
+        private bool Welcome(int x, int y)
+        {
+            int come = 0;
+            foreach (int slot in guests)
+                for (; battle.armyLeft[slot] > 0; come++)
+                {
+                    double turn = come * 2.4, far = Math.Sqrt(come) * 350; // like the seeds in a sunflower
+                    if (!Give(Order.DEPLOY, slot, x + (int)(Math.Cos(turn) * far), y + (int)(Math.Sin(turn) * far)) && !Give(Order.DEPLOY, slot, x, y)) return come > 0;
+                }
+            return come > 0;
         }
 
         /// <summary>Sends something that arrives after its flight. Only then it is an order, so neither the rules nor the server know of the waiting. If the battle is over first, it was not used.</summary>

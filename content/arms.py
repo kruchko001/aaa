@@ -61,13 +61,14 @@ def tactics(ladder):
     boost = lambda word: lambda lv: percent(next(e["speedBonus"] for e in lv["effects"] if e.get("targetType") == word) - 1)
     tactic("assaultrally", "assaultrally", "rush", "Your troops in the circle run, and strike harder, for a few seconds. What rides, drives or flies gains less speed.", ladder,
            amounts=boost("rally_speed_high"), lows=boost("rally_speed_low"), others=lambda lv: percent(of(lv, "empower")["damageBonus"] - 1), lasts=lambda lv: round(of(lv, "empower")["amount"] * 1000))
-    # nobody pays for this one: whoever has a missile in the Silo has it in every battle
+    # nobody pays for this one: whoever has a missile in the Silo has it in every battle, but not in the first ten seconds
     launch = lambda lv: of(lv, "missile_launch")
     tactic("missile", "missile", "damage", "Your Missile Silo sends a rocket. It is ready again for the next battle.", ladder, name="Missile Launch", facility="missilesilo",
-           amounts=lambda lv: launch(lv)["amount"], others=lambda lv: launch(lv)["falloffAmount"], wide=round(launch(F["tactics"]["missile"]["levels"][0])["falloffRadius"] * 1000))
+           amounts=lambda lv: launch(lv)["amount"], others=lambda lv: launch(lv)["falloffAmount"], wide=round(launch(F["tactics"]["missile"]["levels"][0])["falloffRadius"] * 1000), waitMs=10000)
     troop_tactics()
     mercenaries()
     powers()
+    arts()
 
 
 def many(name):
@@ -102,7 +103,7 @@ def troop_tactics():
         who = many(people.BY[unit]["name"])
         info = f"Puts {counts[0]} to {max(counts)} {who} on the field, wherever you call them: the later your age, the more." if len(set(counts)) > 1 else \
             f"Puts {counts[0]} {who if counts[0] > 1 else people.BY[unit]['name']} on the field, wherever you call them."
-        I.append(dict(id=id, name=name, era=1, kind="troops", unit=unit, radius=2000, amounts=counts, pulses=1, everyMs=100, trainSeconds=0, facility="stronghold", space=1, costs=[], info=info, **more))
+        I.append(dict(id=id, name=name, era=1, kind="troops", unit=unit, radius=2000, amounts=counts, pulses=1, everyMs=100, trainSeconds=0, facility="stronghold", space=1, costs=[], info=info, donated=True, **more))
 
 
 def powers():
@@ -117,6 +118,17 @@ def powers():
           amounts=[army["terra_cotta_soldier"]], also="archer", alsoCount=army["terra_cotta_archer"])
     power("brandenburggate", "w-blitzkrieg", "Blitzkrieg", "For twelve seconds nobody comes out of the buildings in the circle.", kind="bar", radius=10000, amounts=[round(float(does["brandenburggate"]["amount"]) * 1000)])
     power("spaceshuttle", "w-satellites", "Satellites", "Finds the traps in the circle, and they do not go off any more.", kind="disarm", radius=round(float(does["spaceshuttle"]["radius"]) * 1000))
+
+
+def arts():
+    """What a General can do himself in a battle once his owner has learned how, and what the second skill makes of it. Nobody pays for it. It has a level for each of the troops he calls."""
+    texts = [("artofwar", "A tank joins Sun Tzu, and for 15 seconds everybody close to him strikes faster."), ("artofwar:again", "Two tanks join Sun Tzu, and for 15 seconds everybody close to him strikes much faster.")]
+    does = research.MORE["arts"]["suntzu"]
+    for n, (way, (learned, info)) in enumerate(zip(does["ways"], texts, strict=True), 1):
+        reach = [r * 1000 for r in way["radius"]]
+        I.append(dict(id=f"art-suntzu-{n}", name="The Art of War", era=people.BY["suntzu"]["era"], kind="rush", radius=reach[0], radii=reach if len(set(reach)) > 1 else [], amounts=[0], rates=[way["rate"]],
+                      lasts=[way["lasts"] * 1000], also="suntzutank", alsoCount=way["count"], general="suntzu", learned=learned, aloneMs=round(does["alone"] * 1000), againMs=does["again"] * 1000 if n > 1 else 0,
+                      pulses=1, everyMs=100, trainSeconds=0, facility="castle", space=0, costs=[], info=info))
 
 
 def mercenaries():
@@ -186,7 +198,7 @@ def drones(ladder):
         damage=damage, rate=rate, tiles=get("range", 1000))
     one("propaganda", "Propaganda", "attack", "foe", ["Every {everyMs} seconds {turns} defender below it changes sides.", "Every {everyMs} seconds {turns} defender below it changes sides and deals {turned}% more damage.",
                                                        "Every {everyMs} seconds {turns} defenders below it change sides and deal {turned}% more damage."],
-        turns=get("flatAmount"), turned=damage, everyMs=5000)
+        turns=get("flatAmount"), turned=damage, everyMs=7000)
     one("armorpiercing", "Armor Piercing", "defence", "ballistatower", "Ballista Towers deal {damage}% more damage below it.", damage=damage)
     one("mk2explosives", "MKII Explosives", "defence", "catapult", "Catapults deal {damage}% more damage below it.", damage=damage)
     one("counterintelligence", "Counter-Intelligence", "defence", "buildings", "Nothing silences a building below it, and those that are silent speak again. Lasts {lasts} seconds.", guarded=True)
@@ -197,10 +209,10 @@ def drones(ladder):
     one("foundations", "Reinforced Foundations", "defence", "buildings", ["Buildings below it regain 0.5% of their hitpoints with every second.", "Buildings below it regain 1% of their hitpoints with every second.",
                                                                         "Buildings below it regain 2% of their hitpoints with every second."], mends=get("healthPercent", 10))
     one("irsmoke", "IR Blocking Smoke", "defence", "foe", "Attackers below it strike no farther than {cap} tiles.", cap=get("maxRangeCap", 1000))
-    # what it does is told in the research, but not how the two numbers there are meant: the least time between two blows is Astra's own
-    one("duress", "Duress", "defence", "foe", "Attackers on the ground below it need at least {leastMs} seconds between two blows. Lasts {lasts} seconds.", only="ground", leastMs=[900, 1000, 1150])
+    # the time that the research gives holds for so many blows
+    one("duress", "Duress", "defence", "foe", "Attackers below it, except planes, need at least {leastMs} seconds between two blows. Lasts {lasts} seconds.", only="ground", leastMs=lambda e: round(e["effectDuration"] * 1000 / e["flatAmount"]))
     # the attacker's drone works only where it was sent; the one over a town goes to and fro. radius, watchRadius and pauses: for each level of the Drone Factory.
-    # How fast it flies and how long a patrol rests is Astra's own
+    # How fast the one over a town flies and how long it rests is Astra's own
     f = D["droneFactory"]
     return dict(directives=DIRECTIVES, carries=2, gapMs=D["secondsBetweenDirectives"] * 1000, radius=[r * 1000 for r in f["directiveRadius"]], watchRadius=[r * 1000 for r in f["watchRadius"]],
-                speed=5000, watchSpeed=1600, fuel=[lv["oil"] for lv in D["droneOffensive"]["levels"]], pauses=f["rerouteCooldownSeconds"], restSeconds=6)
+                speed=5000, watchSpeed=1600, fuel=[lv["oil"] for lv in D["droneOffensive"]["levels"]], hp=[lv["hp"] for lv in D["droneOffensive"]["levels"]], pauses=f["rerouteCooldownSeconds"], restSeconds=6)

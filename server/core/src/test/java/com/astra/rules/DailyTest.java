@@ -22,6 +22,8 @@ class DailyTest {
     static final long HOUR = 3_600_000L;
     static final long DAY = 24 * HOUR;
     static final long MIDNIGHT = T0 - T0 % DAY + DAY;
+    /** When the goals change. */
+    static final long EVENING = MIDNIGHT - 7 * HOUR;
     static final Daily DAILY = RULES.daily;
 
     Village v = town(9);
@@ -115,20 +117,40 @@ class DailyTest {
         assertFalse(v.cargo.isEmpty(), "the chest says what was in it");
         assertFalse(DAILY.chestReady(v));
         assertEquals("ALREADY_DONE", run("goalChest", 0, T0 + 1));
-        assertEquals("NOT_DONE", run("goalChest", 0, MIDNIGHT), "the next day begins anew");
+        assertEquals("NOT_DONE", run("goalChest", 0, EVENING), "the next day begins anew");
     }
 
     @Test
-    void midnightSetsNewGoals() {
+    void theEveningSetsNewGoals() {
         reachAll(v);
-        RULES.settle(v, MIDNIGHT - 1);
+        assertEquals(EVENING, DAILY.ends(v));
+        RULES.settle(v, EVENING - 1);
         assertEquals(9, DAILY.reached(v));
-        RULES.settle(v, MIDNIGHT);
+        RULES.settle(v, EVENING);
         assertEquals(0, DAILY.reached(v));
-        assertEquals(MIDNIGHT / DAY, v.goalDay);
+        assertEquals(EVENING + DAY, DAILY.ends(v));
         Content.DailyGoalDef g = goal(v, "razed");
         v.count("razed", 1);
-        assertEquals(1, DAILY.progress(v, g), "what was done yesterday does not count today");
+        RULES.settle(v, MIDNIGHT);
+        assertEquals(1, DAILY.progress(v, g), "what was done yesterday does not count today, and midnight changes nothing");
+    }
+
+    /** Their day began at midnight once. A town that has goals of such a day keeps them, and what it has done for them, until the next evening on which they can change. */
+    @Test
+    void goalsFromMidnightLastUntilAnEvening() {
+        for (long before : List.of(T0, T0 - DAY)) { // somebody was there today, or yesterday
+            v = town(9);
+            v.goalDay = before / DAY;
+            reachAll(v);
+            long until = (before / DAY + 1) * DAY + 17 * HOUR;
+            assertEquals(until, DAILY.ends(v));
+            RULES.settle(v, until - 1);
+            assertEquals(9, DAILY.reached(v));
+            assertEquals(before / DAY, v.goalDay);
+            RULES.settle(v, until);
+            assertEquals(0, DAILY.reached(v));
+            assertEquals(until + DAY, DAILY.ends(v));
+        }
     }
 
     /** What was reached yesterday is paid even when nobody looks before today, and only as far as there was room then. */
@@ -168,13 +190,13 @@ class DailyTest {
     /** Help can end a work before the last look; the goals of today stay what they are. */
     @Test
     void aDayNeverComesBack() {
-        RULES.settle(v, MIDNIGHT + 1);
+        RULES.settle(v, EVENING + 1);
         v.count("razed", 3);
         Village.Building any = v.buildings.get(5);
         any.job = new Village.Job();
-        any.job.endsAt = MIDNIGHT - 1000;
-        RULES.settle(v, MIDNIGHT + 2);
-        assertEquals(MIDNIGHT / DAY, v.goalDay);
+        any.job.endsAt = EVENING - 1000;
+        RULES.settle(v, EVENING + 2);
+        assertEquals(EVENING + DAY, DAILY.ends(v));
         assertEquals(3, DAILY.progress(v, goal(v, "razed")));
     }
 

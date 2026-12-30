@@ -55,6 +55,11 @@ class AdvisorTest {
         return act("upgrade", "", building, 0, 0, 1);
     }
 
+    /** What it names can be paid just so: walls sometimes in food. */
+    private static Action upgrade(Tip t) {
+        return act("upgrade", t.def.is("wall") && t.price.containsKey("food") ? "food" : "", t.building, 0, 0, 1);
+    }
+
     private static String type(BuildingDef def) {
         return def.group > 0 ? "wonder " + def.group : def.id;
     }
@@ -63,11 +68,11 @@ class AdvisorTest {
     void everyIdeaCanBeFollowedForItsPriceAndNoneIsMissing() {
         for (int era = 1; era <= CONTENT.eras.size(); era++) {
             for (Village start : List.of(rich(grown(era)), rich(developed(era)), rich(living(era)))) {
-                List<Tip> tips = ADVISOR.tips(start);
+                List<Tip> tips = ADVISOR.tips(start, T0);
                 for (Tip t : tips) {
                     Village v = copy(start);
                     String name = t.def.id + " " + t.level + " in age " + era;
-                    assertEquals("OK", RULES.apply(v, t.building == 0 ? build(v, t.def) : upgrade(t.building), T0), name);
+                    assertEquals("OK", RULES.apply(v, t.building == 0 ? build(v, t.def) : upgrade(t), T0), name);
                     Village.Building b = t.building == 0 ? v.buildings.get(v.buildings.size() - 1) : v.at(t.building);
                     Village.Job job = t.def.is(Land.ROAD) && t.building > 0 ? v.paving : b.job;
                     assertTrue(job != null || b.level == t.level, name);
@@ -95,18 +100,18 @@ class AdvisorTest {
     @Test
     void theMostUsefulStandsFirst() {
         Village v = Village.create(CONTENT, T0);
-        List<Tip> tips = ADVISOR.tips(v);
+        List<Tip> tips = ADVISOR.tips(v, T0);
         assertEquals(Set.of("barracks", "house", "tower"), tips.subList(0, 3).stream().map(t -> t.def.id).collect(Collectors.toSet()), "what the guide asks for");
         assertEquals("towncenter", tips.get(tips.size() - 1).def.id, "the next age waits for everything else");
         for (Village any : List.of(v, rich(grown(4)), rich(living(9)), rich(living(18)))) {
             Tip before = null;
-            for (Tip t : ADVISOR.tips(any)) {
+            for (Tip t : ADVISOR.tips(any, T0)) {
                 assertTrue(before == null || before.rank > t.rank || before.rank == t.rank && before.crowns <= t.crowns, "by use, then by price");
                 before = t;
             }
         }
         v.stats.put("built:barracks", 1L);
-        assertFalse(ADVISOR.tips(v).get(0).def.id.equals("barracks"), "a quest that is done asks for nothing");
+        assertFalse(ADVISOR.tips(v, T0).get(0).def.id.equals("barracks"), "a quest that is done asks for nothing");
     }
 
     @Test
@@ -127,19 +132,37 @@ class AdvisorTest {
         assertEquals(2, tip(v, "wall").level, "but there are so many walls that they get better first");
     }
 
+    /** Walls can be paid in gold or in food: what the town has enough of is named, then what is the cheaper one, and gold if nothing speaks against it. */
+    @Test
+    void aWallIsNamedWithThePriceTheTownCanPay() {
+        Village v = rich(grown(5));
+        stand(v, "wall", 1);
+        long each = CONTENT.building("wall").at(2).cost.get("gold");
+        assertEquals(Map.of("gold", each), tip(v, "wall").price);
+        v.resources.put("gold", each - 1);
+        assertEquals(Map.of("food", each), tip(v, "wall").price);
+        assertEquals(tip(v, "wall").price, tip(v, "wall").list, "and nothing is cheaper than usual with that");
+        v.resources.put("food", each - 200);
+        assertEquals(Map.of("gold", each), tip(v, "wall").price, "less is missing of it");
+        rich(v);
+        v.learned.put("tech-compartmentalizedproduction", 2); // 5 % less food for buildings
+        assertEquals(Map.of("food", each - each / 20), tip(v, "wall").price);
+        assertEquals(5, Advisor.saved(tip(v, "wall")));
+    }
+
     private static Tip tip(Village v, String type) {
-        return ADVISOR.tips(v).stream().filter(t -> t.def.id.equals(type)).findFirst().orElseThrow();
+        return ADVISOR.tips(v, T0).stream().filter(t -> t.def.id.equals(type)).findFirst().orElseThrow();
     }
 
     @Test
     void whatTheTownPaysLess() {
         Village v = rich(grown(5));
         stand(v, Laws.PARLIAMENT);
-        assertTrue(ADVISOR.tips(v).stream().noneMatch(Advisor::reduced), "nothing without a law");
+        assertTrue(ADVISOR.tips(v, T0).stream().noneMatch(Advisor::reduced), "nothing without a law");
         Content.LawDef law = CONTENT.laws.laws.stream().filter(l -> l.gives.stream().anyMatch(g -> g.kind.equals("off:defence"))).findFirst().orElseThrow();
         v.laws.put(law.id, 3);
         int off = law.gives.get(0).levels.get(2);
-        for (Tip t : ADVISOR.tips(v)) {
+        for (Tip t : ADVISOR.tips(v, T0)) {
             boolean defence = t.def.category.equals("defence") && !t.def.is("wall");
             assertEquals(defence, Advisor.reduced(t), t.def.id);
             if (defence) {

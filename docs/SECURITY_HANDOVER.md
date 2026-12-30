@@ -83,6 +83,8 @@ or a changed client.
   [ARCHITECTURE.md](ARCHITECTURE.md#what-the-server-notices-watch). Nothing follows from it by itself.
 - A town can be closed for a time with one line of SQL, see the [README](../README.md#look-after-the-game). From then on every request from it is refused.
 - `NonsenseTest` sends 90,000 actions with random content to the rules of the town: each gets an answer, and a refused one changes nothing.
+- `StrangeTest` fights battles that nobody would plan: every kind of troop, building, wonder, bonus and order thrown together by chance. Each has to end, with the same result however the buildings are sorted, and six of
+  them are in `golden/battles.json`, so that the phone plays them too. More of them: `-Dstrange.count=2000 -Dstrange.from=5000`.
 - The service listens on 127.0.0.1 unless told otherwise. Release builds of the app refuse plain HTTP. They also ignore every start option: another app could otherwise start Astra
   with another server's address and learn the secret.
 - On Android the app asks for the network and for notifications. Unity adds one more to a version with an OBB file, `READ_EXTERNAL_STORAGE` (since Android 13 it means nothing for an app like this), and Google's

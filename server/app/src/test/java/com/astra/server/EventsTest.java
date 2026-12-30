@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.astra.content.Content.RewardDef;
 import com.astra.rules.Goods;
 import com.astra.rules.Village;
+import com.astra.sim.Order;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
 import java.util.Map;
@@ -23,7 +24,7 @@ import org.springframework.context.annotation.Import;
 class EventsTest extends OnServer {
     private static final long HOUR = 3_600_000L;
     private static final long DAY = 24 * HOUR;
-    private static int ratings = 200_000;
+    private static int ratings = 400_000; // RaidTest has those from 200,000 on: both may play in one world
 
     @Autowired Live live;
     @Autowired Seasons seasons;
@@ -169,7 +170,7 @@ class EventsTest extends OnServer {
         Map<String, Object> once = Map.of("id", "claim-" + id, "event", id, "what", "f0");
         ok(me.post("/v1/event/claim", once));
         ok(me.post("/v1/event/claim", once));
-        long prize = content.eras.get(6).bounty.get("food") * 3 / 2;
+        long prize = content.eras.get(6).wage.get("food") * 3 / 2;
         assertEquals(food + prize, me.village().amount("food"), "one and a half bounties, and only once");
         assertEquals(prize, me.village().cargo.get("food"));
         assertEquals("NOTHING_THERE", prize(me, "claim", id, "f0").code());
@@ -250,7 +251,7 @@ class EventsTest extends OnServer {
         clock.forward(48 * HOUR);
         raid(b);
         assertEquals(15, event(a, "front").get("counters").get("stars").asInt());
-        assertTrue(event(a, "front").get("counters").get("defences").asInt() > 0);
+        assertEquals(2, event(a, "front").get("counters").get("defences").asInt(), "the tower and the Castle");
         assertEquals(event(a, "front").get("counters"), event(b, "front").get("counters"));
         assertEquals(1, a.get("/v1/events/" + id + "/ranks").body().get("all").size());
 
@@ -323,7 +324,7 @@ class EventsTest extends OnServer {
     }
 
     int fought(Player a, int era, Player b, int other, int stars, boolean war) {
-        return tx.execute(s -> seasons.fought(a.id, era, b.id, other, stars, war, clock.now));
+        return tx.execute(s -> seasons.fought(a.id, era, b.id, other, stars, war, clock.now)).attacker();
     }
 
     int triumph(Player p) {
@@ -336,15 +337,87 @@ class EventsTest extends OnServer {
         nextSeason();
         Player a = new Player();
         Player b = new Player();
-        assertEquals(10, fought(a, 5, b, 5, 2, false));
+        assertEquals(60, fought(a, 5, b, 5, 2, false));
         assertEquals(0, triumph(b), "nobody falls below zero");
-        assertEquals(51, fought(a, 5, b, 8, 5, true), "a higher age is worth more, and a World War half as much again");
-        assertEquals(-8, fought(a, 5, b, 5, 0, false));
-        assertEquals(8, triumph(b), "a base that holds is worth something too");
-        assertEquals(53, triumph(a));
+        assertEquals(315, fought(a, 5, b, 8, 5, true), "a higher age is worth more, and a World War half as much again");
+        assertEquals(-50, fought(a, 5, b, 5, 0, false), "from the research");
+        assertEquals(50, triumph(b), "whoever holds out gets what the attacker loses");
+        assertEquals(-50, fought(a, 5, b, 8, 0, true), "in a World War as well");
+        assertEquals(60 + 315 - 50 - 50, triumph(a));
         fought(a, 5, b, 5, 1, false);
-        assertEquals(6, triumph(b));
-        assertEquals(0, fought(a, 2, b, 5, 3, false), "it begins with the Bronze Age");
+        assertEquals(50 + 45 - 10, triumph(b));
+        Player c = new Player();
+        fought(c, 5, b, 5, 1, false);
+        assertEquals(-45, fought(c, 5, b, 5, 0, false), "no more than there was");
+        assertEquals(0, fought(a, 4, b, 5, 3, false), "it begins with the Classical Age");
+        Player young = new Player();
+        fought(a, 5, young, 4, 0, false);
+        assertEquals(0, triumph(young), "for those who are attacked too");
+    }
+
+    /** Seasons once began two ages earlier. Such a town keeps what it has until this one is over, and wins nothing more. */
+    @Test
+    void aSeasonBeginsWithTheClassicalAge() {
+        nextSeason();
+        List<Player> us = alliance(4);
+        Player old = us.get(0);
+        Player young = us.get(1);
+        Player member = us.get(2);
+        Player late = us.get(3);
+        fought(old, 5, new Player(), 5, 5, false);
+        fought(young, 5, new Player(), 5, 3, false); // as if it had won this before, in the fourth age
+        seasons.rankAll();
+        member.edit(h -> h.village.allianceRank = 5); // and this one had a share of the alliance's rank
+        assertEquals(90, young.town().get("season").get("triumph").asInt());
+        assertEquals(List.of(6, 5), List.of(young.village().rank, young.village().allianceRank));
+        assertEquals(List.of(0, 5), List.of(member.village().rank, member.village().allianceRank));
+        assertTrue(member.town().get("season").isNull());
+        assertEquals(0, late.village().allianceRank);
+        assertEquals(0, fought(young, 4, new Player(), 4, 5, false));
+        late.edit(h -> h.village.buildings.get(0).level = 5);
+        assertEquals(5, late.village().allianceRank, "now it has reached the age");
+        assertEquals(0, late.town().get("season").get("triumph").asInt());
+
+        nextSeason();
+        fought(old, 5, new Player(), 5, 5, false);
+        assertEquals(List.of(0, 0), List.of(young.village().allianceRank, member.village().allianceRank));
+        seasons.rankAll();
+        assertEquals(List.of(0, 0, 5), List.of(young.village().allianceRank, member.village().allianceRank, late.village().allianceRank));
+        assertTrue(young.town().get("season").isNull());
+    }
+
+    /** Each side reads in its Battle Log what the season has brought it, and which stars there were besides those for the damage. */
+    @Test
+    void theLogTellsOfStarsAndTriumph() {
+        nextSeason();
+        Player[] r = rivals(ratings += 5_000);
+        r[1].edit(h -> h.village.buildings.get(0).level = 7);
+        fought(r[1], 7, new Player(), 6, 1, false);
+        strong(r[0]);
+        JsonNode won = fight(r[0], r[0].offer("")).get("outcome");
+        assertEquals(content.rules.mostStars(), won.get("result").get("stars").asInt(), "the test needs all stars");
+        JsonNode mine = r[0].get("/v1/battles").body().get(0);
+        JsonNode theirs = r[1].get("/v1/battles").body().get(0);
+        assertEquals(145, mine.get("triumph").asInt());
+        assertEquals(-20, theirs.get("triumph").asInt(), "no more than there was");
+        for (JsonNode entry : List.of(mine, theirs)) {
+            assertTrue(entry.get("quick").asBoolean() && entry.get("coreFelled").asBoolean());
+        }
+
+        Player[] s = rivals(ratings += 5_000);
+        s[1].edit(h -> h.village.buildings.get(0).level = 7);
+        fought(s[0], 7, new Player(), 7, 5, false);
+        strong(s[0]);
+        JsonNode offer = s[0].offer("");
+        assertEquals("raid", offer.get("kind").asText());
+        start(s[0], offer);
+        clock.forward(190_000);
+        ok(s[0].post("/v1/battles/" + offer.get("battleId").asLong() + "/finish", new Api.OrderBatch(0,
+                List.of(new Order(1, Order.DEPLOY, 0, 500, 500), new Order(5, Order.RETREAT, 0, 0, 0)), null)));
+        mine = s[0].get("/v1/battles").body().get(0);
+        theirs = s[1].get("/v1/battles").body().get(0);
+        assertEquals(List.of(-50, 50), List.of(mine.get("triumph").asInt(), theirs.get("triumph").asInt()));
+        assertFalse(mine.has("quick") || mine.has("coreFelled"), "what was not won costs no room");
     }
 
     @Test
@@ -352,31 +425,39 @@ class EventsTest extends OnServer {
         nextSeason();
         List<Player> us = alliance(3);
         Player me = us.get(0);
-        assertEquals(23, raid(me).get("triumph").asInt(), "five stars against the same age");
-        assertEquals(-8, fought(me, 7, new Player(), 7, 0, false));
+        assertEquals(145, raid(me).get("triumph").asInt(), "five stars against the same age");
+        fought(me, 7, new Player(), 7, 5, false);
+        fought(me, 7, new Player(), 7, 5, false);
+        assertEquals(-50, fought(me, 7, new Player(), 7, 0, false));
         seasons.rankAll();
         JsonNode season = me.get("/v1/season").body();
         assertEquals("active", season.get("phase").asText());
-        assertEquals(15, season.get("triumph").asInt());
+        assertEquals(3 * 145 - 50, season.get("triumph").asInt());
         assertEquals(1, season.get("place").asInt());
-        assertEquals(23, season.get("allianceTriumph").asInt(), "only what is won goes to the alliance");
-        assertEquals(23, season.get("given").asInt());
+        assertEquals(3 * 145, season.get("allianceTriumph").asInt(), "only what is won goes to the alliance");
+        assertEquals(3 * 145, season.get("given").asInt());
         assertTrue(season.get("counts").asBoolean());
         assertEquals(List.of(7, 5), List.of(season.get("rank").asInt(), season.get("allianceRank").asInt()), "every rank up to the first");
 
         // ranks work for as long as they are held, that of the alliance for every member
         Village v = me.village();
         assertEquals(2 + 5 + 2 + 4, rules.growth.sum(v, "gathering", false));
+        us.get(1).edit(h -> h.village.buildings.get(0).level = 5);
         assertEquals(2 + 4, rules.growth.sum(us.get(1).village(), "gathering", false));
         assertEquals(0, rules.growth.sum(v, "gathering", true), "but not in a World War");
         assertEquals(7, me.town().get("season").get("rank").asInt());
         assertEquals("NOTHING_THERE", claimSeason(me).code(), "rewards wait for the last days");
         Player stronger = new Player();
-        fought(stronger, 7, new Player(), 7, 5, false);
+        for (int i = 0; i < 3; i++) {
+            fought(stronger, 7, new Player(), 7, 5, false);
+        }
         seasons.rankAll();
         assertEquals(6, me.village().rank, "somebody else is first now");
 
         clock.now = (seasons.number(clock.now) + 1) * 28 * DAY - 2 * DAY;
+        assertEquals("active", me.town().get("season").get("phase").asText(), "until the ranks have been counted for the last time");
+        assertEquals("NOTHING_THERE", claimSeason(me).code());
+        seasons.rankAll();
         assertEquals("claim", me.town().get("season").get("phase").asText());
         assertEquals(2, me.town().get("season").get("ready").asInt());
         assertEquals(0, raid(me).get("triumph").asInt(), "nothing counts any more");
@@ -385,12 +466,8 @@ class EventsTest extends OnServer {
         RewardDef shared = content.season.allianceRanks.get(4).brings;
         me.edit(h -> h.village.buildings.removeIf(b -> b.type.equals("stronghold")));
         ok(claimSeason(me));
-        assertEquals(crowns + shared.loot.get("crowns"), me.village().amount("crowns"), "there are troop tactics in the other one, and no Stronghold");
-        assertEquals("CAPACITY", claimSeason(me).code());
-        me.edit(h -> house(h.village, "stronghold", 5));
-        ok(claimSeason(me));
         assertEquals(crowns + own.loot.get("crowns") + shared.loot.get("crowns"), me.village().amount("crowns"));
-        assertEquals(own.items.get("t-greekfire"), me.village().inStock("t-greekfire"));
+        assertEquals(own.items.get("glory-b"), me.village().bag.get("glory-b"), "armies come in a chest: nobody needs a Stronghold before it is opened");
         assertEquals("NOTHING_THERE", claimSeason(me).code());
         assertEquals("NOTHING_THERE", claimSeason(us.get(1)).code(), "who has given nothing gets nothing");
 
@@ -398,6 +475,86 @@ class EventsTest extends OnServer {
         assertEquals(0, me.village().rank);
         assertEquals(0, rules.growth.sum(me.village(), "gathering", false));
         assertEquals(0, me.get("/v1/season").body().get("triumph").asInt());
+    }
+
+    /** What the rank of an alliance brings is for those who have begun the season with it, and for those who have not begun it at all. */
+    @Test
+    void theRankOfAnAllianceIsForThoseWhoBeganWithIt() {
+        nextSeason();
+        List<Player> us = alliance(3);
+        long home = us.get(0).town().get("membership").get("id").asLong();
+        Player moves = alliance(1).get(0);
+        raid(moves);
+        ok(membership(moves, "leave"));
+        Player fresh = lord();
+        List.of(us.get(1), fresh).forEach(p -> p.edit(h -> h.village.buildings.get(0).level = 5)); // the age at which a town takes part
+        raid(us.get(0));
+        clock.forward(48 * HOUR);
+        ok(membership(moves, "join", "target", home));
+        ok(membership(fresh, "join", "target", home));
+        seasons.rankAll();
+        assertEquals(List.of(5, 5, 0), java.util.stream.Stream.of(us.get(1), fresh, moves).map(p -> p.village().allianceRank).toList());
+        assertFalse(moves.get("/v1/season").body().get("counts").asBoolean(), "and what they win does not go to it either");
+    }
+
+    private int step(String table, String who, long id) {
+        return db.sql("SELECT step FROM " + table + " WHERE season = ? AND " + who + " = ?").params(seasons.number(clock.now), id).query(Integer.class).single();
+    }
+
+    private int ready(Player p) {
+        return p.town().get("season").get("ready").asInt();
+    }
+
+    /** The final rewards are the same for everybody: the ranks are counted once more when no battle counts any longer, by one server, and nobody changes them by coming or leaving. */
+    @Test
+    void theRanksStayOnceTheRewardsCanBeClaimed() throws Exception {
+        nextSeason();
+        List<Player> us = alliance(4);
+        long home = us.get(0).town().get("membership").get("id").asLong();
+        for (Player p : us.subList(0, 3)) {
+            fought(p, 7, new Player(), 7, 5, false);
+            p.edit(h -> house(h.village, "stronghold", 5)); // room for everything
+        }
+        Player other = lord();
+        long ends = (seasons.number(clock.now) + 1) * 28 * DAY - 3 * DAY;
+        clock.now = ends - 1;
+        seasons.rankAll();
+        assertEquals(5, step("season_alliance", "alliance_id", home));
+        fought(other, 7, new Player(), 7, 5, false);
+        fought(other, 7, new Player(), 7, 5, false); // in the last moment, and no server has counted since
+
+        clock.now = ends;
+        seasons.rankAll();
+        assertEquals(0, step("season_player", "account_id", other.id), "a battle of the last second may still be written down");
+        assertEquals(0, ready(other));
+        clock.now = ends + DAY; // no server was there when it began
+        ok(membership(us.get(3), "leave"));
+        together(4, seasons::rankAll);
+        assertEquals(1, db.sql("SELECT COUNT(*) FROM season_over WHERE season = ?").param(seasons.number(clock.now)).query(Integer.class).single(), "one of them has done it");
+        assertEquals(7, step("season_player", "account_id", other.id));
+        assertEquals(List.of(2, 2, 2, 1), List.of(ready(us.get(0)), ready(us.get(1)), ready(us.get(2)), ready(other)));
+
+        ok(claimSeason(us.get(0)));
+        ok(membership(us.get(2), "leave")); // two are left, too few for a rank
+        seasons.rankAll();
+        assertEquals(5, step("season_alliance", "alliance_id", home));
+        assertEquals(List.of(2, 2), List.of(ready(us.get(1)), ready(us.get(2))), "whoever has won for it has a share, wherever they are now");
+        JsonNode season = us.get(1).get("/v1/season").body();
+        assertEquals(5, season.get("allianceRank").asInt());
+        assertTrue(season.get("alliances").findValuesAsText("name").contains(season.get("alliance").asText()), "it still stands in the list");
+        ok(membership(us.get(1), "leave"));
+        ok(membership(us.get(0), "leave"));
+        seasons.rankAll();
+        ok(claimSeason(us.get(1))); // nobody is left, and it is owed all the same
+        assertEquals(0, ready(us.get(1)));
+
+        nextSeason();
+        fought(other, 7, new Player(), 7, 5, false);
+        seasons.rankAll();
+        assertEquals(7, step("season_player", "account_id", other.id), "the next one is counted again");
+        clock.now += 28 * DAY;
+        seasons.tidy(clock.now);
+        assertEquals(0, db.sql("SELECT COUNT(*) FROM season_over WHERE season < ?").param(seasons.number(clock.now) - 1).query(Integer.class).single());
     }
 
     Reply claimSeason(Player p) {
@@ -438,6 +595,7 @@ class EventsTest extends OnServer {
         assertEquals(league + loot * 15 / 100, outcome.get("bonus").get("food").asLong(), "15 percent more than was taken");
 
         Player ally = alliance(1).get(0);
+        ally.edit(h -> house(h.village, "storehouse", 5)); // room for all that they bring home
         assertEquals(1, goods(raid(ally)), "all stars always bring a diamond");
         ally.edit(h -> content.growth.subjects.stream().filter(s -> s.gives.stream().anyMatch(g -> g.kind.equals("goods:battle"))).forEach(s -> h.village.learned.put(s.id, 1)));
         assertEquals(2, goods(raid(ally)), "and one more for whoever has learned it");

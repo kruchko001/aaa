@@ -215,14 +215,14 @@ public final class WarBase {
         if (missing(v, a.target).size() > 0) {
             return VillageRules.INCOMPLETE;
         }
-        rules.land.book(v, now);
-        for (Village.Building b : v.buildings) {
-            int spot = v.plans.get(a.target).get(b.id);
-            b.x = tileX(spot);
-            b.y = tileY(spot);
-            b.turn = turnAt(spot);
-        }
-        rules.land.makeRoom(v);
+        rules.moving(v, now, () -> {
+            for (Village.Building b : v.buildings) {
+                int spot = v.plans.get(a.target).get(b.id);
+                b.x = tileX(spot);
+                b.y = tileY(spot);
+                b.turn = turnAt(spot);
+            }
+        });
         return VillageRules.OK;
     }
 

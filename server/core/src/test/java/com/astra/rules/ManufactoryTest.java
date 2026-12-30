@@ -3,6 +3,7 @@ package com.astra.rules;
 import static com.astra.rules.VillageRulesTest.T0;
 import static com.astra.rules.VillageRulesTest.act;
 import static com.astra.rules.VillageRulesTest.developed;
+import static com.astra.rules.VillageRulesTest.stand;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -421,9 +422,24 @@ class ManufactoryTest {
         v.laws.put("l-munitions", CONTENT.laws.most);
         int more = RULES.laws.sum(v, "munitions");
         assertTrue(more > 0);
-        assertEquals(before + VillageRules.portion(hp, 100 + more), RULES.growth.tenths(v, "hp:soldier", false));
+        long steps = CONTENT.munition("m-kit").gives.stream().filter(g -> g.kind.equals("increase_hitpoints")).count();
+        assertTrue(steps > 1);
+        assertEquals(before + hp + 10 * more * steps, RULES.growth.tenths(v, "hp:soldier", false), "a point for every step");
         assertEquals(CONTENT.munition("m-kit").gives.stream().filter(g -> g.kind.equals("increase_healing_received")).mapToInt(g -> g.tenths).sum(), RULES.growth.tenths(v, "heal:soldier", false),
                 "the law makes nothing longer or more frequent");
+    }
+
+    /** What makes shots come sooner only from afar goes into the same sum as what always does. */
+    @Test
+    void soonerFromAfarGoesIntoTheSameSum() {
+        carry(v, "m-optics", 11, "tower", 0);
+        VillageRulesTest.stand(v, "tower");
+        RecordBuilder records = new RecordBuilder(CONTENT, RULES);
+        BattleRecord r = records.build(v, RecordBuilder.layoutOf(v), "", new TreeMap<>(), 5, new RecordBuilder.Edge().with(RULES.growth.shieldOf(v, false)));
+        BattleRecord.StructureStat t = r.structures.stream().filter(s -> s.type.equals("tower")).findFirst().orElseThrow();
+        int ms = CONTENT.building("tower").at(t.level).periodMs;
+        assertEquals(List.of(records.beat(ms * 94 / 100, 100), records.beat(ms * 84 / 100, 100)), List.of(t.period, t.farPeriod), "6 percent, and 10 more from afar");
+        assertTrue(r.structures.stream().filter(s -> !s.type.equals("tower")).allMatch(s -> s.farPeriod == 0));
     }
 
     /** Whatever a munition is said to do for somebody has to arrive in the battle, for everybody who can carry it. */
@@ -469,8 +485,8 @@ class ManufactoryTest {
         }
         assertNotNull(RULES.growth.lessonPrice(v, "suntzu", RULES.growth.most("suntzu")).get("iron"));
         assertNull(RULES.growth.lessonPrice(v, "suntzu", 1).get("iron"));
-        assertNotNull(RULES.growth.lessonPrice(v, "eradicator", 1).get("module"));
-        assertNull(RULES.growth.lessonPrice(v, "ripley", 1).get("module"));
+        assertNotNull(RULES.growth.lessonPrice(v, "eradicator", 2).get("module"));
+        assertNull(RULES.growth.lessonPrice(v, "ripley", 2).get("module"));
     }
 
     /** Raiders take part of what waits in the slots, and more than that is lost. */
@@ -528,6 +544,28 @@ class ManufactoryTest {
         assertEquals(seen[0][1] * 3 / 2, seen[2][1], 2);
     }
 
+    /** The best Tower makes room for a munition, but what it gives reaches only Towers that have the level it asks for themselves. */
+    @Test
+    void aBuildingThatIsTooLowDoesWithoutTheMunition() {
+        Content.BuildingDef tower = CONTENT.building("tower");
+        int needs = Manufactory.needs(CONTENT.munition("m-optics"), "tower");
+        assertEquals(11, needs);
+        List<Village.Building> two = List.of(stand(v, "tower", needs - 1), stand(v, "tower", needs));
+        List<BattleRecord.StructureStat> before = towers();
+        List<Integer> guns = two.stream().map(b -> RULES.growth.shieldOver(v, b).sharp(tower)).toList();
+        carry(v, "m-optics", 20, "tower", 0);
+        List<BattleRecord.StructureStat> after = towers();
+        assertEquals(List.of(before.get(0).hp, before.get(0).damage, before.get(0).period), List.of(after.get(0).hp, after.get(0).damage, after.get(0).period));
+        assertTrue(after.get(1).hp > before.get(1).hp && after.get(1).damage > before.get(1).damage && after.get(1).period < before.get(1).period);
+        int more = CONTENT.munition("m-optics").gives.stream().filter(g -> g.kind.equals("increase_dmg")).mapToInt(g -> g.tenths).sum();
+        assertEquals(List.of(guns.get(0), guns.get(1) + more), two.stream().map(b -> RULES.growth.shieldOver(v, b).sharp(tower)).toList(), "its window says the same");
+    }
+
+    private List<BattleRecord.StructureStat> towers() {
+        BattleRecord r = new RecordBuilder(CONTENT, RULES).build(developed(18), RecordBuilder.layoutOf(v), "", new TreeMap<>(), 5, new RecordBuilder.Edge().with(RULES.growth.shieldOf(v, false)));
+        return r.structures.stream().filter(b -> b.type.equals("tower")).toList();
+    }
+
     /** Munitions of a Bunker put others among its defenders. */
     @Test
     void gunnersAndDecoysJoinTheDefenders() {
@@ -552,7 +590,8 @@ class ManufactoryTest {
         assertEquals(List.of((own + 2) / 3, (own + 4) / 5), List.of(all.get("machinegun"), all.get("decoysoldier")), order.toString());
         assertTrue(order.get(0).startsWith("3 ") && order.get(1).equals("1 machinegun"), order.toString());
         BattleRecord.UnitStat first = r.unitStats.get(s.guards.get(0).stat);
-        assertTrue(first.loyal && first.steady && first.extra.safe > 0);
+        assertTrue(!first.loyal && first.extra.safe > 0);
+        assertEquals(List.of(77, 77), List.of(first.loyalFor, first.firm), "steps, which are ten seconds");
         assertNotNull(Battle.fought(r, List.<Order>of()).result());
     }
 }

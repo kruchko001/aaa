@@ -8,6 +8,7 @@ b is what build_content.py lends: its lists by age and its ways of rounding."""
 import buildings
 import people
 import research
+from gives import WORDS
 
 HOUR, DAY = 3600, 24 * 3600
 ERAS = research.ERAS
@@ -23,6 +24,10 @@ FINDS = {"amphora": ["GoodyPottery", *(f"GoodyPottery{n}" for n in range(2, 8)),
 number = lambda id, n: id if n == 0 else f"{id}-{n + 1}"
 CAMP = dict(Hittite="hittitewarrior", Nubian="nubianarcher", Assyrian="assyrianhorseraider", Greek="greekjavelineer", Persian="persianheavycavalry", Steppe="steppehorseraider", Elephant="warelephant",
             Chinese="chinesehandcannon", Crusaders="templarknight", Ronin="ronin", Condottieri="condottieriraider")
+
+
+VARIES = 10  # percent, by chance: whatever is hunted, a tree, a mine, and every visit to a deposit. What lies in chests and jars is always the same, and so are Crowns: a Stag pays exactly
+SPREAD = research.FIGURES["battle"]["scalars"]["SHIPMENT_RANDOMNESS"]  # the same for an oil seep and for what lies under ruins. Their stones have a fixed price
 
 
 def drop(known):
@@ -57,7 +62,7 @@ def land(b):
                                   ("fox", "Fox", "fox", "Its fur is worth more than it knows."), ("boar", "Boar", "boar", "It does not run away. It runs at you."),
                                   ("bear", "Bear", "bear", "Nobody hunts it alone twice.")):
         a, k = L["animals"][id], kinds[id]
-        thing(id, name, "game", 1, k["weight"], a["citizens"][0], a["totalSeconds"][0], info, a["pays"], a["amounts"], most=k["most"], blessed=k["weightWithAnimalBlessing"], **drop(known))
+        thing(id, name, "game", 1, k["weight"], a["citizens"][0], a["totalSeconds"][0], info, a["pays"], a["amounts"], most=k["most"], blessed=k["weightWithAnimalBlessing"], varies=VARIES, **drop(known))
     a = L["animals"]["stag"]
     thing("stag", "Stag", "stags", 2, 1, a["citizens"][0], a["totalSeconds"][0], "Hunters tell stories about this one.", a["pays"], a["amounts"])
 
@@ -70,19 +75,19 @@ def land(b):
         sized(number("chest", n), SIZES[n] + " Locked Chest", known, 0, 0, "Somebody has lost the key. You have a hammer.", "gold", [F[known]["amount"]], **sure(*F[known]["bonus"].items()))
     for n, known in enumerate(FINDS["ruins"]):
         (look,), sells = F[known]["explorations"], F[known]["sells"]
-        sized(number("ruins", n), "Ruins", known, F[known]["citizens"], look["seconds"], "Under the fallen roof lies what somebody left behind. The stones are sold as well.", look["what"], [look["amount"]], sells=sells)
+        sized(number("ruins", n), "Ruins", known, F[known]["citizens"], look["seconds"], "Under the fallen roof lies what somebody left behind. The stones are sold as well.", look["what"], [look["amount"]], sells=sells, varies=SPREAD)
     (look,), sells = F["GoodyObelisk"]["explorations"], F["GoodyObelisk"]["sells"]
     sized("statue", "Ancient Statue", "GoodyObelisk", F["GoodyObelisk"]["citizens"], look["seconds"], "Nobody knows who it shows. In its base there is a hollow.", goods=look["amount"], sells=sells)
     for n, known in enumerate(FINDS["deposit"]):
         uses = L["deposits"][known]["uses"]
         assert all(u == uses[0] for u in uses), known
         sized(number("deposit", n), ["Small", "Medium", "Large", "Vast", "Colossal"][n] + " Gold Deposit", known, int(L["deposits"][known]["attributes"]["numCitizens"]), uses[0]["seconds"],
-              "A vein that is good for more than one visit.", "gold", [uses[0]["amount"]], uses=len(uses))
+              "A vein that is good for more than one visit.", "gold", [uses[0]["amount"]], uses=len(uses), varies=VARIES)
     # oil comes up by itself as well: every age has its own seep
     seeps = {s["kind"][0]: s["age"] for s in reversed(L["spawn"]["seeps"]) if s["kind"]}
     for n, known in enumerate(FINDS["seep"]):
         thing(number("seep", n), "Oil Seep", "seeps", seeps.get(known, 1), int(known in seeps), F[known]["citizens"], F[known]["seconds"], "The puddle shines in all colors.", "oil", [F[known]["amount"]],
-              until=max([s["age"] for s in L["spawn"]["seeps"] if s["kind"] == [known]], default=ERAS))
+              until=max([s["age"] for s in L["spawn"]["seeps"] if s["kind"] == [known]], default=ERAS), varies=SPREAD)
 
     # what grows and lies around: clearing it costs a little. Rocks lie there from the beginning or on new land, and none comes after them
     trees = {t["research"].removeprefix("Tileset01_"): t for t in L["spawn"]["trees"]["kinds"]}
@@ -106,7 +111,7 @@ def land(b):
         f = L[id]
         time = f["gatherSeconds"]
         first = next(n for n in range(ERAS) if len(set(time[n:])) == 1)  # so many ages have a time of their own
-        thing(id, name, "", 1, 0, f["citizens"][0], time[-1], "", f["pays"], f["amounts"], rest=f["restSeconds"], **(dict(soon=time[:first]) if first else {}), **drop(known))
+        thing(id, name, "", 1, 0, f["citizens"][0], time[-1], "", f["pays"], f["amounts"], rest=f["restSeconds"], varies=VARIES, **(dict(soon=time[:first]) if first else {}), **drop(known))
 
     # one after the other, until there are so many; the clock starts anew when a place becomes free. spread: up to so many seconds more, by chance
     group = lambda id, every, most, spread=0: dict(id=id, every=every, spread=spread, most=most)
@@ -132,22 +137,23 @@ def land(b):
 
 
 def wins(b):
-    """Trade goods for a battle that is won against another town: diamonds, and what the nation that was beaten is known for."""
+    """Trade goods for a battle that is won against another town with three stars or more: diamonds, and what the nation that was beaten is known for."""
     known = lambda stars, name, own=False: dict(stars=stars, **dict(drop(name), **(dict(good="") if own else {})))
-    return [*(known(n, name) for n, name in ((5, "combat_5stars"), (4, "combat_4stars"), (3, "combat"), (2, "combat"), (1, "combat"))),
+    return [*(known(n, name) for n, name in ((5, "combat_5stars"), (4, "combat_4stars"), (3, "combat"))),
             *(known(n, f"nation_tradegood_{n}stars", True) for n in (5, 4, 3))]
 
 
 def depot(b):
     """The counter of the Storehouse, shipments, the Vault and the Archive."""
     manuals = [next(m["manuals"] for m in T["upgradeManuals"]["archive_upgrade_wall"] if m["fromLevel"] <= n <= m["toLevel"]) for n in range(1, 36)]
-    return dict(goodsRoom=T["storehouse"]["townCenter"],  # in every town, without a Storehouse; what is given comes even if there is no room
-                trades=[dict(crowns=10, goods=3), dict(crowns=75, national=3)],
+    return dict(trades=[dict(crowns=10, goods=3), dict(crowns=75, national=3)],
                 common=["cider", "diamonds", "metal", "leather", "fur"], national=L["nationGoods"],
                 # without the technology a deposit earns nothing; with it once, after a day. It takes a day to get it out again
                 interest=0, interestMost=5, outSeconds=T["vault"]["withdrawSeconds"],
-                shipSpread=research.FIGURES["battle"]["scalars"]["SHIPMENT_RANDOMNESS"],
-                archiveGift={"s-any-5": 3, "s-any-60": 2, "s-building-30": 2, "u-wall": 1}, wallManuals=manuals, wins=wins(b))
+                shipSpread=research.FIGURES["battle"]["scalars"]["SHIPMENT_RANDOMNESS"], shipRoom=50,
+                archiveGift={"s-any-5": 3, "s-any-60": 2, "s-building-30": 2, "u-wall": 1}, wallManuals=manuals, wins=wins(b),
+                # seen: one common good for every battle of the campaign won with three to five stars, now this, now that. How often which comes is not known: in Astra each is as likely
+                missionGoods=1, missionStars=3)
 
 
 def haste():
@@ -156,32 +162,45 @@ def haste():
     steps = lambda of, what: [dict(of=n, crowns=c) for n, c in zip(of[what], of["crowns"])]
     each = steps(C["foodGold"], "amount")
     signed = sorted((t for t in T["treaties"] if t.get("costKey")), key=lambda t: t["length"])
-    return dict(steps=steps(C["time"], "seconds"), free=C["freeSeconds"], buys=dict(food=each, gold=each, oil=steps(C["oil"], "amount")), goods=T["crownValue"], desk=1000,
+    return dict(steps=steps(C["time"], "seconds"), free=C["freeSeconds"], buys=dict(food=each, gold=each, oil=steps(C["oil"], "amount")), goods=T["crownValue"],
+                tenths=dict(blueprints=round(research.FIGURES["museum"]["blueprintCrowns"] * 10)), desk=1000, retrainEra=4,
                 treaties=[dict(days=t["length"] // 24, crowns=t["costAmount"], wait=t["cooldown"] // DAY) for t in signed])
 
 
-# what Astra makes of the effects of a blessing; what is about battles is given by kind, for everybody it helps
-ARMED = lambda verb: {f"{verb}__{hall}": None for hall in ("barracks", "factory", "airstrip")}
+# what Astra makes of the effects of a blessing. The kinds say whom it helps: only those can use it up in a battle
+SHOOT = ["guns__" + b for b in ("tower", "catapult", "ballistatower", "redoubt", "snipertower", "missilesilo", "castle", "stronghold", "parliament")]
 BLESSINGS = [  # the words: {0} is the first number
     ("b-gathering", "Hunting, Fruit Trees and Gold Mines bring {0}% more", ["harvest"]),
-    ("b-armor", "Your troops have {0}% more hitpoints", ARMED("hp")),
-    ("b-defender", "Defenders of your town are 25% stronger", dict(guard=25)),  # the research says 4 and not of what
-    ("b-tactics", "War tactics are {0}% stronger", ["light"]),
-    ("b-trap", "Traps deal 40% more damage", dict(traps=40)),  # there it sets traps again for nothing; here nobody ever pays for that
-    ("b-fortification", "Buildings of your town have {0}% more hitpoints", ["strength"]),
-    ("b-weapon", "Your troops deal {0}% more damage", ARMED("damage")),
-    ("b-tower", "Defenses of your town deal {0}% more damage", ["guns"]),
+    ("b-armor", "Barracks troops have {0}% more hitpoints", ["hp__barracks"]),
+    ("b-defender", "{0} more Heavy Cavalry defend the Town Center", ["reserves"]),
+    ("b-tactics", "Preparing War Tactics takes {0}% less time", ["training__waracademy"]),
+    ("b-trap", "Traps that went off are ready again at once and for nothing", dict(rearm=1)),
+    ("b-fortification", "Buildings other than walls and traps have {0}% more hitpoints", ["strength__built"]),
+    ("b-weapon", "Barracks troops deal {0}% more damage", ["damage__barracks"]),
+    ("b-tower", "All buildings that shoot deal {0}% more damage, but not Air Defenses and the Town Center", SHOOT),
     ("b-animal", "{0}% more game, and it comes sooner", ["game"]),
     ("b-loot", "{0}% more loot from other towns", ["loot"]),
     ("b-storage", "{0}% of what attackers steal comes back to you", ["refund"]),
-    ("b-training", "Training takes {0}% less time", ["training"]),
-    ("b-airdefense", "Air Defenses are {0}% stronger", ["airdefense"]),
+    ("b-training", "Training Barracks troops and Factory troops takes {0}% less time", ["training__barracks", "training__factory"]),
+    ("b-airdefense", "Air Defenses deal {0}% more damage", ["guns__airdefense"]),
     ("b-oil", "Oil Wells produce {0}% more oil", ["rate__oil"]),
     ("b-air", "Troops of the Airstrip have {0}% more hitpoints", ["hp__airstrip"])]
 
 
+HARM = 10  # percent of a town: only an attack that destroys more than that uses up what protects it
+
+
 def lasting(minutes):
     return f"for {minutes // 60} hours" if minutes >= 120 else f"for {minutes} minutes"
+
+
+def serves(attacks, defences, minutes, whose=""):
+    """When a blessing is over: after so many battles, or by the clock."""
+    if attacks:
+        return f"in your next attack{whose}" if attacks == 1 else f"in your next {attacks} attacks{whose}"
+    if defences:
+        return f"until an attack destroys more than {HARM}% of your town" if defences == 1 else f"until {defences} attacks have each destroyed more than {HARM}% of your town"
+    return lasting(minutes)
 
 
 def items(item):
@@ -190,12 +209,12 @@ def items(item):
     for id, info, kinds in BLESSINGS:
         t = T["temple"][id]
         amount = t["effects"][0]["amount"] if t["effects"] else 0
-        gives = {k: amount for k in kinds} if not isinstance(kinds, dict) or None in kinds.values() else kinds
+        gives = kinds if isinstance(kinds, dict) else {k: amount for k in kinds}
         attacks, defences, minutes = t.get("maxAttackUses", 0), t.get("maxDefenseUses", 0), max(0, t.get("duration") or 0)
-        many = lambda n, word: f"in your next {word}" if n == 1 else f"in your next {n} {word}s"
-        when = many(attacks, "attack") if attacks else f"the next {'time' if defences == 1 else f'{defences} times'} your town is attacked" if defences else lasting(minutes)
+        when = (f"after the next {defences} attacks that set any off" if "rearm" in gives else f"the next time an attack destroys more than {HARM}% of your town" if "refund" in gives else
+                serves(attacks, defences, minutes, " with any of them" if "__" in [*gives][0] else ""))
         out.append(dict(item(id, t["name"], minutes, info.format(amount) + ", " + when, **gives), temple=t["templeLevel"], price=t["price"], **(dict(attacks=attacks) if attacks else {}),
-                        **(dict(defences=defences) if defences else {})))
+                        **(dict(defences=defences) if defences else {}), **(dict(asks=WORDS[t["needsTech"]][0]) if t["needsTech"] else {})))
 
     def speed(what, name, minutes):
         hours, days = minutes // 60, minutes // 1440

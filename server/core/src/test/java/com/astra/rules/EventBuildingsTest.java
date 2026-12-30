@@ -105,7 +105,7 @@ class EventBuildingsTest {
         for (int era : new int[] {5, 7, 8, 18}) {
             Village v = with(era, "petroleumreserve");
             String what = era < 8 ? "gold" : "oil";
-            long worth = VillageRules.portion(CONTENT.eras.get(era - 1).bounty.get(what), def("petroleumreserve").share);
+            long worth = VillageRules.portion(CONTENT.eras.get(era - 1).wage.get(what), def("petroleumreserve").share);
             long later = T0 + 23 * HOUR;
             RULES.settle(v, later);
             v.resources.put(what, RULES.storage(v, what));
@@ -166,7 +166,7 @@ class EventBuildingsTest {
         BattleRecord r = new RecordBuilder(CONTENT, RULES).build(town(9), RecordBuilder.layoutOf(v), "", Map.of(), 1);
         assertTrue(r.structures.stream().noneMatch(s -> s.type.equals("safehouse")));
         assertTrue(new RecordBuilder(CONTENT, RULES).warLayoutOf(v).stream().noneMatch(p -> p.type.equals("safehouse")));
-        assertTrue(RULES.advisor.tips(v).stream().noneMatch(t -> t.def.category.equals(EventBuildings.EVENT)));
+        assertTrue(RULES.advisor.tips(v, T0).stream().noneMatch(t -> t.def.category.equals(EventBuildings.EVENT)));
         assertEquals("MAX_LEVEL", RULES.apply(v, act("upgrade", "", HERE.standing(v).id, 0, 0, 1), T0));
     }
 

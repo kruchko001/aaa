@@ -12,12 +12,15 @@ namespace Astra.Rules
         public const string HOME = "home";
         public const string WAR = "war";
         public const string CASTLE = "castle";
+        public const string PENTAGON = "pentagon";
         public const string MANUFACTORY = "manufactory";
         public const string LIBRARY = "library";
         public const string UNIVERSITY = "university";
         public const string SAPPHIRES = "sapphires";
         /// <summary>Hitpoints and damage in one.</summary>
         internal const string MIGHT = "might:";
+        /// <summary>Everybody who fights but planes.</summary>
+        internal const string GROUND = "ground";
         /// <summary>Before a kind: it counts in a world war only.</summary>
         public const string IN_WAR = "war:";
         private const int IN_WAR_LETTERS = 4;
@@ -26,6 +29,21 @@ namespace Astra.Rules
         private const string DEFENCE = "defence";
         /// <summary>Whatever makes something faster or cheaper never takes away more than this.</summary>
         internal const int MOST_OFF = 85;
+        /// <summary>However much holds somebody back, a fifth of the speed is left.</summary>
+        internal const int SLOWEST = 80;
+        /// <summary>Every building whose gun fires in this town.</summary>
+        private const string ARMED = "armed";
+        /// <summary>Before a building: what it has only on a road to the Town Center.</summary>
+        private const string ON_ROAD = "connected:";
+        internal const string GUNNER = "machinegun";
+        /// <summary>For every wonder so close to them, defenders come out of a building so much sooner.</summary>
+        private const string WONDERS_RUSH = "beside:guards";
+        private const int RUSH_TILES = 10;
+        private const string INTERCEPTOR = "interceptor";
+        /// <summary>Behind hp: and damage: in a shield: what those among the defenders go without who were troops of the town before.</summary>
+        internal const string STAND_IN = "standin";
+        internal const string DECOY = "decoysoldier";
+        private static readonly string[] FIGHTS = {"hp:", "damage:"};
         /// <summary>What protects a single kind of building only.</summary>
         private static readonly string[] PARTS = {"traps", "airdefense", "castle", "garrison", "silo", "museum", "manufactory", "parliament:cannon", "parliament:guards", VillageRules.CANNON};
 
@@ -52,8 +70,8 @@ namespace Astra.Rules
         public int Tenths(Village v, string kind, bool war) {
             string wing = war ? WAR : HOME;
             int total = rules.museum.Sum(v, kind, wing) + rules.council.Sum(v, kind, wing) + rules.laws.Sum(v, kind) + rules.Gift(v, kind);
-            total += war ? 0 : rules.goods.Sum(v, kind) + Ranked(v, kind); // blessings and ranks do nothing in a world war
-            return 10 * total + Standing(v, kind) + Learned(v, kind) + (war ? Learned(v, IN_WAR + kind) + 10 * (rules.laws.Sum(v, IN_WAR + kind) + rules.goods.Allied(v, kind)) : 0) + rules.manufactory.Gives(v, kind);
+            total += war ? 0 : Ranked(v, kind); // ranks and blessings do nothing in a world war
+            return 10 * total + (war ? 0 : rules.goods.Tenths(v, kind)) + Standing(v, kind) + Learned(v, kind) + (war ? Learned(v, IN_WAR + kind) + 10 * (rules.laws.Sum(v, IN_WAR + kind) + rules.goods.Allied(v, kind)) : 0) + rules.manufactory.Gives(v, kind);
         }
 
         /// <summary>What was learned gives, in tenths.</summary>
@@ -64,6 +82,15 @@ namespace Astra.Rules
                 foreach (GainDef g in k.taught) {
                     total += Given(g, v.learned.Or(g.subject, 0));
                 }
+            }
+            return total;
+        }
+
+        /// <summary>So much of it comes from the Strike Study, in tenths.</summary>
+        private int Struck(Village v, KindDef k) {
+            int total = 0;
+            foreach (GainDef g in k.taught) {
+                total += Strikes(g.subject) ? Given(g, v.learned.Or(g.subject, 0)) : 0;
             }
             return total;
         }
@@ -87,8 +114,22 @@ namespace Astra.Rules
             return g.tenths * (level - more) + g.later * more;
         }
 
-        /// <summary>What wonders give, in tenths. Some of what is learned makes that more.</summary>
+        /// <summary>How much of this a wonder gives. Some of what is learned makes that more.</summary>
+        public int Gives(Village v, TraitDef t) {
+            return t.amount + (t.more > 0 && Learned(v, "wonders:" + content.Kind(t.kind).side) > 0 ? t.more : 0);
+        }
+
+        /// <summary>What wonders give to the whole town, in tenths.</summary>
         private int Standing(Village v, string kind) {
+            return Standing(v, kind, null);
+        }
+
+        /// <summary>What wonders give to this building beside that, in percent, because it stands close to them.</summary>
+        public int Around(Village v, string kind, Village.Building b) {
+            return b == null ? 0 : Standing(v, kind, b) / 10;
+        }
+
+        private int Standing(Village v, string kind, Village.Building close) {
             KindDef k = content.Kind(kind);
             if (k == null || k.built.Count == 0) {
                 return 0;
@@ -97,13 +138,22 @@ namespace Astra.Rules
             foreach (Village.Building b in v.buildings) {
                 if (k.built.Contains(b.type) && Complete(b)) {
                     foreach (TraitDef t in content.Building(b.type).gives) {
-                        if (t.kind == kind) {
-                            total += t.amount + (t.more > 0 && Learned(v, "wonders:" + k.side) > 0 ? t.more : 0);
+                        if (t.kind == kind && (close == null ? t.near == 0 : t.near > 0 && Reaches(content.Building(b.type), b.x, b.y, t.near, content.Building(close.type), close.x, close.y))) {
+                            total += Gives(v, t);
                         }
                     }
                 }
             }
             return 10 * total;
+        }
+
+        /// <summary>Whether a building stands within so many tiles of a wonder: what counts is the way from the middle of the wonder straight to the middle of the building, as far as its wall. In whole numbers, and in halves of a tile.</summary>
+        internal static bool Reaches(BuildingDef wonder, int x, int y, int tiles, BuildingDef def, int atX, int atY) {
+            int dx = 2 * (atX - x) + def.size - wonder.size;
+            int dy = 2 * (atY - y) + def.size - wonder.size;
+            int far = Math.Max(Math.Abs(dx), Math.Abs(dy));
+            int left = far - def.size; // as large a part of the way as this is of far
+            return left <= 0 || (dx * dx + dy * dy) * left * left <= 4 * tiles * tiles * far * far;
         }
 
         /// <summary>Wonders are built in stages, and nothing comes of them before the last one.</summary>
@@ -131,9 +181,27 @@ namespace Astra.Rules
             return total;
         }
 
+        /// <summary>What the best hall of this town adds to such a troop, that of its nation if there is one: hitpoints (0) or damage (1).</summary>
+        public int Plus(Village v, UnitDef u, int which) {
+            int level = rules.Best(v, u.facility);
+            if (level == 0) {
+                return 0;
+            }
+            Book<List<int>> skilled = content.Building(u.facility).At(level).skilled;
+            string own = u.id + ":" + v.nation;
+            List<int> plus = skilled.ContainsKey(own) ? skilled.Get(own) : skilled.Get(u.id);
+            return plus == null ? 0 : plus[which];
+        }
+
+        /// <summary>The hitpoints of Barracks troops that a Decoy Soldier does without, in tenths: those from lessons and from the blessing. Laws, artifacts and ranks help it like everybody else.</summary>
+        public int Undecoyed(Village v, bool war) {
+            return Learned(v, "hp:barracks") + (war ? 0 : rules.goods.Tenths(v, "hp:barracks"));
+        }
+
         /// <summary>What protects a town: frozen for a war, looked up for a raid.</summary>
         public Shield ShieldOf(Village v, bool war) {
             Shield s = new Shield();
+            s.gunners = v.UnitLevel(GUNNER);
             foreach (KindDef k in def.kinds) {
                 string kind = k.id.StartsWith(IN_WAR) ? k.id.Substring(IN_WAR_LETTERS) : k.id;
                 if (k.side == DEFENCE && !s.grown.ContainsKey(kind)) {
@@ -143,6 +211,40 @@ namespace Astra.Rules
             foreach (string kind in PARTS) {
                 if (!s.grown.ContainsKey(kind)) {
                     s.grown[kind] = Tenths(v, kind, war);
+                }
+            }
+            // Whoever was a troop of the town before and stands in as a defender has learned what troops have. Only the Strike Study is for attacks alone, and what hangs in the Museum for defenders,
+            // or sits in the Council for them, is not for these.
+            foreach (string verb in FIGHTS) {
+                foreach (KindDef k in def.kinds) {
+                    if (k.id.StartsWith(verb)) {
+                        List<string> whom = new();
+                        whom.Add(k.id.Substring(k.id.IndexOf(":") + 1));
+                        s.grown[k.id] = Total(v, verb, whom, war) - Struck(v, k);
+                    }
+                }
+                s.Add(verb + STAND_IN, -10 * (rules.museum.Sum(v, "guard:" + verb + "all", war ? WAR : HOME) + rules.council.Sum(v, "guard:" + verb + "all", war ? WAR : HOME)));
+            }
+            s.Add("guard:speed:" + STAND_IN, -10 * rules.museum.Sum(v, "guard:speed:all", war ? WAR : HOME)); // these are no defenders for what hangs in the Museum, but whoever sits in the Council means them too
+            s.Add("hp:" + DECOY, -Undecoyed(v, war));
+            foreach (KindDef k in def.kinds) { // how often they strike and how fast they walk asks nobody whether they attack, so here the Strike Study counts too
+                UnitDef u = k.id.StartsWith("quick:") || k.id.StartsWith("speed:") ? content.Unit(k.id.Substring(k.id.IndexOf(":") + 1)) : null;
+                if (k.id == "quick:generals" || u != null && !u.commander && (!u.general || k.id.StartsWith("quick:"))) {
+                    s.grown[k.id] = Tenths(v, k.id, war);
+                }
+            }
+            KindDef sneaks = content.Kind("speed:commando");
+            s.Add(sneaks.id, Struck(v, sneaks) - Learned(v, sneaks.id)); // the lesson of the Library is only for one who attacks
+            foreach (BuildingDef hall in content.buildings) { // what the Barracks adds to its troops, for those who stand in: hitpoints and damage, not tenths
+                int level = rules.Best(v, hall.id);
+                if (level > 0) {
+                    foreach (string id in hall.At(level).skilled.Keys) {
+                        UnitDef u = content.Unit(id); // the name of a nation behind it makes it nobody's
+                        if (u != null) {
+                            s.Add("plus:hp:" + id, Plus(v, u, 0));
+                            s.Add("plus:damage:" + id, Plus(v, u, 1));
+                        }
+                    }
                 }
             }
             foreach (string kind in new List<string>(s.grown.Keys)) {
@@ -156,9 +258,95 @@ namespace Astra.Rules
                     s.Add(w.role == "gun" ? "guns:" + w.id : "crew:damage:" + w.id, Tenths(v, "munition:buildings:damage", war));
                     s.Add(w.role == "gun" ? "quick:" + w.id : "pace:" + w.id, Tenths(v, "munition:buildings:quick", war));
                 }
+                UnitDef u = content.Unit(w.id);
+                if (u != null && u.facility != "airstrip" && Manufactory.Laden(v, w.id)) {
+                    s.Add("laden:quick:" + w.id, Tenths(v, "munition:troops:quick", war));
+                }
+                int best = content.Building(w.id) == null ? 0 : Manufactory.Best(v, w.id); // and more of each of level 10 or higher
+                s.Add("strength:" + w.id, best * Tenths(v, "best:buildings:hp", war));
+                s.Add(w.role == "gun" ? "guns:" + w.id : "crew:damage:" + w.id, best * Tenths(v, "best:buildings:damage", war));
             }
+            foreach (Village.Building b in v.buildings) {
+                foreach (TraitDef t in content.Building(b.type).gives) {
+                    if (t.near > 0 && Complete(b) && content.Kind(t.kind).side == DEFENCE) {
+                        s.Near(b.type, t.kind, 10 * Gives(v, t), t.near);
+                    }
+                }
+            }
+            foreach (Village.Piece p in v.pieces) {
+                Fit f = new Fit();
+                f.type = p.on;
+                f.level = content.Building(p.on) == null ? 0 : Manufactory.Needs(content.Munition(p.kind), p.on);
+                foreach (KindDef k in def.kinds) {
+                    int tenths = f.level > 1 && k.side == DEFENCE && k.worn == p.on ? rules.manufactory.Gives(v, p, k) : 0;
+                    if (tenths != 0) {
+                        f.lends[k.id] = tenths;
+                    }
+                }
+                if (f.lends.Count > 0) {
+                    s.fits.Add(f);
+                }
+            }
+            int rushes = Tenths(v, WONDERS_RUSH, war);
+            foreach (Village.Building b in v.buildings) {
+                if (rushes > 0 && content.Building(b.type).category == "wonder" && Complete(b)) {
+                    s.Near(b.type, "pace:guards", rushes, RUSH_TILES);
+                }
+            }
+            // planes among the defenders learn nothing from the others; only what is on display and who sits in the Council reaches their guns
+            string wing = war ? WAR : HOME;
+            s.Add("guard:damage:" + INTERCEPTOR, 10 * (rules.museum.Sum(v, "guard:damage:all", wing) + rules.council.Sum(v, "guard:damage:all", wing)));
             s.watch = rules.command.Duties(v, war ? Command.WAR : Command.HOME);
+            s.roads = rules.land.Sheltered(v);
             return s;
+        }
+
+        /// <summary>The same over one building where it stands now, with what the wonders close to it add.</summary>
+        public Shield ShieldOver(Village v, Village.Building b) {
+            Shield s = ShieldOf(v, false);
+            foreach (Close c in s.close) {
+                foreach (Village.Building w in v.buildings) {
+                    if (w.type == c.wonder && Reaches(content.Building(w.type), w.x, w.y, c.tiles, content.Building(b.type), b.x, b.y)) {
+                        s.Add(c.kind, c.tenths);
+                    }
+                }
+            }
+            foreach (Fit f in s.fits) {
+                if (f.Fails(b.type, b.level)) {
+                    s.Drop(f);
+                }
+            }
+            if (s.Of(ON_ROAD + b.type) > 0 && rules.land.Network(v).buildings.Contains(b.id)) {
+                s.Add("guns:" + b.type, s.Of(ON_ROAD + b.type));
+            }
+            return s;
+        }
+
+        /// <summary>Whose kind the best defenders of a nation are: they come when a Blacksmith falls.</summary>
+        public string Smith(string nation) {
+            Content.NationDef own = content.Nation(nation);
+            return own == null ? "soldier" : own.special.replaces;
+        }
+
+        /// <summary>What a wonder gives to the defence of whatever stands within so many tiles of it.</summary>
+        public sealed class Close {
+            public string wonder;
+            public string kind;
+            public int tenths;
+            public int tiles;
+        }
+
+        /// <summary>What a munition gives to all buildings of one kind that have the level it asks for.</summary>
+        public sealed class Fit {
+            public string type;
+            public int level;
+            /// <summary>In tenths, by kind.</summary>
+            public Tally lends = new();
+
+            /// <summary>Whether this building is one of them, but too low.</summary>
+            public bool Fails(string what, int has) {
+                return what == type && has < level;
+            }
         }
 
         /// <summary>What a town has grown into for its own defence, and what its alliance adds.</summary>
@@ -168,10 +356,69 @@ namespace Astra.Rules
             public int guns;
             public int guard;
             public Tally parts = new();
-            /// <summary>In tenths, by kind.</summary>
+            /// <summary>In tenths, by kind; only what begins with "plus:" is so many hitpoints and so much damage.</summary>
             public Tally grown = new();
             /// <summary>What the drone of the town does over it; if nothing is said, what is usual.</summary>
             public List<Command.Duty> watch = new();
+            public List<Close> close = new();
+            /// <summary>The hitpoints that the roads at home add to the Town Center. A War Base has no roads of its own; one that an older version has frozen does without.</summary>
+            public int roads;
+            /// <summary>The part of the munitions in all this: a building that is too low for one does without it, though the best of its kind has made room for it.</summary>
+            public List<Fit> fits = new();
+            /// <summary>How good the Machine Gun Infantry of the town is: some of it comes out of a fallen Redoubt. 0 if nobody knows, as in a shield that an older version has frozen.</summary>
+            public int gunners;
+
+            public void Near(string wonder, string kind, int tenths, int tiles) {
+                Close c = new Close();
+                c.wonder = wonder;
+                c.kind = kind;
+                c.tenths = tenths;
+                c.tiles = tiles;
+                close.Add(c);
+            }
+
+            /// <summary>What is over one building, if everything stands like that: this, what wonders close by add, and what those have who stand on a road to the Town Center.</summary>
+            Shield Over(Content content, PlacedDef p, List<PlacedDef> town, bool linked) {
+                Shield s = this;
+                if (linked && Of(ON_ROAD + p.type) > 0) {
+                    s = Copy();
+                    s.Add("guns:" + p.type, Of(ON_ROAD + p.type));
+                }
+                foreach (Close c in close) {
+                    foreach (PlacedDef w in town) {
+                        if (w.type == c.wonder && Reaches(content.Building(w.type), w.x, w.y, c.tiles, content.Building(p.type), p.x, p.y)) {
+                            s = s == this ? Copy() : s;
+                            s.Add(c.kind, c.tenths);
+                        }
+                    }
+                }
+                foreach (Fit f in fits) {
+                    if (f.Fails(p.type, p.level)) {
+                        s = s == this ? Copy() : s;
+                        s.Drop(f);
+                    }
+                }
+                return s;
+            }
+
+            public void Drop(Fit f) {
+                foreach (KeyValuePair<string, int> e in f.lends) {
+                    Add(e.Key, -e.Value);
+                }
+            }
+
+            private Shield Copy() {
+                Shield s = new Shield();
+                s.strength = strength;
+                s.guns = guns;
+                s.guard = guard;
+                s.parts.PutAll(parts);
+                s.grown.PutAll(grown);
+                s.watch.AddRange(watch);
+                s.roads = roads;
+                s.gunners = gunners;
+                return s;
+            }
 
             public void Add(string kind, int tenths) {
                 if (tenths != 0) {
@@ -187,17 +434,37 @@ namespace Astra.Rules
 
             /// <summary>What is said of a building by itself and of the groups it belongs to: "strength:tower" and "strength:shooting" together. In tenths.</summary>
             public int About(string verb, BuildingDef def) {
-                int total = 0;
+                int total = Armed(def) ? Of(verb + ARMED) : 0;
                 foreach (string word in VillageRules.WordsFor(def)) {
                     total += Of(verb + word);
                 }
                 return total;
             }
 
+            /// <summary>Whether it has a gun that fires in this town: that of the Parliament comes with a law, that of the Town Center with a nation.</summary>
+            private bool Armed(BuildingDef def) {
+                return VillageRules.Shoots(def) && (def.id == Laws.PARLIAMENT ? Of("parliament:cannon") > 0 : def.category != "core" || Of(VillageRules.CANNON) > 0);
+            }
+
             /// <summary>How many more hitpoints a building has, in tenths.</summary>
             public int Solid(BuildingDef def) {
                 bool apart = def.id == "garrison" || def.Is("trap"); // there the sum helps those who come out of it
                 return Of("strength") + About("strength:", def) + About(MIGHT, def) + (apart ? 0 : Of(PartOf(def)));
+            }
+
+            /// <summary>The hitpoints that the Town Center has beside those, if the roads add so many.</summary>
+            public int Sheltered(int by) {
+                return by + by * Of("shelter") / 1000;
+            }
+
+            /// <summary>How much slower a trap or a Bastion makes whoever comes there, in percent.</summary>
+            public int Slowing(BuildingDef def, BuildingLevel lv) {
+                return lv.slow == 0 ? 0 : Math.Min(SLOWEST, lv.slow + About("slow:", def) / 10);
+            }
+
+            /// <summary>And how much less damage they do, in percent.</summary>
+            public int Dulling(BuildingDef def, BuildingLevel lv) {
+                return lv.dulls == 0 ? 0 : lv.dulls + About("dulls:", def) / 10;
             }
 
             /// <summary>How much more damage it does, in tenths.</summary>
@@ -224,6 +491,12 @@ namespace Astra.Rules
             List<string> words = new();
             words.Add(u.id);
             words.Add(u.general ? "generals" : u.commander ? "commanders" : u.facility);
+            if (u.kin != "") {
+                words.Add(u.kin);
+            }
+            if (u.facility != "airstrip") {
+                words.Add(GROUND);
+            }
             return words;
         }
 
@@ -271,7 +544,7 @@ namespace Astra.Rules
         }
 
         /// <summary>What this level costs, how long it takes and what its house must be. Generals and Commanders have it with their levels.</summary>
-        private LessonDef Lesson(string what, int level) {
+        internal LessonDef Lesson(string what, int level) {
             SubjectDef s = content.Subject(what);
             if (s != null) {
                 return def.ladders[s.ladder][level - 1];
@@ -316,19 +589,24 @@ namespace Astra.Rules
             if (General(what) || house == Command.ACADEMY) { // what is taken off as a whole goes first, then the percentages
                 listed = rules.Less(v, listed, General(what) ? "generals" : "tactics");
             }
+            if (house == Command.ACADEMY) { // tactics are upgraded here, but whatever makes the Blacksmith cheaper or quicker does it for them as well
+                less += Sum(v, "blacksmith:cost", false);
+            }
             foreach (KeyValuePair<string, long> e in listed) {
                 int off = Strikes(what) ? 0 : Math.Min(MOST_OFF, less + (General(what) ? 0 : Sum(v, house + ":" + e.Key, false)));
                 price[e.Key] = VillageRules.Portion(e.Value, 100 - off);
             }
-            return price;
+            return General(what) || Commander(what) ? rules.Made(v, Lesson(what, level).cost, price, "study:materials") : price;
         }
 
         public long LessonMs(Village v, string what, int level) {
             SubjectDef s = content.Subject(what);
             string time = HouseOf(what) + ":time";
             int off = Sum(v, time, false) + (s == null || s.pays == "" ? 0 : Sum(v, time + ":" + s.pays, false));
-            long ms = Lesson(what, level).seconds * 1000L;
-            return rules.Faster(v, "study", VillageRules.Portion(ms, 100 - Math.Min(MOST_OFF, off)));
+            if (HouseOf(what) == Command.ACADEMY) {
+                off += Sum(v, "blacksmith:time", false);
+            }
+            return rules.Faster(v, "study", off, Lesson(what, level).seconds * 1000L);
         }
 
         /// <summary>How many citizens help as long as this is studied.</summary>
@@ -337,7 +615,7 @@ namespace Astra.Rules
             if (s == null || s.citizens == 0) {
                 return 0;
             }
-            return Math.Max(0, s.citizens - Sum(v, "citizens:" + s.school, false) - Sum(v, "citizens:" + s.school + ":" + s.pays, false));
+            return Math.Max(0, s.citizens - Sum(v, "citizens:skills", false) - Sum(v, "citizens:skills:" + s.pays, false));
         }
 
         /// <summary>All who help in the University now.</summary>
@@ -407,8 +685,13 @@ namespace Astra.Rules
             return Gate(v, what, LevelOf(v, what) + 1);
         }
 
-        /// <summary>Whether what comes before this has been learned far enough.</summary>
-        public bool Prepared(Village v, SubjectDef s) {
+        /// <summary>Whether what comes before this level has been learned far enough.</summary>
+        public bool Prepared(Village v, SubjectDef s, int level) {
+            foreach (AskDef a in s.later) {
+                if (a.level == level && v.learned.Or(a.subject, 0) < a.known) {
+                    return false;
+                }
+            }
             int ready = 0;
             foreach (KeyValuePair<string, int> e in s.roots) {
                 ready += v.learned.Or(e.Key, 0) >= e.Value ? 1 : 0;
@@ -433,7 +716,7 @@ namespace Astra.Rules
                 if (d != null && d.building != "" && !rules.Standing(v, d.building)) {
                     return VillageRules.FACILITY_REQUIRED;
                 }
-                if (!Prepared(v, s)) {
+                if (!Prepared(v, s, next)) {
                     return VillageRules.LESSON_REQUIRED;
                 }
             }
@@ -476,8 +759,7 @@ namespace Astra.Rules
             if (rules.voyages.Has(v, a.target)) {
                 return VillageRules.GENERAL_AWAY;
             }
-            int helpers = Helpers(v, a.target);
-            if (helpers > 0 && rules.BusyCitizens(v) + helpers > rules.Citizens(v)) {
+            if (!rules.Hands(v, Helpers(v, a.target))) {
                 return VillageRules.NO_CITIZEN;
             }
             Bag price = LessonPrice(v, a.target, next);
@@ -552,6 +834,16 @@ namespace Astra.Rules
             v.Count("drilled", 1);
         }
 
+        /// <summary>Commanders come by themselves as soon as the Castle is high enough; only what makes them better is learned.</summary>
+        public void Welcome(Village v) {
+            foreach (CommanderDef c in def.commanders) {
+                if (v.commanders.Or(c.unit, 0) == 0 && LessonHouse(c.unit, 1) <= HouseLevel(v, CASTLE)) {
+                    v.commanders[c.unit] = 1;
+                    v.Count("commanded", 1);
+                }
+            }
+        }
+
         /// <summary>Generals who have rested long enough.</summary>
         internal void Rest(Village v, long now) {
             foreach (Village.General c in v.generals.Values) {
@@ -577,27 +869,39 @@ namespace Astra.Rules
             return c == null || c.restUntil > 0 || !Trained(v, v.leader) ? "" : v.leader;
         }
 
-        /// <summary>Generals are trained for every attack, for oil. Before a town can have an Oil Well they come without.</summary>
+        /// <summary>Generals are trained for every attack. Before a town can have an Oil Well they come without.</summary>
         public bool Trained(Village v, string general) {
-            return v.generals.Get(general).trained || TrainingPrice(v, general).Count == 0;
+            return v.generals.Get(general).trained || rules.Era(v) < content.Building("oilwell").At(1).era;
         }
 
-        /// <summary>What the next attack of a general costs, or the next flight of the drone. Whoever would be the third or a later one is dearer.</summary>
+        /// <summary>Only whoever would ride along is trained: the leader, and as many others as somebody has learned to bring along.</summary>
+        public bool Wanted(Village v, string general) {
+            int others = 0;
+            foreach (KeyValuePair<string, Village.General> e in v.generals) {
+                bool rides = e.Value.trained && e.Value.restUntil == 0;
+                others += rides && e.Key != v.leader && e.Key != general ? 1 : 0;
+            }
+            return general == v.leader || others < Sum(v, "most:generals", false);
+        }
+
+        /// <summary>What the next attack of a general costs, or the next flight of the drone. The first who rides along costs nothing, the third is dearer than the second.</summary>
         public Bag TrainingPrice(Village v, string who) {
             Bag none = new();
             if (who == Command.DRONES) {
-                none["oil"] = (long)content.drones.fuel[Math.Max(1, rules.Best(v, Command.DRONES)) - 1];
-                return none;
-            }
-            if (rules.Era(v) < content.Building("oilwell").At(1).era) {
+                long fuel = content.drones.fuel[Math.Max(1, rules.Best(v, Command.DRONES)) - 1];
+                none["oil"] = VillageRules.Portion(fuel, 100 - Math.Min(MOST_OFF, Sum(v, "drone:oil", false)));
                 return none;
             }
             int others = 0;
             foreach (KeyValuePair<string, Village.General> e in v.generals) {
                 others += e.Value.trained && e.Key != who ? 1 : 0;
             }
+            others = Math.Min(others, Sum(v, "most:generals", false));
+            if (others == 0) {
+                return none;
+            }
             Bag price = rules.Cheaper(content.Unit(who).At(v.generals.Get(who).level).cost, Sum(v, "castle:oil", false));
-            if (others < 2) {
+            if (others == 1) {
                 return price;
             }
             Bag dear = new();
@@ -617,8 +921,11 @@ namespace Astra.Rules
             if (drone ? v.fuelled : Trained(v, who)) {
                 return VillageRules.NOTHING_THERE;
             }
-            if (!drone && g.restUntil > now) {
+            if (!drone && g.restUntil > now || rules.Shut(v, drone ? Command.DRONES : CASTLE)) {
                 return VillageRules.BUSY;
+            }
+            if (!drone && !Wanted(v, who)) {
+                return VillageRules.LIMIT_REACHED;
             }
             string gate = rules.Pay(v, TrainingPrice(v, who), 1);
             if (gate == VillageRules.OK) {

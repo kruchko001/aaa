@@ -24,7 +24,7 @@ import java.util.TreeMap;
 public final class VillageRules {
     /** What only nations give. Percent of the price of a building that comes back when it stands. */
     public static final String BACK = "back:building";
-    /** The last minutes of every building are free: so many, if that is more than usual. */
+    /** So many last minutes are free, if that is more than usual, for whatever has free ones: see {@link Haste#freeMs}. */
     public static final String FREE = "free:building";
     /** Percent more damage from a battle that was won until one is lost. */
     public static final String VICTORY = "victory";
@@ -35,6 +35,8 @@ public final class VillageRules {
     public static final String STAYS = "rally:stays";
     /** The Town Center shoots like a Tower of its age, with so many percent of the damage. */
     public static final String CANNON = "towncenter:cannon";
+    /** What walls can be paid in as well as in gold. */
+    public static final String FOOD = "food";
 
     public static final String OK = "OK";
     public static final String BAD_REQUEST = "BAD_REQUEST";
@@ -42,6 +44,8 @@ public final class VillageRules {
     public static final String LIMIT_REACHED = "LIMIT_REACHED";
     public static final String NO_ROOM = "NO_ROOM";
     public static final String NO_CITIZEN = "NO_CITIZEN";
+    /** In what an action lacked: so many citizens. */
+    public static final String CITIZENS = "citizens";
     public static final String NOT_ENOUGH = "NOT_ENOUGH";
     public static final String BUSY = "BUSY";
     public static final String MAX_LEVEL = "MAX_LEVEL";
@@ -55,7 +59,7 @@ public final class VillageRules {
     public static final String NO_LEAGUE = "NO_LEAGUE";
     public static final String TREATY_RUNS = "TREATY_RUNS";
     /** Nobody is trained in less than so many percent of the time. */
-    private static final int LEAST_TRAINING = 5;
+    static final int LEAST_TRAINING = 5;
     public static final String BLACKSMITH = "blacksmith";
     public static final String LEVEL_REQUIRED = "LEVEL_REQUIRED";
     public static final String LESSON_REQUIRED = "LESSON_REQUIRED";
@@ -68,7 +72,15 @@ public final class VillageRules {
     public static final String INCOMPLETE = "INCOMPLETE";
 
     private static final long HOUR_MS = 3_600_000L;
-    private static final int MAX_BATCHES = 12;
+    /** No device is so many numbers ahead of the server. */
+    private static final int FAR = 1000;
+    /** No step makes more things than this. */
+    private static final int MANY = 100;
+    /** A number that nothing ever has. */
+    public static final int NOBODY = Integer.MAX_VALUE;
+    static final int MAX_BATCHES = 12;
+    /** So often what one store has no room for is shared among the others. */
+    private static final int ROUNDS = 5;
     private static final String BARRACKS = "barracks";
     private static final long BOUNDLESS = 1_000_000_000_000L;
 
@@ -193,19 +205,33 @@ public final class VillageRules {
         return (value * (1000 + tenths) + 500) / 1000;
     }
 
+    /**
+     * From how far away a building notices somebody for whom others come out of it, in thousandths of a tile from its middle. It is counted from the walls, so half of its size, rounded up, is added.
+     * Whoever hears the alarm notices him from so many tenths of a percent farther away, up to whole tiles.
+     */
+    public static int notices(BuildingDef def, int near, int alarm) {
+        int all = near + 1000 * ((def.size + 1) / 2);
+        return alarm == 0 ? all : (int) (more(all, alarm) + 999) / 1000 * 1000;
+    }
+
     /** Of the nation and of everything the town has grown into, in one plain sum. */
     public long with(Village v, String kind, long value) {
         return portion(value, 100 + bonus(v.nation, kind) + growth.sum(v, kind, false));
     }
 
-    /** The same where less is better: time, and what raiders find. */
-    long faster(Village v, String kind, long value) {
-        return portion(value, Math.max(100 - Growth.MOST_OFF, 100 + bonus(v.nation, kind) - growth.sum(v, kind, false)));
+    /** The same where less is better: time. {@code off}: so many percent less for this one; all of it is one sum, and the limit comes last. */
+    long faster(Village v, String kind, int off, long value) {
+        return portion(value, Math.max(100 - Growth.MOST_OFF, 100 + bonus(v.nation, kind) - growth.sum(v, kind, false) - off));
     }
 
-    /** What of so much raiders find: something can be learned about all resources, or about this one. */
-    long hidden(Village v, String resource, long value) {
-        return portion(value, Math.max(100 - Growth.MOST_OFF, 100 + bonus(v.nation, "raided") - growth.sum(v, "raided", false) - growth.sum(v, "raided:" + resource, false)));
+    /** What of so much raiders find. */
+    long hidden(Village v, long value) {
+        return portion(value, Math.max(100 - Growth.MOST_OFF, 100 + bonus(v.nation, "raided") - growth.sum(v, "raided", false)));
+    }
+
+    /** More than this of a kind no raider takes from this town, and less where somebody watches over it. */
+    long limit(Village v, String resource) {
+        return portion(content.rules.raid.mostOf(resource, era(v)), Math.max(100 - Growth.MOST_OFF, 100 - growth.sum(v, "raided:" + resource, false)));
     }
 
     /** The words under which growth speaks of a building: its own, and those of the groups it belongs to. */
@@ -214,17 +240,25 @@ public final class VillageRules {
         words.add(def.id);
         if (def.is("wall")) {
             words.add("walls");
-        }
-        if (def.is("trap")) {
-            words.add("trap");
+        } else {
+            words.add(def.is("trap") ? "trap" : "built");
         }
         if (def.group > 0) {
             words.add("wonder");
+            words.add("wonder" + def.group); // those of its age
         }
-        if (def.is("defence")) {
-            words.add(def.at(1).guard.isEmpty() ? "shooting" : "guards");
+        if (def.is("defence") && !def.at(1).guard.isEmpty()) {
+            words.add("guards");
+        }
+        if (shoots(def)) {
+            words.add("shooting");
         }
         return words;
+    }
+
+    /** Whether it has a gun. The Town Center and the Parliament count as well, though a nation or a law has to give them theirs. */
+    static boolean shoots(BuildingDef def) {
+        return !def.is("trap") && def.at(def.levels.size()).damage > 0;
     }
 
     /** What the town has grown into for this building: "price:tower" and "price:shooting" together. */
@@ -232,48 +266,37 @@ public final class VillageRules {
         return growth.total(v, verb, wordsFor(def), false) / 10;
     }
 
-    /** Whatever the change does to the income: what waits in the producers and in the Manufactory, and what travelers have left, stays as much as it was. */
+    /**
+     * Whatever the change does to the income: what waits in the Manufactory and what travelers have left stays as much as it was, and what is ripe stays ripe.
+     * Not so what waits in Farms and the like: whatever helps when it is fetched counts for all the time since the last visit, and what has ended by then for none of it.
+     */
     public void keeping(Village v, long now, Runnable change) {
         land.book(v, now);
-        List<Village.Building> producers = new ArrayList<>();
-        List<Long> ready = new ArrayList<>();
-        for (Village.Building b : v.buildings) {
-            long waits = waiting(v, b, now);
-            if (waits > 0) {
-                producers.add(b);
-                ready.add(waits);
-            }
-        }
         List<Long> made = manufactory.progress(v, now);
+        List<Village.Building> ripe = land.ripe(v, now);
         change.run();
-        for (int i = 0; i < producers.size(); i++) {
-            leave(v, producers.get(i), ready.get(i), now);
-        }
+        land.stay(v, ripe, now);
         manufactory.resume(v, made, now);
     }
 
-    /** Fragments come at their own pace, whatever helps food, gold and oil along. */
-    private long output(Village v, BuildingLevel lv, String kind, long value) {
+    /** What this town makes of a producer, in percent. Fragments come at their own pace, whatever helps food, gold and oil along. */
+    private int output(Village v, BuildingLevel lv, String kind, Village.Building b) {
         int common = content.common(lv.produces) ? bonus(v.nation, "gathering") + growth.sum(v, "gathering", false) : 0;
-        return portion(value, 100 + common + growth.sum(v, kind + lv.produces, false));
+        return 100 + common + growth.sum(v, kind + lv.produces, false) + growth.around(v, kind + lv.produces, b) + land.placed(v, b);
     }
 
     public long rate(Village v, BuildingLevel lv) {
-        return output(v, lv, "rate:", lv.ratePerHour);
+        return rate(v, lv, null);
     }
 
+    /** The same for one that has its place: some wonders help what stands close to them, and some stores and roads do. What is less than a whole piece in an hour is cut off. */
+    public long rate(Village v, BuildingLevel lv, Village.Building b) {
+        return lv.ratePerHour * output(v, lv, "rate:", b) / 100;
+    }
+
+    /** Whoever makes more does not keep more. */
     public long holds(Village v, BuildingDef def, int level) {
-        BuildingLevel lv = def.at(level);
-        return output(v, lv, "holds:", portion(lv.holds, 100 + growth.sum(v, "holds:" + def.id, false)));
-    }
-
-    /** How many buildings of this kind are finished. */
-    private static int howMany(Village v, String type) {
-        int count = 0;
-        for (Village.Building b : v.buildings) {
-            count += b.type.equals(type) && b.level > 0 ? 1 : 0;
-        }
-        return count;
+        return portion(def.at(level).holds, 100 + growth.sum(v, "holds:" + def.id, false));
     }
 
     /** How long it takes without anybody's help. The first of some buildings are quicker than the others. */
@@ -291,35 +314,47 @@ public final class VillageRules {
     public long buildMs(Village v, BuildingDef def, int level) {
         long ms = Math.max(0, seconds(v, def, level) - (def.is("trap") ? growth.sum(v, "off:time:trap", false) : 0)) * 1000L;
         int each = growth.sum(v, "perhouse:time", false);
-        int off = grown(v, "time:", def) + (each == 0 ? 0 : each * howMany(v, "house"));
-        return faster(v, "building", portion(ms, 100 - Math.min(Growth.MOST_OFF, off)));
+        int off = grown(v, "time:", def);
+        for (Village.Building b : v.buildings) {
+            off += b.type.equals("house") && b.level > 0 ? each + growth.around(v, "perhouse:time", b) : 0;
+        }
+        return faster(v, "building", off, ms);
     }
 
     /** At the Blacksmith. {@code off}: so many percent less for this one. */
     private long studyTime(Village v, long seconds, int off) {
-        return faster(v, "study", portion(seconds * 1000L, 100 - Math.min(Growth.MOST_OFF, growth.sum(v, "blacksmith:time", false) + off)));
+        return faster(v, "study", growth.sum(v, "blacksmith:time", false) + off, seconds * 1000L);
     }
 
     public long studyMs(Village v, UnitDef u, int level) {
-        return studyTime(v, u.at(level).researchSeconds, growth.sum(v, "study:time:" + u.id, false));
+        return studyTime(v, u.at(level).researchSeconds, growth.sum(v, "study:time:troops", false) + growth.sum(v, "study:time:" + u.id, false));
     }
 
+    /** What makes training shorter is for troops. War tactics have only what is said of the Academy itself. */
     public long trainMs(Village v, String item) {
         UnitDef u = content.unit(item);
         long ms = (u != null ? u.trainSecondsAt(v.unitLevel(item)) : content.tactic(item).trainSeconds) * 1000L;
         if (ms == 0) {
             return 0;
         }
-        int off = growth.sum(v, "training", false) + (u == null ? 0 : growth.sum(v, "training:" + u.facility, false)) - bonus(v.nation, "training");
+        int off = u == null ? growth.sum(v, "training:" + content.tactic(item).facility, false)
+                : growth.sum(v, "training", false) + growth.sum(v, "training:" + u.facility, false) - bonus(v.nation, "training");
         return portion(ms, Math.max(LEAST_TRAINING, 100 - off));
     }
 
-    /** Crowns, supplies and goods need no store. Sapphires have a limit. */
+    /** Crowns and supplies need no store. Sapphires have a limit, trade goods have one for each kind, and Rubies are kept in the Alliance Gate: before one stands, as many as in its first level. */
     public long storage(Village v, String resource) {
         if (resource.equals(Growth.SAPPHIRES)) {
             return content.daily.strikes.sapphireMost;
         }
-        if (content.currency(resource) != null || resource.equals(Museum.FRAGMENTS)) { // only what waits in the Museum itself has an end
+        if (resource.equals(Goods.RUBIES)) {
+            return content.building(Museum.ALLIES).at(Math.max(1, best(v, Museum.ALLIES))).stores.get(resource);
+        }
+        Content.CurrencyDef other = content.currency(resource);
+        if (other != null && other.good) {
+            return depot.goodsRoom(v);
+        }
+        if (other != null || resource.equals(Museum.FRAGMENTS)) { // only what waits in the Museum itself has an end
             return BOUNDLESS;
         }
         long total = 0;
@@ -328,13 +363,63 @@ public final class VillageRules {
                 total += levelOf(b).stores.getOrDefault(resource, 0L);
             }
         }
-        return stocked(v, resource, total);
+        long more = content.common(resource) && !resource.equals(OIL) ? growth.sum(v, "more:stores", false) : 0; // once for the town, not in each of its stores
+        return stocked(v, resource, total) + more;
     }
 
     /** What stores of this size keep in this town. */
     public long stocked(Village v, String resource, long size) {
-        long more = content.common(resource) && !resource.equals(OIL) ? growth.sum(v, "more:stores", false) : 0;
-        return portion(size, 100 + bonus(v.nation, "stores") + growth.sum(v, "stores", false) + growth.sum(v, "stores:" + resource, false)) + more;
+        return portion(size, 100 + bonus(v.nation, "stores") + growth.sum(v, "stores", false) + growth.sum(v, "stores:" + resource, false));
+    }
+
+    /** What lies in each building of this town, in their order. */
+    public long[] lying(Village v, String resource) {
+        long[] rooms = new long[v.buildings.size()];
+        for (int i = 0; i < rooms.length; i++) {
+            Village.Building b = v.buildings.get(i);
+            rooms[i] = stands(b) ? stocked(v, resource, levelOf(b).stores.getOrDefault(resource, 0L)) : 0;
+        }
+        return spread(v.amount(resource), rooms);
+    }
+
+    /**
+     * Puts an amount into stores with so much room: every one gets the same share, and what it has no room for is shared among the others; what cannot be divided goes to
+     * the smallest that has room. If all of them together have no room for it, it goes by their size.
+     */
+    public static long[] spread(long amount, long[] rooms) {
+        long all = 0;
+        for (int i = 0; i < rooms.length; i++) {
+            all += rooms[i];
+        }
+        long[] lies = new long[rooms.length];
+        long left = amount;
+        for (int i = 0; i < rooms.length && amount >= all && all > 0; i++) {
+            lies[i] = amount * rooms[i] / all;
+            left -= lies[i];
+        }
+        for (int round = 0; round < ROUNDS && left > 0 && amount < all; round++) {
+            int open = 0;
+            for (int i = 0; i < rooms.length; i++) {
+                open += lies[i] < rooms[i] ? 1 : 0;
+            }
+            long share = left / open;
+            for (int i = 0; i < rooms.length; i++) {
+                long more = Math.min(share, rooms[i] - lies[i]);
+                lies[i] += more;
+                left -= more;
+            }
+        }
+        while (left > 0 && all > 0) { // the rest goes to the smallest
+            int least = -1;
+            for (int i = 0; i < rooms.length; i++) {
+                boolean room = amount < all ? lies[i] < rooms[i] : rooms[i] > 0;
+                least = room && (least < 0 || rooms[i] < rooms[least]) ? i : least;
+            }
+            long rest = amount < all ? Math.min(left, rooms[least] - lies[least]) : left;
+            lies[least] += rest;
+            left -= rest;
+        }
+        return lies;
     }
 
     /** How many citizens the work on this level takes: one at least. */
@@ -374,6 +459,16 @@ public final class VillageRules {
         return busy;
     }
 
+    /** Whether so many citizens are free. If they are not, it is noted how many are missing, as it is for a price. */
+    boolean hands(Village v, int crew) {
+        long lack = crew == 0 ? 0 : busyCitizens(v) + crew - citizens(v);
+        if (lack > 0) {
+            v.lacking = new TreeMap<>();
+            v.lacking.put(CITIZENS, lack);
+        }
+        return lack <= 0;
+    }
+
     /** The troops of the Factory live in the Barracks with all others; planes, tactics and hired armies have room of their own. */
     public static String quarters(String facility) {
         return facility.equals("factory") ? BARRACKS : facility;
@@ -397,20 +492,25 @@ public final class VillageRules {
     /** How much room halls of this size have in this town. */
     public int manned(Village v, String facility, int size) {
         if (quarters(facility).equals(BARRACKS)) {
-            return (int) with(v, "capacity", size + growth.sum(v, "room:barracks", false)) + growth.sum(v, "over:barracks", false);
+            return places(v, "capacity", size + growth.sum(v, "room:barracks", false)) + growth.sum(v, "over:barracks", false);
         }
-        return (int) with(v, facility.equals("waracademy") ? facility : "capacity:" + facility, size) + growth.sum(v, "room:" + facility, false);
+        return places(v, facility.equals("waracademy") ? facility : "capacity:" + facility, size) + growth.sum(v, "room:" + facility, false);
     }
 
-    /** So much can wait in the queue of these halls. Where the research names no queue of its own, as many as the hall has room for. */
+    /** So many places with everything that adds to them in percent. A place that is not there as a whole is none. */
+    public int places(Village v, String kind, int size) {
+        return size * (100 + bonus(v.nation, kind) + growth.sum(v, kind, false)) / 100;
+    }
+
+    /** So much can wait in the queue of these halls. Where the research names no queue of its own, as many as there is room for. */
     public int queueRoom(Village v, String facility) {
         int total = 0;
         for (Village.Building b : v.buildings) {
             if (stands(b) && levelOf(b).facility.equals(facility)) {
-                total += levelOf(b).queue > 0 ? levelOf(b).queue : levelOf(b).capacity;
+                total += levelOf(b).queue;
             }
         }
-        return total;
+        return total == 0 ? capacity(v, facility) : total;
     }
 
     /** What waits in the queue of these halls, counted like the room it will need. */
@@ -423,6 +523,26 @@ public final class VillageRules {
             }
         }
         return waiting;
+    }
+
+    /** Whether a house has to finish something before it can be raised. Everywhere but in these two, what has been begun goes on beside it. */
+    public boolean occupied(Village v, BuildingDef def, long now) {
+        return def.id.equals(BLACKSMITH) && studying(v, now) || def.id.equals(Voyages.DOCK) && voyages.busy(v);
+    }
+
+    /** Whether a hall trains nobody because it is being raised. Barracks, Factory and Airstrip go on all the same. */
+    public boolean resting(Village v, String facility) {
+        return !quarters(facility).equals(BARRACKS) && !facility.equals("airstrip") && shut(v, facility);
+    }
+
+    /** Whether a house is shut because it is being raised: nothing can be begun in it, but what has been begun comes to its end. Not all houses shut, so only some rules ask. */
+    public boolean shut(Village v, String house) {
+        for (Village.Building b : v.buildings) {
+            if (b.type.equals(house) && b.level > 0 && b.job != null) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Highest level of any standing building that runs this facility; 0 if there is none. */
@@ -453,9 +573,25 @@ public final class VillageRules {
         return house != null && house.at(house.levels.size()).teaches.containsKey(u.id) ? u.facility : BLACKSMITH;
     }
 
-    /** Whether the town can have these troops: its age has them, and the building that teaches them has come so far. */
-    public boolean knows(Village v, UnitDef u) {
+    /** Whether the age of the town has these troops, and the building that teaches them has come so far. */
+    public boolean allows(Village v, UnitDef u) {
         return u.era <= era(v) && u.at(1).researchLevel <= researchLevel(v, teacherOf(u));
+    }
+
+    /** Whether the town can have these troops now: the Blacksmith has to study them as well, not only to have the level for it. */
+    public boolean knows(Village v, UnitDef u) {
+        return allows(v, u) && troopLevel(v, u) > 0;
+    }
+
+    /** How far the town has brought these troops: 0 if their first level is studied like every other one, and has not been yet. */
+    public int troopLevel(Village v, UnitDef u) {
+        return u.at(1).researchSeconds > 0 ? v.unitLevels.getOrDefault(u.id, 0) : v.unitLevel(u.id);
+    }
+
+    /** The level that the next upgrade at the Blacksmith brings to these troops or to a coalition. */
+    public int nextLevel(Village v, String what) {
+        UnitDef u = content.unit(what);
+        return (u == null ? v.unitLevel(what) : troopLevel(v, u)) + 1;
     }
 
     /** What a town has gained by building, by research and by new land. Battles bring none, nor do walls, trees and mines. */
@@ -475,7 +611,7 @@ public final class VillageRules {
             total += best;
         }
         for (Map.Entry<String, Integer> e : v.unitLevels.entrySet()) {
-            for (int n = 2; n <= e.getValue(); n++) {
+            for (int n = 1; n <= e.getValue(); n++) {
                 total += studyXp(e.getKey(), n);
             }
         }
@@ -485,7 +621,8 @@ public final class VillageRules {
         return total;
     }
 
-    private static String age(int group) {
+    /** Under this name the best XP of a wonder of that age is kept. */
+    public static String age(int group) {
         return "g" + group;
     }
 
@@ -512,6 +649,14 @@ public final class VillageRules {
             total += def.at(n).xp;
         }
         return total;
+    }
+
+    /** What the next level of this one brings. A wonder brings only what goes beyond the best one of its age that has been there before. */
+    public int nextXp(Village v, Village.Building b) {
+        BuildingDef def = content.building(b.type);
+        int has = buildingXp(b);
+        int had = def.group == 0 ? 0 : v.bestXp.getOrDefault(age(def.group), 0);
+        return Math.max(0, has + def.at(b.level + 1).xp - had) - Math.max(0, has - had);
     }
 
     /** For troops and for a coalition. */
@@ -563,11 +708,17 @@ public final class VillageRules {
         long total = 0;
         for (Village.Building b : v.buildings) {
             if (stands(b)) {
-                total += what.equals(OIL) ? levelOf(b).warOil : what.equals(Goods.RUBIES) ? levelOf(b).warRubies : levelOf(b).warLoot;
+                total += warLootRoom(v, what, levelOf(b));
             }
         }
+        return total;
+    }
+
+    /** The same for one of this level. */
+    public long warLootRoom(Village v, String what, BuildingLevel lv) {
+        long size = what.equals(OIL) ? lv.warOil : what.equals(Goods.RUBIES) ? lv.warRubies : lv.warLoot;
         int perk = what.equals(Goods.RUBIES) ? content.alliances.perk(v.allianceLevel, "rubies") : 0; // who may win more has room for more
-        return portion(total, 100 + growth.sum(v, "warRoom", false) + growth.sum(v, "warRoom:" + what, false) + perk);
+        return portion(size, 100 + growth.sum(v, "warRoom:" + what, false) + perk);
     }
 
     // ------------------------------------------------------------------ land
@@ -597,7 +748,7 @@ public final class VillageRules {
 
     public long landMs(Village v) {
         long ms = content.rules.landSeconds.get(landAdded(v) + v.clearings.size()) * 1000L;
-        return faster(v, "building", portion(ms, 100 - Math.min(Growth.MOST_OFF, growth.sum(v, "time:land", false))));
+        return faster(v, "building", growth.sum(v, "time:land", false), ms);
     }
 
     /** Free land that touches what is owned already. */
@@ -622,7 +773,7 @@ public final class VillageRules {
         if (price == null) {
             return landAdded(v) + v.clearings.size() >= content.rules.landCost.size() ? LIMIT_REACHED : ERA_REQUIRED;
         }
-        if (busyCitizens(v) + land.clearers(v) > citizens(v)) {
+        if (!hands(v, land.clearers(v))) {
             return NO_CITIZEN;
         }
         String gate = pay(v, price, 1);
@@ -712,12 +863,12 @@ public final class VillageRules {
             return 0;
         }
         BuildingLevel lv = levelOf(b);
-        return Math.min(holds(v, content.building(b.type), b.level), Math.max(0, now - b.since) * rate(v, lv) / HOUR_MS);
+        return Math.min(holds(v, content.building(b.type), b.level), Math.max(0, now - b.since) * rate(v, lv, b) / HOUR_MS);
     }
 
     /** Sets a producer's start time so that this much waits in it now. */
     void leave(Village v, Village.Building b, long amount, long now) {
-        long rate = rate(v, levelOf(b));
+        long rate = rate(v, levelOf(b), b);
         b.since = amount == 0 ? now : now - (amount * HOUR_MS + rate - 1) / rate;
     }
 
@@ -749,26 +900,48 @@ public final class VillageRules {
         return cheaperBuilding(v, def, def.at(level).cost);
     }
 
+    /** The same level paid in food instead of gold. Null if nobody takes that for it. */
+    public Map<String, Long> otherPrice(Village v, BuildingDef def, int level) {
+        Map<String, Long> other = def.at(level).otherCost;
+        return other.isEmpty() ? null : cheaperBuilding(v, def, other);
+    }
+
     /** What this town pays for a building with such a price: what is taken off as a whole goes first, then the percentages. */
     Map<String, Long> cheaperBuilding(Village v, BuildingDef def, Map<String, Long> whole) {
-        Map<String, Long> listed = def.is("wall") || def.is(Land.YARD) || def.group > 0 ? whole : less(v, whole, def.category);
+        if (def.is(Land.YARD) && !def.is(Land.ROAD)) { // nothing makes trees and mines cheaper
+            return whole;
+        }
+        Map<String, Long> listed = def.is("wall") || def.is(Land.ROAD) || def.group > 0 ? whole : less(v, whole, def.category);
         int off = growth.sum(v, "cost:building", false);
         off += grown(v, "price:", def);
         Map<String, Long> less = new TreeMap<>();
         for (Map.Entry<String, Long> e : listed.entrySet()) {
             less.put(e.getKey(), portion(e.getValue(), 100 - Math.min(Growth.MOST_OFF, off + growth.sum(v, "building:" + e.getKey(), false))));
         }
-        return less;
+        return made(v, whole, less, "building:materials");
+    }
+
+    /** In such a price, what the Manufactory makes: only this kind of growth makes do with fewer materials, and nothing with fewer components. */
+    Map<String, Long> made(Village v, Map<String, Long> whole, Map<String, Long> less, String kind) {
+        Map<String, Long> price = new TreeMap<>(less);
+        for (Map.Entry<String, Long> e : whole.entrySet()) {
+            if (!content.common(e.getKey())) {
+                price.put(e.getKey(), portion(e.getValue(), content.material(e.getKey()) == null ? 100 : 100 - growth.sum(v, kind, false)));
+            }
+        }
+        return price;
     }
 
     /** What the next level of a unit costs at the Blacksmith. */
     public Map<String, Long> studyPrice(Village v, UnitDef u, int level) {
-        return cheaper(less(v, u.at(level).researchCost, u.facility), growth.sum(v, "blacksmith:cost", false) + growth.sum(v, "study:" + u.facility, false) + growth.sum(v, "study:" + u.id, false));
+        Map<String, Long> whole = u.at(level).researchCost;
+        int off = growth.sum(v, "blacksmith:cost", false) + growth.sum(v, "study:troops", false) + growth.sum(v, "study:" + u.facility, false) + growth.sum(v, "study:" + u.id, false);
+        return made(v, whole, cheaper(less(v, whole, u.facility), off), "study:materials");
     }
 
     /** The Blacksmith also makes coalitions stronger. */
     public Map<String, Long> coalitionStudyPrice(Village v, CoalitionDef c, int level) {
-        return cheaper(less(v, c.levels.get(level - 1).cost, Goods.EMBASSY), growth.sum(v, "blacksmith:cost", false));
+        return cheaper(less(v, c.levels.get(level - 1).cost, Goods.EMBASSY), growth.sum(v, "blacksmith:cost", false) + growth.sum(v, "study:embassy", false));
     }
 
     public long coalitionStudyMs(Village v, CoalitionDef c, int level) {
@@ -787,14 +960,14 @@ public final class VillageRules {
         return cheaper(prices.get((int) Math.min(v.stats.getOrDefault("nationChanges", 0L), prices.size() - 1)), growth.sum(v, "cost:nation", false));
     }
 
-    /** Null when the item is unknown or not yet available. */
+    /** Null when the item is unknown or not yet available, or not any more. */
     public Map<String, Long> trainPrice(Village v, String item) {
         UnitDef u = content.unit(item);
         if (u != null) {
             return cheaper(u.at(v.unitLevel(item)).cost, growth.sum(v, "cost:training", false) + growth.sum(v, "cost:training:" + u.facility, false));
         }
         TacticDef i = content.tactic(item);
-        int level = i == null || i.costs.isEmpty() || facilityLevel(v, i.facility) == 0 ? 0 : command.tacticLevel(v, i);
+        int level = i == null || i.costs.isEmpty() || facilityLevel(v, i.facility) == 0 || outgrown(v, item) ? 0 : command.tacticLevel(v, i);
         return level == 0 ? null : cheaper(i.costs.get(Math.min(level, i.costs.size()) - 1), i.facility.equals("waracademy") ? growth.sum(v, "cost:tactics", false) : 0);
     }
 
@@ -944,14 +1117,25 @@ public final class VillageRules {
         }
     }
 
-    /** The chest of the Drone Factory is ready as soon as that stands, and no work on it makes anybody wait longer. */
+    /** The first chest of the Drone Factory is ready as soon as somebody has learned where to get it, and no work on the factory makes anybody wait longer. */
     private boolean weekly(Village.Building b) {
         return content.building(b.type).daily.containsKey(Wonders.DIRECTIVE);
+    }
+
+    /** Whatever became of the work: what had found no room when it began waits again. Whatever helps the works is added to all that waits, and so it is not in this number yet. */
+    private void reopen(Village v, Village.Building b, long at) {
+        long rest = b.job.rest;
+        b.job = null;
+        if (rest > 0) {
+            long usual = levelOf(b).ratePerHour;
+            b.since = at - (rest * HOUR_MS + usual - 1) / usual;
+        }
     }
 
     private void finishJob(Village v, Village.Building b) {
         long at = b.job.endsAt;
         int before = era(v);
+        List<Village.Building> ripe = land.ripe(v, at);
         if (b.type.equals(Voyages.DOCK)) {
             voyages.settle(v, at); // what ran out before the new level came is drawn for the old one, whether or not somebody looked
         }
@@ -960,9 +1144,10 @@ public final class VillageRules {
         } else {
             b.level++;
         }
+        land.stay(v, ripe, at); // from the next age on they rest longer
         giveBack(v, b.job.paid);
-        b.since = !weekly(b) ? at : b.level == 1 ? 0 : b.since;
-        b.job = null;
+        b.since = !weekly(b) ? at : b.level == 1 ? Wonders.NO_CHEST : b.since;
+        reopen(v, b, at);
         b.sprung = false;
         if (b.level == 1) {
             b.level = b.type.equals(Land.ROAD) ? v.paved : 1; // a new piece is as good as all the others
@@ -980,19 +1165,25 @@ public final class VillageRules {
         if (before < raid.era && era(v) >= raid.era) { // from now on somebody could attack: not at once
             v.truceMs += raid.newcomerHours * HOUR_MS;
         }
+        if (b.type.equals(Growth.CASTLE)) {
+            growth.welcome(v);
+        }
+        for (String item : new ArrayList<>(v.lost.keySet())) { // a camp that has outgrown its mercenaries hires none of them any more
+            haste.replaced(v, item, 0);
+        }
         String key = "level:" + b.type;
         v.stats.put(key, Math.max(b.level, v.stats.getOrDefault(key, 0L)));
+        for (int age = before + 1; age <= era(v); age++) {
+            stock(v, Goods.CROWNS, content.rules.eraCrowns.get(age - 1));
+        }
         emissary.greet(v, before, at);
     }
 
-    /** Some nations get back a part of what a building has cost when it stands. */
+    /** Some nations get back a part of what a building has cost when it stands, as far as there is room for it. */
     private void giveBack(Village v, Map<String, Long> paid) {
         int back = bonus(v.nation, BACK);
         for (Content.NamedDef r : content.resources) {
-            long part = paid.getOrDefault(r.id, 0L) * back / 100;
-            if (part > 0) {
-                v.resources.put(r.id, v.amount(r.id) + part);
-            }
+            grant(v, r.id, paid.getOrDefault(r.id, 0L) * back / 100);
         }
     }
 
@@ -1001,10 +1192,24 @@ public final class VillageRules {
     /** Settles, then applies the action. Anything but OK leaves the settled state untouched. */
     public String apply(Village v, Action a, long now) {
         settle(v, now);
+        int building = a.building; // as the device has said it, and so it stays
+        int x = a.x;
+        int y = a.y;
+        if (names(a)) {
+            a.building = real(v, building);
+        }
+        if (namesThree(a)) {
+            a.x = real(v, x);
+            a.y = real(v, y);
+        }
+        boolean gone = building < 0 && a.building == NOBODY || x < 0 && a.x == NOBODY || y < 0 && a.y == NOBODY;
+        int free = v.nextId;
+        List<Village.Thing> behind = makeWay(v, a.made);
+        int first = v.nextId;
         v.lacking = null;
-        String code = act(v, a, now);
+        String code = gone ? NOTHING_THERE : act(v, a, now);
         TreeMap<String, Long> lacks = v.lacking;
-        if (a.crowns && code.equals(NOT_ENOUGH) && haste.topUp(v, lacks)) {
+        if (a.crowns && code.equals(NOT_ENOUGH) && haste.topUp(v, lacks, a.agreed, a.type.equals("train"))) {
             code = act(v, a, now);
             if (!code.equals(OK)) {
                 haste.giveBack(v, lacks);
@@ -1012,18 +1217,93 @@ public final class VillageRules {
         }
         v.lacking = null;
         if (code.equals(OK)) {
+            emissary.settle(v, now); // somebody may have been waiting for just that
+        }
+        if (behind != null) {
+            v.nextId = Math.max(v.nextId, a.made + 1 + Math.min(MANY, a.more)); // if it has been refused, its numbers stay empty
+            for (Village.Thing t : behind) {
+                t.id = v.nextId++;
+            }
+            v.nextId = Math.max(v.nextId, free);
+        }
+        if (code.equals(OK)) {
             daily.settle(v, now);
+            v.herd = 0; // somebody looks after the animals again
             land.wake(v, now); // it may have made room for something new
         }
+        a.building = building;
+        a.x = x;
+        a.y = y;
+        number(v, a, code.equals(OK) ? first : 0);
         return code;
     }
 
-    /** What an action lacked that has just been refused for it: it is tried once more, and changes nothing. */
+    /** Does {@code building} say which thing is meant? With some steps it says something else, and below zero it is wrong there. */
+    public static boolean names(Action a) {
+        return a.type != null && a.target != null && !a.type.equals("detach") && !a.type.equals("appoint") && !a.target.equals(Haste.CLEARING) && !a.target.equals(Haste.VOYAGE);
+    }
+
+    /** Do {@code x} and {@code y} say it as well? */
+    public static boolean namesThree(Action a) {
+        return a.type != null && (a.type.equals("work") || a.type.equals("fuse"));
+    }
+
+    /** What a step names below zero has been made on the device in a step before it. Here it may have got another number, or none. */
+    private static int real(Village v, int said) {
+        return said >= 0 ? said : v.numbered == null ? -said : v.numbered.getOrDefault(-said, -said);
+    }
+
+    /** Remembers for the steps that follow which numbers the things have got that this one has made: {@code first} and those after it, or none (0). */
+    public void number(Village v, Action a, int first) {
+        for (int i = 0; v.numbered != null && a.made > 0 && i <= Math.min(MANY, a.more); i++) {
+            v.numbered.put(a.made + i, first == 0 ? NOBODY : first + i);
+        }
+    }
+
+    /**
+     * A device numbers what the player makes long before the server hears of it, and an animal may come to the town on the way. The number of the device counts, and what has
+     * come by itself since then moves on to a later one, just as the device has numbered it. Null if the device has said nothing, or if the number belongs to anything else.
+     */
+    private List<Village.Thing> makeWay(Village v, int made) {
+        if (made <= 0 || made - v.nextId > FAR) {
+            return null;
+        }
+        for (Village.Building b : v.buildings) {
+            if (b.id >= made) {
+                return null;
+            }
+        }
+        for (Village.Find f : v.finds) {
+            if (f.id >= made) {
+                return null;
+            }
+        }
+        for (Village.Piece p : v.pieces) {
+            if (p.id >= made) {
+                return null;
+            }
+        }
+        for (Village.Assembly o : v.assemblies) {
+            if (o.id >= made) {
+                return null;
+            }
+        }
+        List<Village.Thing> behind = new ArrayList<>();
+        for (Village.Thing t : v.things) {
+            if (t.id >= made) {
+                behind.add(t);
+            }
+        }
+        v.nextId = made;
+        return behind;
+    }
+
+    /** What an action lacked that has just been refused for it, goods or citizens: it is tried once more, and changes nothing. */
     public TreeMap<String, Long> lacks(Village v, Action a, long now) {
         String code = act(v, a, now);
         TreeMap<String, Long> lacks = v.lacking;
         v.lacking = null;
-        return code.equals(NOT_ENOUGH) ? lacks : null;
+        return code.equals(NOT_ENOUGH) || code.equals(NO_CITIZEN) ? lacks : null;
     }
 
     private String act(Village v, Action a, long now) {
@@ -1050,7 +1330,7 @@ public final class VillageRules {
             case "study":
                 return study(v, a, now);
             case "cancelStudy":
-                return cancelStudy(v, now);
+                return cancelStudy(v, a, now);
             case "claimStudy":
                 return claimStudy(v, now);
             case "claim":
@@ -1076,7 +1356,7 @@ public final class VillageRules {
             case "lead":
                 return growth.lead(v, a);
             case "craft":
-                return museum.craft(v, a);
+                return museum.craft(v, a, now);
             case "display":
                 return museum.display(v, a, now);
             case "pick":
@@ -1149,6 +1429,8 @@ public final class VillageRules {
                 return daily.victoryChest(v, now);
             case "guests":
                 return guests(v, a);
+            case "station":
+                return station(v, a);
             case "boat":
                 return daily.boat(v, a, now);
             case "use":
@@ -1175,6 +1457,8 @@ public final class VillageRules {
                 return command.direct(v, a);
             case "work":
                 return land.work(v, a, now);
+            case "cancelWork":
+                return land.cancelWork(v, a);
             case "toll":
                 return land.collect(v, now);
             case "bless":
@@ -1194,7 +1478,7 @@ public final class VillageRules {
             case "desk":
                 return haste.desk(v, a);
             case "treaty":
-                return haste.treaty(v, a, now);
+                return a.building == 0 ? haste.treaty(v, a, now) : wonders.treaty(v, v.at(a.building), now);
             case "retrain":
                 return haste.retrain(v, now);
             default:
@@ -1242,7 +1526,7 @@ public final class VillageRules {
             return gate;
         }
         land.book(v, now);
-        startJob(v, erect(v, def, a, now), def, 1, price, now);
+        startJob(v, erect(v, def, a, now), def, 1, price, 0, now);
         land.makeRoom(v);
         emissary.notice(v, now);
         return OK;
@@ -1262,18 +1546,16 @@ public final class VillageRules {
     }
 
     private String payForJob(Village v, BuildingDef def, int level, Map<String, Long> price) {
-        if (seconds(v, def, level) > 0 && busyCitizens(v) + workers(v, def, level) > citizens(v)) {
-            return NO_CITIZEN;
-        }
-        return pay(v, price, 1);
+        return hands(v, workers(v, def, level)) ? pay(v, price, 1) : NO_CITIZEN; // also for what is done at once
     }
 
-    private void startJob(Village v, Village.Building b, BuildingDef def, int level, Map<String, Long> price, long now) {
+    private void startJob(Village v, Village.Building b, BuildingDef def, int level, Map<String, Long> price, long rest, long now) {
         long ms = buildMs(v, def, level);
         b.job = new Village.Job();
         b.job.startedAt = now;
         b.job.endsAt = now + ms;
         b.job.paid.putAll(price);
+        b.job.rest = rest;
         if (b.job.endsAt <= now) {
             finishJob(v, b);
         }
@@ -1329,12 +1611,21 @@ public final class VillageRules {
         if (!free(v, content.building(b.type), a.turn, a.x, a.y, b.id)) {
             return NO_ROOM;
         }
-        land.book(v, now);
-        b.x = a.x;
-        b.y = a.y;
-        b.turn = a.turn;
-        land.makeRoom(v);
+        moving(v, now, () -> {
+            b.x = a.x;
+            b.y = a.y;
+            b.turn = a.turn;
+        });
         return OK;
+    }
+
+    /** Buildings change their places. Some are close to a wonder that helps them now, and others are not any more. */
+    void moving(Village v, long now, Runnable change) {
+        land.book(v, now);
+        List<Village.Building> ripe = land.ripe(v, now);
+        change.run();
+        land.stay(v, ripe, now);
+        land.makeRoom(v);
     }
 
     /** A wonder can be taken down, to make place for another one of its age; and roads, trees, mines and what an event gave. */
@@ -1361,6 +1652,7 @@ public final class VillageRules {
         return OK;
     }
 
+    /** {@code target} is food if that shall be paid. With several walls {@code item} says which others, or nothing if any of that level will do. */
     private String upgrade(Village v, Action a, long now) {
         Village.Building b = v.at(a.building);
         if (b == null) {
@@ -1370,11 +1662,8 @@ public final class VillageRules {
         if (def.is(Land.ROAD)) {
             return land.pave(v, now);
         }
-        if (b.job != null || def.id.equals(Voyages.DOCK) && voyages.busy(v) || def.id.equals(Growth.LIBRARY) && laws.lesson(v, Growth.LIBRARY) != null) {
+        if (b.job != null || occupied(v, def, now)) {
             return BUSY;
-        }
-        if (def.id.equals(Growth.CASTLE) && voyages.anybody(v)) {
-            return GENERAL_AWAY;
         }
         if (b.level >= def.levels.size()) {
             return MAX_LEVEL;
@@ -1385,39 +1674,67 @@ public final class VillageRules {
         if (def.at(b.level + 1).playerLevel > playerLevel(v)) {
             return LEVEL_REQUIRED;
         }
-        if (def.is("wall") && a.count > 1) {
-            return upgradeAlike(v, b, def, a.count, now);
+        Map<String, Long> price = a.target.equals(FOOD) ? otherPrice(v, def, b.level + 1) : buildPrice(v, def, b.level + 1);
+        if (price == null) {
+            return BAD_REQUEST;
         }
-        long ready = waiting(v, b, now);
-        Map<String, Long> price = buildPrice(v, def, b.level + 1);
+        if (def.is("wall") && a.count > 1) {
+            return upgradeAlike(v, b, def, a, price, now);
+        }
+        long rest = waiting(v, b, now);
         String gate = payForJob(v, def, b.level + 1, price);
         if (!gate.equals(OK)) {
             return gate;
         }
-        if (ready > 0) { // bring in what is ready, as far as there is room; the works are closed from now on
-            gather(v, levelOf(b).produces, ready);
+        if (rest > 0) { // bring in what is ready, as far as there is room; the rest is kept until the works open again
+            rest -= gather(v, levelOf(b).produces, rest);
+            rest = rest * levelOf(b).ratePerHour / rate(v, levelOf(b), b); // without what helps now: otherwise it would help once more every time that work begins
         }
-        startJob(v, b, def, b.level + 1, price, now);
+        startJob(v, b, def, b.level + 1, price, rest, now);
         return OK;
     }
 
-    /** Many walls of one level at once, this one first: all that were asked for, or none. */
-    private String upgradeAlike(Village v, Village.Building first, BuildingDef def, int count, long now) {
+    /** Whether such a list of numbers names this thing. Without a list everything will do. */
+    private static boolean among(Village v, String list, int id) {
+        if (list == null || list.equals("")) {
+            return true;
+        }
+        String all = "," + list + ",";
+        if (all.contains("," + id + ",")) {
+            return true;
+        }
+        if (v.numbered != null) { // below zero there it is the number the device has given, as in all other steps
+            for (Map.Entry<Integer, Integer> e : v.numbered.entrySet()) {
+                if (e.getValue() == id && all.contains("," + -e.getKey() + ",")) {
+                    return true;
+                }
+            }
+        }
+        return (v.numbered == null || !v.numbered.containsKey(id)) && all.contains("," + -id + ",");
+    }
+
+    /** This piece of wall, and with it as many others of its level as {@code count} says: those that {@code item} names, or any. */
+    List<Village.Building> alike(Village v, Village.Building first, Action a) {
         List<Village.Building> alike = new ArrayList<>();
         alike.add(first);
         for (Village.Building b : v.buildings) {
-            if (alike.size() < count && b != first && b.type.equals(first.type) && b.level == first.level && b.job == null) {
+            if (alike.size() < a.count && b != first && b.type.equals(first.type) && b.level == first.level && b.job == null && among(v, a.item, b.id)) {
                 alike.add(b);
             }
         }
+        return alike;
+    }
+
+    /** Many walls of one level at once: all that were asked for, or none. */
+    private String upgradeAlike(Village v, Village.Building first, BuildingDef def, Action a, Map<String, Long> price, long now) {
+        List<Village.Building> alike = alike(v, first, a);
         int next = first.level + 1;
-        Map<String, Long> price = buildPrice(v, def, next);
-        String gate = def.at(next).seconds > 0 ? BAD_REQUEST : pay(v, price, alike.size());
+        String gate = def.at(next).seconds > 0 ? BAD_REQUEST : hands(v, workers(v, def, next)) ? pay(v, price, alike.size()) : NO_CITIZEN;
         if (!gate.equals(OK)) {
             return gate;
         }
         for (Village.Building b : alike) {
-            startJob(v, b, def, next, price, now);
+            startJob(v, b, def, next, price, 0, now);
         }
         return OK;
     }
@@ -1439,8 +1756,8 @@ public final class VillageRules {
             v.buildings.remove(b);
             warBase.forget(v, b.id);
         } else {
-            b.job = null;
             b.since = weekly(b) ? b.since : now;
+            reopen(v, b, now);
         }
         return OK;
     }
@@ -1532,11 +1849,17 @@ public final class VillageRules {
         if (facilityLevel(v, facility) == 0) {
             return FACILITY_REQUIRED;
         }
-        if (u != null ? !knows(v, u) : i.house > facilityLevel(v, facility)) {
+        if (u != null ? !allows(v, u) : i.house > facilityLevel(v, facility)) {
             return FACILITY_REQUIRED;
         }
-        if (i != null && i.houseTo > 0 && i.houseTo < facilityLevel(v, facility)) { // the Camp has others for this one now
+        if (u != null && !knows(v, u)) {
+            return LESSON_REQUIRED;
+        }
+        if (outgrown(v, a.target)) {
             return NOTHING_THERE;
+        }
+        if (resting(v, facility)) {
+            return BUSY;
         }
         if (usedCapacity(v, facility) + spaceOf(v, a.target) * a.count > capacity(v, facility)) {
             return CAPACITY;
@@ -1544,19 +1867,37 @@ public final class VillageRules {
         if (queued(v, facility) + spaceOf(v, a.target) * a.count > queueRoom(v, facility)) {
             return LIMIT_REACHED;
         }
-        Village.Queue q = v.queues.computeIfAbsent(facility, k -> new Village.Queue());
-        if (q.batches.size() >= MAX_BATCHES && !joins(v, q, a.target)) {
+        Village.Queue q = v.queues.get(facility);
+        if (q != null && q.batches.size() >= MAX_BATCHES && !joins(v, q, a.target)) {
             return LIMIT_REACHED;
         }
         String gate = pay(v, trainPrice(v, a.target), a.count);
         if (gate.equals(OK)) {
             enqueue(v, a.target, a.count, now);
+            haste.replaced(v, a.target, a.count);
         }
         return gate;
     }
 
+    /** Whether the Mercenary Camp has others for this army now. */
+    private boolean outgrown(Village v, String item) {
+        TacticDef i = content.tactic(item);
+        return i != null && i.houseTo > 0 && i.houseTo < facilityLevel(v, i.facility);
+    }
+
+    /** So many more of these can be ordered now: the quarters and the queue must have room for them, and only so many different orders can wait. */
+    public int orderable(Village v, String item) {
+        String facility = facilityOf(item);
+        Village.Queue q = v.queues.get(facility);
+        if (q != null && q.batches.size() >= MAX_BATCHES && !joins(v, q, item)) {
+            return 0;
+        }
+        int free = Math.min(capacity(v, facility) - usedCapacity(v, facility), queueRoom(v, facility) - queued(v, facility));
+        return Math.max(0, free) / spaceOf(v, item);
+    }
+
     /** Whether the last ones in the queue are the same, made in the same time for the same price: more of them join those, so that one tap for each does not fill the queue. */
-    private boolean joins(Village v, Village.Queue q, String item) {
+    boolean joins(Village v, Village.Queue q, String item) {
         if (q.batches.isEmpty()) {
             return false;
         }
@@ -1625,10 +1966,10 @@ public final class VillageRules {
         if (u == null || !u.trainable) {
             return BAD_REQUEST;
         }
-        if (v.study != null) {
+        if (!studyPlace(v, u.id) || shut(v, BLACKSMITH)) {
             return BUSY;
         }
-        int next = v.unitLevel(u.id) + 1;
+        int next = nextLevel(v, u.id);
         if (next > u.levels.size()) {
             return MAX_LEVEL;
         }
@@ -1642,25 +1983,35 @@ public final class VillageRules {
         return begin(v, u.id, studyPrice(v, u, next), studyMs(v, u, next), now);
     }
 
+    /** Whether the Blacksmith has a place for this upgrade. There is a second one for Crowns, but not for the same troops at the same time. */
+    public boolean studyPlace(Village v, String what) {
+        return v.study == null || v.secondStudy == null && v.desks.contains(BLACKSMITH) && !v.study.unit.equals(what);
+    }
+
     private String begin(Village v, String what, Map<String, Long> price, long ms, long now) {
         String gate = pay(v, price, 1);
         if (!gate.equals(OK)) {
             return gate;
         }
-        v.study = new Village.Study();
-        v.study.unit = what;
-        v.study.startedAt = now;
-        v.study.endsAt = now + ms;
-        v.study.paid.putAll(price);
+        Village.Study s = new Village.Study();
+        s.unit = what;
+        s.startedAt = now;
+        s.endsAt = now + ms;
+        s.paid.putAll(price);
+        if (v.study == null) {
+            v.study = s;
+        } else {
+            v.secondStudy = s;
+        }
         return OK;
     }
 
     /** A coalition that has been made stronger sends more troops, in this war and in every other. */
     private String strengthen(Village v, CoalitionDef c, long now) {
-        if (v.study != null) {
+        if (!studyPlace(v, c.id) || shut(v, BLACKSMITH)) {
             return BUSY;
         }
-        int next = v.unitLevel(c.id) + 1;
+        int next = nextLevel(v, c.id);
         if (next > c.levels.size()) {
             return MAX_LEVEL;
         }
@@ -1673,29 +2024,56 @@ public final class VillageRules {
         return begin(v, c.id, coalitionStudyPrice(v, c, next), coalitionStudyMs(v, c, next), now);
     }
 
-    private String cancelStudy(Village v, long now) {
-        if (v.study == null || studied(v, now)) {
+    /** {@code target} is what is being upgraded. An app that knows only one place says nothing and means the first one. */
+    private String cancelStudy(Village v, Action a, long now) {
+        boolean second = v.secondStudy != null && v.secondStudy.unit.equals(a.target);
+        Village.Study s = second ? v.secondStudy : v.study;
+        if (s == null || !a.target.isEmpty() && !s.unit.equals(a.target) || s.endsAt <= now) {
             return NOTHING_THERE;
         }
-        regret(v, v.study.paid, v.study.startedAt, now);
-        v.study = null;
+        regret(v, s.paid, s.startedAt, now);
+        if (!second) {
+            v.study = v.secondStudy;
+        }
+        v.secondStudy = null;
         return OK;
     }
 
-    /** The Blacksmith is done, and the new level waits to be claimed. Until then nothing else can be begun there. */
-    public boolean studied(Village v, long now) {
-        return v.study != null && v.study.endsAt <= now;
+    /** So many upgrades are done at the Blacksmith and wait to be claimed. Until then nothing else can be begun at their places. */
+    public int studiesDone(Village v, long now) {
+        return (v.study != null && v.study.endsAt <= now ? 1 : 0) + (v.secondStudy != null && v.secondStudy.endsAt <= now ? 1 : 0);
     }
 
-    /** From now on everybody of this kind is better, also those who are in the camp already. */
+    /** The Blacksmith is done with something, and the new level waits to be claimed. */
+    public boolean studied(Village v, long now) {
+        return studiesDone(v, now) > 0;
+    }
+
+    /** Whether the Blacksmith still works on an upgrade. */
+    private boolean studying(Village v, long now) {
+        return v.study != null && v.study.endsAt > now || v.secondStudy != null && v.secondStudy.endsAt > now;
+    }
+
+    /** From now on everybody of this kind is better, also those who are in the camp already. Whatever is done is claimed together. */
     String claimStudy(Village v, long now) {
         if (!studied(v, now)) {
             return NOTHING_THERE;
         }
-        v.unitLevels.put(v.study.unit, v.unitLevel(v.study.unit) + 1);
-        v.count("researched", 1);
-        v.study = null;
+        if (v.secondStudy != null && v.secondStudy.endsAt <= now) {
+            improve(v, v.secondStudy.unit);
+            v.secondStudy = null;
+        }
+        if (v.study.endsAt <= now) {
+            improve(v, v.study.unit);
+            v.study = v.secondStudy;
+            v.secondStudy = null;
+        }
         return OK;
+    }
+
+    private void improve(Village v, String what) {
+        v.unitLevels.put(what, nextLevel(v, what));
+        v.count("researched", 1);
     }
 
     /** What is under way keeps the time it was given, and what waits in the producers stays as much as it was. */
@@ -1709,6 +2087,9 @@ public final class VillageRules {
         Map<String, Long> price = nationPrice(v);
         if (era(v) < content.rules.nationEra || price == null) {
             return ERA_REQUIRED;
+        }
+        if (!v.nation.isEmpty() && !hands(v, citizens(v))) { // everybody takes part in that, but it takes no time
+            return NO_CITIZEN;
         }
         String gate = pay(v, price, 1);
         if (!gate.equals(OK)) {
@@ -1753,13 +2134,17 @@ public final class VillageRules {
         }
     }
 
-    /** Food, gold and oil beyond what the stores hold are lost; there is room for everything else. */
-    void stock(Village v, String what, long amount) {
-        if (content.common(what)) {
-            grant(v, what, amount);
-        } else {
-            v.resources.put(what, v.amount(what) + amount);
+    /** Whether it is lost if the town has no room for it: food, gold and oil, and Rubies. There is room for everything else. */
+    boolean spills(String what) {
+        return content.common(what) || what.equals(Goods.RUBIES);
+    }
+
+    long stock(Village v, String what, long amount) {
+        if (spills(what)) {
+            return grant(v, what, amount);
         }
+        v.resources.put(what, v.amount(what) + amount);
+        return amount;
     }
 
     /** Adds as much as there is room for and returns it. */
@@ -1783,14 +2168,14 @@ public final class VillageRules {
         return older.get(Math.min(Math.max(0, attacker - era), older.size() - 1));
     }
 
-    /** What an attacker of that age could take from the stores: a share of everything, up to so much of a kind, less what the nation and what was learned keep safe. */
+    /** What an attacker of that age could take from the stores: a share of everything, less what the nation and what was learned keep safe, up to so much of a kind. */
     public TreeMap<String, Long> raidable(Village v, int attacker) {
         TreeMap<String, Long> loot = new TreeMap<>();
         Content.RaidDef raid = content.rules.raid;
         int era = era(v);
         for (Content.NamedDef r : content.resources) {
             long share = v.amount(r.id) * raid.shareOf(r.id, era) / 100 * prey(era, attacker) / 100;
-            loot.put(r.id, hidden(v, r.id, Math.min(raid.mostOf(r.id, era), share)));
+            loot.put(r.id, Math.min(limit(v, r.id), hidden(v, share)));
         }
         return loot;
     }
@@ -1803,5 +2188,32 @@ public final class VillageRules {
         }
         v.guestsRest = a.count == 0;
         return OK;
+    }
+
+    /** Which general defends the town from the Pentagon; an empty name for none. */
+    private String station(Village v, Action a) {
+        if (!a.target.isEmpty() && !v.generals.containsKey(a.target)) {
+            return BAD_REQUEST;
+        }
+        if (!a.target.isEmpty() && !posting(v)) {
+            return FACILITY_REQUIRED;
+        }
+        v.stationed = a.target;
+        return OK;
+    }
+
+    /** Whether a general can wait in the Pentagon: it has to be finished, and he needs a Castle all the same. */
+    public boolean posting(Village v) {
+        return complete(v, Growth.PENTAGON) && best(v, Growth.CASTLE) > 0;
+    }
+
+    /** Whether a general is in the Castle and well: as long as one is, it hits harder. That their owner does not let them out changes nothing. */
+    public boolean led(Village v) {
+        for (Map.Entry<String, Village.General> e : v.generals.entrySet()) {
+            if (e.getValue().restUntil == 0 && (!e.getKey().equals(v.stationed) || !posting(v))) {
+                return true;
+            }
+        }
+        return false;
     }
 }

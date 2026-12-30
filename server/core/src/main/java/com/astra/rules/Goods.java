@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 /** Rewards and what they consist of: trade goods, blessings, peace treaties, troop tactics. And what trade goods are for: coalitions. */
 public final class Goods {
@@ -20,6 +21,10 @@ public final class Goods {
     public static final String EMBASSY = "embassy";
     public static final String STRONGHOLD = "stronghold";
     public static final String TREATY = "treaty";
+    /** In a note of what came in: this one had no room. */
+    public static final String LOST = "lost:";
+    /** Traps that went off are set again by themselves, for nothing. */
+    static final String REARM = "rearm";
 
     /** Coalitions from this level on ask for less once a law says so. */
     private static final int HIGH = 5;
@@ -57,7 +62,7 @@ public final class Goods {
     public Map<String, Long> worth(RewardDef r, int era) {
         Map<String, Long> all = new TreeMap<>();
         if (r.share > 0) {
-            for (Map.Entry<String, Long> e : content.eras.get(era - 1).bounty.entrySet()) {
+            for (Map.Entry<String, Long> e : content.eras.get(era - 1).wage.entrySet()) {
                 all.put(e.getKey(), VillageRules.portion(e.getValue(), r.share));
             }
         }
@@ -74,18 +79,46 @@ public final class Goods {
         }
     }
 
-    /** Gives what the town went and got for itself, which counts as collected. */
+    /** Gives what the town went and got for itself, which counts as collected as far as there is room for it. */
     void earn(Village v, RewardDef r) {
-        collected(v, worth(r, rules.era(v)));
+        Map<String, Long> all = worth(r, rules.era(v));
+        for (Map.Entry<String, Long> e : spills(v, all).entrySet()) {
+            all.put(e.getKey(), all.get(e.getKey()) - e.getValue());
+        }
+        collected(v, all);
         give(v, r, v.cargo);
     }
 
-    /** Puts a reward into the town and notes in {@code note} what it was, even if the stores had no room for all of it. */
-    public void give(Village v, RewardDef r, TreeMap<String, Long> note) {
-        for (Map.Entry<String, Long> e : worth(r, rules.era(v)).entrySet()) {
-            rules.stock(v, e.getKey(), e.getValue());
-            note.merge(e.getKey(), e.getValue(), Long::sum);
+    /** The food, gold, oil and Rubies of this for which the town has no room. */
+    public Map<String, Long> spills(Village v, Map<String, Long> all) {
+        Map<String, Long> over = new TreeMap<>();
+        for (Map.Entry<String, Long> e : all.entrySet()) {
+            long rest = rules.spills(e.getKey()) ? e.getValue() - Math.max(0, rules.storage(v, e.getKey()) - v.amount(e.getKey())) : 0;
+            if (rest > 0) {
+                over.put(e.getKey(), rest);
+            }
         }
+        return over;
+    }
+
+    /** Puts all of this into the town and notes in {@code note} what came in, and with {@link #LOST} before it that for which the stores had no room. */
+    public void bring(Village v, Map<String, Long> all, TreeMap<String, Long> note) {
+        Map<String, Long> over = spills(v, all);
+        for (Map.Entry<String, Long> e : all.entrySet()) {
+            rules.stock(v, e.getKey(), e.getValue());
+            long rest = over.getOrDefault(e.getKey(), 0L);
+            if (e.getValue() > rest) {
+                note.merge(e.getKey(), e.getValue() - rest, Long::sum);
+            }
+            if (rest > 0) {
+                note.merge(LOST + e.getKey(), rest, Long::sum);
+            }
+        }
+    }
+
+    /** Puts a reward into the town and notes in {@code note} what it was. */
+    public void give(Village v, RewardDef r, TreeMap<String, Long> note) {
+        bring(v, worth(r, rules.era(v)), note);
         for (int i = 0; i < r.goods + r.national; i++) {
             String good = anyGood(v, i >= r.goods);
             if (!good.isEmpty()) {
@@ -127,13 +160,27 @@ public final class Goods {
             if (!fits(v, r)) {
                 return VillageRules.CAPACITY;
             }
+            if (item.shipment && !lands(v, r)) {
+                return VillageRules.STORAGE_FULL;
+            }
         }
         v.cargo.clear();
         if (v.luck != 0) {
-            earn(v, chest.get(rules.growth.roll(v, chest.size())));
+            RewardDef r = chest.get(rules.growth.roll(v, chest.size()));
+            earn(v, item.spread == 0 ? r : richer(r, rules.growth.roll(v, 2 * item.spread + 1) - item.spread, false));
         }
         v.count("opened", 1);
         return VillageRules.OK;
+    }
+
+    /** Whether the stores have a little room for what a shipment brings: that is enough to open it, and what does not fit is lost. */
+    private boolean lands(Village v, RewardDef r) {
+        for (String what : worth(r, rules.era(v)).keySet()) {
+            if (content.common(what) && rules.storage(v, what) - v.amount(what) < content.depot.shipRoom) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** The last of these that begins at so many or fewer; the first one if none does. */
@@ -161,7 +208,7 @@ public final class Goods {
 
     /**
      * Puts the trade goods into the town that its troops bring home from a battle won with so many stars against somebody of {@code nation}, and notes them. Only the server does this.
-     * Something that was learned can make each of them more likely, and {@code more} of each come if any does.
+     * Something that was learned can make each of them more likely, and {@code more} of each come if any does. Barbarians have no nation that is known for anything.
      */
     public void won(Village v, int stars, String nation, int more, int least, TreeMap<String, Long> note) {
         int era = rules.era(v) - 1;
@@ -174,8 +221,25 @@ public final class Goods {
             if (rules.growth.roll(v, 1000) >= w.chance.get(era) * 10 + luck) {
                 continue;
             }
-            long count = Math.max(least, w.least.get(era) + rules.growth.roll(v, w.more.get(era) - w.least.get(era) + 1) + more);
-            note.merge(good, rules.grant(v, good, count), Long::sum);
+            carry(v, good, Math.max(least, w.least.get(era) + rules.growth.roll(v, w.more.get(era) - w.least.get(era) + 1) + more), note);
+        }
+    }
+
+    /** The same for a battle of the campaign: common goods, and only chance decides which. */
+    public void wonMission(Village v, int stars, TreeMap<String, Long> note) {
+        for (int i = 0; stars >= content.depot.missionStars && i < content.depot.missionGoods; i++) {
+            carry(v, anyGood(v, false), 1, note);
+        }
+    }
+
+    /** What troops bring home is lost if there is no room for it, trade goods too. */
+    private void carry(Village v, String good, long count, TreeMap<String, Long> note) {
+        long kept = rules.grant(v, good, count);
+        if (kept > 0) {
+            note.merge(good, kept, Long::sum);
+        }
+        if (kept < count) {
+            note.merge(LOST + good, count - kept, Long::sum);
         }
     }
 
@@ -183,6 +247,10 @@ public final class Goods {
 
     /** What the blessings at work give of one kind. */
     public int sum(Village v, String kind) {
+        return tenths(v, kind) / 10;
+    }
+
+    public int tenths(Village v, String kind) {
         int total = 0;
         for (Village.Boost b : v.boosts) {
             ItemDef i = content.item(b.item);
@@ -191,14 +259,14 @@ public final class Goods {
         return total;
     }
 
-    /** What a blessing gives of one kind in this town. */
+    /** What a blessing gives of one kind in this town, in tenths. */
     public int given(Village v, ItemDef i, String kind) {
-        int amount = Growth.amountOf(i.gives, kind);
+        int amount = 10 * Growth.amountOf(i.gives, kind);
         if (amount == 0 || i.works == 0 && uses(i) == 0) {
             return amount;
         }
         int more = rules.growth.learned(v, "blessing") + rules.growth.learned(v, "bless:" + i.id); // nothing else than learning does this, or it would go in circles
-        return (int) VillageRules.portion(amount, 100 + more / 10);
+        return (int) VillageRules.more(amount, more);
     }
 
     /** For how many battles it is good, 0 if it goes by the clock. */
@@ -253,14 +321,33 @@ public final class Goods {
         }
     }
 
-    /** The town has attacked, or was attacked: what is good for so many battles has served in one more. */
-    public void served(Village v, boolean attack, long now) {
+    /**
+     * The town has attacked: what is good for so many attacks has served in one more. What helps the troops of one hall has done so only if some of
+     * them came onto the field. {@code came}: the words for all who did, see {@link Growth#wordsFor}.
+     */
+    public void attacked(Village v, TreeSet<String> came, long now) {
         for (int i = v.boosts.size() - 1; i >= 0; i--) {
-            Village.Boost b = v.boosts.get(i);
-            ItemDef item = content.item(b.item);
-            if (b.uses == 0 || item == null || attack != item.attacks > 0) {
-                continue;
+            ItemDef item = content.item(v.boosts.get(i).item);
+            String kind = item == null || item.attacks == 0 ? "" : item.gives.get(0).kind;
+            if (!kind.isEmpty() && (kind.indexOf(":") < 0 || came.contains(kind.substring(kind.indexOf(":") + 1)))) {
+                serve(v, v.boosts.get(i), now);
             }
+        }
+    }
+
+    /** The town was attacked. What sets its traps again has served if any had gone off, everything else that protects it only if it has suffered enough. */
+    public void defended(Village v, boolean suffered, boolean sprung, long now) {
+        for (int i = v.boosts.size() - 1; i >= 0; i--) {
+            ItemDef item = content.item(v.boosts.get(i).item);
+            if (item != null && item.defences > 0 && (item.gives.get(0).kind.equals(REARM) ? sprung : suffered)) {
+                serve(v, v.boosts.get(i), now);
+            }
+        }
+    }
+
+    /** One battle less. What the town was granted goes by the clock alone. */
+    private void serve(Village v, Village.Boost b, long now) {
+        if (b.uses > 0) {
             b.uses--;
             if (b.uses == 0) {
                 rules.keeping(v, now, () -> v.boosts.remove(b));
@@ -382,10 +469,9 @@ public final class Goods {
     public Map<String, Long> coalitionPrice(Village v, CoalitionDef c) {
         Map<String, Long> price = new TreeMap<>();
         int level = v.unitLevel(c.id);
-        int less = Math.min(Growth.MOST_OFF, rules.growth.sum(v, "cost:coalition", false));
         int fewer = rules.growth.sum(v, "cost:coalition:goods", false) + (level >= HIGH ? rules.growth.sum(v, "cost:coalition:goods:" + HIGH, false) : 0);
         for (Map.Entry<String, Long> e : c.levels.get(level - 1).goods.entrySet()) {
-            price.put(e.getKey(), Math.max(1, VillageRules.portion(e.getValue(), 100 - less) - fewer));
+            price.put(e.getKey(), Math.max(1, e.getValue() - fewer));
         }
         return price;
     }
@@ -418,6 +504,9 @@ public final class Goods {
         }
         if (v.formed.size() >= room) {
             return VillageRules.LIMIT_REACHED;
+        }
+        if (rules.shut(v, EMBASSY)) {
+            return VillageRules.BUSY;
         }
         String gate = rules.pay(v, coalitionPrice(v, c), 1);
         if (!gate.equals(VillageRules.OK)) {

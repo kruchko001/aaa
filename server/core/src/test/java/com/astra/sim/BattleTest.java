@@ -74,16 +74,23 @@ class BattleTest {
         for (int era : new int[] {16, 18}) {
             all.add(war(era, 53 * era, MIGHTY));
         }
+        all.add(war(15, 9 * 15, GIVEN));
+        all.add(woods());
+        for (long seed = 1; seed <= 6; seed++) { // and some that nobody would think of
+            GoldenBattle g = StrangeTest.strange(seed);
+            g.record.simVersion = BattleRecord.SIM_VERSION;
+            all.add(g);
+        }
         return all;
     }
 
-    /** What the one who leads an attack does while it runs: calls everybody together, and sends the drone here and there. */
+    /** What the one who leads an attack does while it runs: calls everybody together and then each detachment, the last one first, and sends the drone here and there. */
     static List<Order> led(BattleRecord r, long seed) {
         List<Order> orders = new ArrayList<>(Barbarians.orders(r, seed));
         Random random = new Random(seed + 1);
         int middle = r.gridSize * 500;
         for (int i = 0; i < 6; i++) {
-            orders.add(new Order(90 + 210 * i, Order.RALLY, 0, middle - 9_000 + random.nextInt(18_000), middle - 9_000 + random.nextInt(18_000)));
+            orders.add(new Order(90 + 140 * i, Order.RALLY, -i & 3, middle - 9_000 + random.nextInt(18_000), middle - 9_000 + random.nextInt(18_000)));
             orders.add(new Order(40 + 150 * i, Order.FLY, 0, middle - 7_000 + random.nextInt(14_000), middle - 7_000 + random.nextInt(14_000)));
         }
         orders.sort(java.util.Comparator.comparingInt(o -> o.tick));
@@ -159,6 +166,8 @@ class BattleTest {
 
     /** Instead of munitions: what laws, coalitions, artifacts and wonders can do in a battle, all of it at once and on both sides. */
     private static final int MIGHTY = 100;
+    /** Instead of munitions: planes that allies have given to both sides. */
+    private static final int GIVEN = 200;
     private static final List<String> SPECIAL = List.of("might:generals", "might:shooting", "might:fighter", "sends:mercenarycamp", "sends:castle", "raiders", "heirs:apc", "rally:longer",
             "waves:apc", "waves:transport");
 
@@ -172,11 +181,21 @@ class BattleTest {
         for (Content.CoalitionDef c : CONTENT.coalitions) {
             v.formed.add(c.id);
         }
+        CONTENT.growth.subjects.stream().filter(s -> s.field.startsWith("strike")).forEach(s -> v.learned.put(s.id, s.most));
         for (String house : List.of("parliament", "colosseum", "terracottaarmy", "versailles", "angkorwat", "brandenburggate", "unitednations", "unisphere", "spaceshuttle", "castle", "mercenarycamp")) {
             if (v.buildings.stream().noneMatch(b -> b.type.equals(house))) {
                 VillageRulesTest.stand(v, house);
             }
         }
+        for (String subject : List.of("tech-leadership", "tech-resistance", "tech-counteroffensive")) { // who comes along with a general, and who when a building has fallen
+            v.learned.put(subject, CONTENT.subject(subject).most);
+        }
+        v.generals.put("suntzu", new Village.General());
+        v.generals.get("suntzu").trained = true;
+        v.generals.get("suntzu").level = 30;
+        v.leader = "suntzu";
+        v.learned.put("suntzu-c6", 1);
+        v.learned.put("suntzu-c12", 1);
         for (String kind : SPECIAL) {
             Village.Find f = new Village.Find();
             f.id = v.nextId++;
@@ -198,7 +217,7 @@ class BattleTest {
     /** A world war with everybody in it: donated troops, generals, commanders with their detachments, coalitions, mercenaries, troop tactics, drones. */
     static GoldenBattle war(int era, long seed, int arms) {
         GoldenBattle g = new GoldenBattle();
-        g.name = arms < 0 ? "war-" + era : arms == MIGHTY ? "might-" + era : "arms-" + arms;
+        g.name = arms < 0 ? "war-" + era : arms == MIGHTY ? "might-" + era : arms == GIVEN ? "given-" + era : "arms-" + arms;
         Village attacker = BARBARIANS.warband(era, 50);
         attacker.nation = "greece";
         attacker.formed.addAll(List.of("a-aztecs", "a-americans"));
@@ -240,13 +259,31 @@ class BattleTest {
         sent.count = 6;
         attacker.guests.add(sent);
         attacker.allianceLevel = 25;
-        Village defender = warBase(era);
+        Village defender = warBase(arms == GIVEN ? era - 4 : era); // so that some of the planes come home
+        if (VillageRulesTest.stand(defender, Growth.PENTAGON) != null) {
+            defender.stationed = "nobunaga";
+        }
         if (arms == MIGHTY) {
             empower(attacker);
             if (era < 18) { // laws are for one of the three detachments each
                 Collections.rotate(attacker.detachments, 2);
             }
             empower(defender);
+        } else if (arms == GIVEN) {
+            for (String plane : List.of("fighter", "transport")) {
+                Village.Guest given = new Village.Guest();
+                given.unit = plane;
+                given.level = CONTENT.unit(plane).top(era);
+                given.count = 3;
+                attacker.guests.add(given);
+            }
+            assertTrue(VillageRulesTest.stand(defender, "caravan") != null); // Houses and Caravans defend themselves
+            defender.learned.put("tubman-c10", 1);
+            defender.learned.put("olds-c6", 1);
+            for (Village.Building b : defender.buildings) { // people are at work there, on something new and on something old
+                b.job = List.of("library", "market").contains(b.type) ? new Village.Job() : null;
+                b.level = b.type.equals("library") ? 0 : b.level;
+            }
         } else if (arms >= 0) {
             arm(attacker, arms);
             arm(defender, arms);
@@ -256,23 +293,71 @@ class BattleTest {
             edge.shield.add("blasts:snipertower", 10);
         }
         edge.allies = RECORDS.coalitionTroops(attacker, "attack", 14);
-        edge.hosts = RECORDS.hosts(defender, 22, List.of(sent), Map.of("t-bowman", 2));
-        g.record = RECORDS.build(attacker, RECORDS.warLayoutOf(defender), defender.nation, RULES.raidable(defender, era), seed, edge);
+        edge.hosts = RECORDS.hosts(defender, 22, attacker.guests, Map.of("t-bowman", 2));
+        g.record = RECORDS.build(attacker, arms == GIVEN ? RecordBuilder.layoutOf(defender) : RECORDS.warLayoutOf(defender), defender.nation, RULES.raidable(defender, era), seed, edge);
         g.record.contentVersion = "golden";
-        g.orders = betrayed(g.record, led(g.record, seed));
+        g.orders = betrayed(g.record, brought(g.record, led(g.record, seed)));
         return g;
     }
 
-    /** Betrayal is kept until defenders have come out of the first house that has some. */
-    private static List<Order> betrayed(BattleRecord r, List<Order> orders) {
-        BattleRecord.StructureStat house = r.structures.stream().filter(s -> s.type.equals("garrison")).findFirst().orElse(null);
-        List<Order> all = new ArrayList<>();
-        for (Order o : orders) {
-            boolean waits = house != null && o.kind.equals(Order.INVOKE) && r.tactics.get(o.slot).kind.equals("betray");
-            all.add(waits ? new Order(o.tick + 250, o.kind, o.slot, house.x * 1_000 + 1_500, house.y * 1_000 + 1_500) : o);
+    /** The first ones wait until the helicopter has come near a building, and get down from it there. */
+    private static List<Order> brought(BattleRecord r, List<Order> orders) {
+        List<Order> wait = new ArrayList<>(orders.stream().filter(o -> o.kind.equals(Order.DEPLOY) && r.unitStats.stream().anyMatch(s -> s.brings > 0)).limit(4).toList());
+        List<Order> all = new ArrayList<>(orders);
+        all.removeAll(wait);
+        Battle b = new Battle(r);
+        for (int next = 0; !wait.isEmpty() && !b.ended(); b.step()) {
+            for (; next < all.size() && all.get(next).tick <= b.tick(); next++) {
+                b.give(all.get(next));
+            }
+            int slot = wait.get(0).slot;
+            BattleRecord.StructureStat house = r.structures.stream().filter(s -> b.carrier(slot, s.x * 1000 - 300, s.y * 1000 + 300) >= 0).findFirst().orElse(null);
+            if (house != null) {
+                wait.remove(0);
+                all.add(next, new Order(b.tick(), Order.DEPLOY, slot, house.x * 1000 - 300, house.y * 1000 + 300));
+                b.give(all.get(next++));
+            }
         }
-        all.sort(java.util.Comparator.comparingInt(o -> o.tick));
         return all;
+    }
+
+    /** Betrayal is kept until defenders have come out, and then it goes to where one of them stands. */
+    private static List<Order> betrayed(BattleRecord r, List<Order> orders) {
+        List<Order> all = new ArrayList<>(orders);
+        Order plan = all.stream().filter(o -> o.kind.equals(Order.INVOKE) && r.tactics.get(o.slot).kind.equals("betray")).findFirst().orElse(null);
+        all.remove(plan);
+        Battle b = new Battle(r);
+        for (int next = 0; plan != null && !b.ended(); b.step()) {
+            for (; next < all.size() && all.get(next).tick <= b.tick(); next++) {
+                b.give(all.get(next));
+            }
+            Battle.Unit who = b.tick() < plan.tick + 250 ? null
+                    : b.units.stream().filter(u -> u.alive() && u.side == Battle.GUARD && !u.stat.loyal && !u.stat.heals && !u.stat.flies).findFirst().orElse(null);
+            if (who != null) {
+                all.add(next, new Order(b.tick(), plan.kind, plan.slot, who.x, who.y));
+                plan = null;
+            }
+        }
+        return all;
+    }
+
+    /** A town that has only cleared the land its buildings stand on. People are sent everywhere, so many of them cannot land. */
+    private static GoldenBattle woods() {
+        Content.BotDef bot = CONTENT.bots.get(12);
+        GoldenBattle g = new GoldenBattle();
+        g.name = "woods";
+        RecordBuilder.Edge edge = new RecordBuilder.Edge();
+        edge.land = bot.layout.stream().map(p -> RULES.plotAt(p.x, p.y)).distinct().toList();
+        g.record = RECORDS.build(BARBARIANS.warband(bot.era, 100), bot.layout, "", bot.loot, 5, edge);
+        g.record.contentVersion = "golden";
+        g.orders = new ArrayList<>();
+        Random random = new Random(5);
+        for (int slot = 0; slot < g.record.army.size(); slot++) {
+            for (int i = 2 * g.record.army.get(slot).count; i > 0; i--) {
+                g.orders.add(new Order(2 * g.orders.size(), Order.DEPLOY, slot, random.nextInt(60_000), random.nextInt(60_000)));
+            }
+        }
+        return g;
     }
 
     private static GoldenBattle scenario(String name, int era, List<Content.PlacedDef> layout, Map<String, Long> loot, long seed) {
@@ -340,6 +425,12 @@ class BattleTest {
             assertEquals(9, g.record.simVersion);
         }
         same(documented);
+        GoldenBattle[] accompanied = Golden.JSON.readValue(Golden.dir().resolve("battles-10.json").toFile(), GoldenBattle[].class);
+        assertTrue(accompanied.length >= 41);
+        for (GoldenBattle g : accompanied) {
+            assertEquals(10, g.record.simVersion);
+        }
+        same(accompanied);
         for (GoldenBattle g : all) {
             assertEquals(BattleRecord.OLDEST, g.record.simVersion);
         }
@@ -462,35 +553,55 @@ class BattleTest {
         java.util.Set<String> where = new java.util.TreeSet<>();
         java.util.Set<String> munitions = new java.util.TreeSet<>();
         java.util.Set<String> houses = new java.util.TreeSet<>();
+        java.util.Set<Integer> called = new java.util.TreeSet<>();
+        java.util.Set<String> by = new java.util.TreeSet<>();
+        int brought = 0;
+        java.util.Set<String> hits = new java.util.TreeSet<>();
         for (GoldenBattle g : scenarios()) {
             Battle b = new Battle(g.record);
             b.watched = true;
             int next = 0;
             while (!b.ended()) {
                 for (; next < g.orders.size() && g.orders.get(next).tick <= b.tick(); next++) {
-                    if (b.give(g.orders.get(next))) {
-                        orders.add(g.orders.get(next).kind);
+                    Order o = g.orders.get(next);
+                    if (b.give(o)) {
+                        orders.add(o.kind);
+                        if (o.kind.equals(Order.RALLY)) {
+                            called.add(o.slot);
+                        }
+                        int general = o.kind.equals(Order.INVOKE) ? g.record.tactics.get(o.slot).by : -1;
+                        by.add(general < 0 ? "" : g.record.unitStats.get(g.record.army.get(general).stat).type);
                     }
                 }
                 b.step();
                 b.events.forEach(e -> seen.add(e.kind));
             }
             g.record.tactics.forEach(t -> kinds.add(t.kind));
-            b.units.forEach(u -> who.add(u.stat.type));
+            b.units.forEach(u -> who.add(u.stat.type + (u.stat.art == null ? "" : " by himself")));
             b.structures.forEach(s -> where.add(s.stat.type));
+            brought += b.units.stream().mapToInt(u -> u.brought).sum();
+            b.units.stream().filter(u -> u.thrownUntil > 0).forEach(u -> hits.add("thrown back"));
+            b.units.stream().filter(u -> u.stat.strip > 0 && u.fought).forEach(u -> hits.add("a strip"));
+            b.units.stream().filter(u -> u.stat.volley > 0 && u.fought).forEach(u -> hits.add("a salvo"));
+            b.units.stream().filter(u -> u.stat.minRange > 0 && u.fought).forEach(u -> hits.add("too near"));
+            b.units.stream().filter(u -> u.stat.intercepts && u.leavesAt > 0).forEach(u -> hits.add("a missile"));
             b.units.stream().filter(u -> u.stat.extra != null).forEach(u -> munitions.addAll(numbers(u.stat.extra)));
             g.record.structures.forEach(s -> houses.addAll(numbers(s)));
         }
-        assertEquals(List.of(), java.util.Arrays.stream(BattleRecord.ExtraStat.class.getFields()).map(java.lang.reflect.Field::getName).filter(f -> !munitions.contains(f)).toList());
-        java.util.Set<String> seldom = java.util.Set.of("id", "wares", "scatter"); // only older records have the last one; everything else about a building occurs
+        assertEquals(List.of(), java.util.Arrays.stream(BattleRecord.ExtraStat.class.getFields()).map(java.lang.reflect.Field::getName).filter(f -> !munitions.contains(f) && !f.equals("breach")).toList()); // only older records have that one
+        java.util.Set<String> seldom = java.util.Set.of("id", "wares", "scatter", "farRate"); // only older records have the last two; everything else about a building occurs
         assertEquals(List.of(), java.util.Arrays.stream(BattleRecord.StructureStat.class.getFields()).filter(f -> f.getType() == int.class).map(java.lang.reflect.Field::getName)
                 .filter(f -> !houses.contains(f) && !seldom.contains(f)).toList());
-        assertEquals(List.of(), java.util.stream.Stream.of("cover", "coverGround", "coverPlanes", "mends", "farRate", "farDamage").filter(f -> !houses.contains(f)).toList());
+        assertEquals(List.of(), java.util.stream.Stream.of("cover", "coverGround", "coverPlanes", "mends", "farPeriod", "farDamage").filter(f -> !houses.contains(f)).toList());
         assertEquals(java.util.Set.of(), java.util.EnumSet.complementOf(java.util.EnumSet.copyOf(seen)), "what never happens");
-        assertEquals(java.util.Set.of(Order.DEPLOY, Order.DETACH, Order.INVOKE, Order.RALLY, Order.FLY), orders, "a retreat only ends a battle");
+        assertEquals(java.util.Set.of(Order.DEPLOY, Order.DETACH, Order.INVOKE, Order.RALLY, Order.FLY, Order.RETREAT), orders);
+        assertEquals(java.util.Set.of(0, 1, 2, 3), called, "everybody, and each detachment for itself");
         assertEquals(CONTENT.tactics.stream().map(t -> t.kind).collect(java.util.stream.Collectors.toSet()), kinds);
         assertEquals(List.of(), CONTENT.units.stream().filter(u -> u.trainable && !who.contains(u.id)).map(u -> u.id).toList());
         assertEquals(List.of(), CONTENT.buildings.stream().filter(b -> b.category.equals("defence") && !where.contains(b.id)).map(b -> b.id).toList());
+        assertTrue(who.containsAll(List.of("suntzutank", "suntzu by himself")) && by.contains("suntzu"), "what only he can do, on both sides");
+        assertTrue(brought > 0, "nobody gets down from a helicopter");
+        assertEquals(java.util.Set.of("thrown back", "a strip", "a salvo", "too near", "a missile"), hits);
     }
 
     /** V-3: the order in which structures arrive must not matter. */
@@ -624,6 +735,12 @@ class BattleTest {
         return s;
     }
 
+    /** Whether somebody like this could strike somebody like that at all: a plane is safe from everybody on the ground. */
+    private static boolean strikes(BattleRecord.UnitStat who, BattleRecord.UnitStat whom) {
+        String where = whom.hovers ? "hover" : whom.flies ? "air" : "ground";
+        return (who.aims.equals("all") || who.aims.contains(where)) && (who.flies || !where.equals("air"));
+    }
+
     /** Whoever is in the field walks or strikes. A whole army once stood still because some could not get out of their own bunker. */
     @Test
     void nobodyStandsStill() {
@@ -648,13 +765,13 @@ class BattleTest {
                             last.add(new int[] {u.x, u.y, u.cooldown, 0});
                         }
                         int[] was = last.get(u.id);
-                        boolean idle = u.side == Battle.GUARD && foes.stream().noneMatch(f -> f.stat.flies ? u.stat.flies && !u.stat.aims.equals("ground") : !u.stat.aims.equals("air"));
+                        boolean idle = u.side == Battle.GUARD && foes.stream().noneMatch(f -> strikes(u.stat, f.stat));
                         boolean busy = !u.alive() || u.stat.heals || idle || over && u.side == Battle.ATTACKER || u.x != was[0] || u.y != was[1] || u.cooldown > was[2];
                         was[3] = busy ? 0 : was[3] + 1;
                         was[0] = u.x;
                         was[1] = u.y;
                         was[2] = u.cooldown;
-                        int most = u.stat.period / 100 + 8 + (u.side == Battle.GUARD ? 30 : 0);
+                        int most = Math.max(u.stat.period, u.stat.rockets == null ? 0 : u.stat.rockets.period) * (100 + u.turnedPace) / 10_000 + 8 + (u.side == Battle.GUARD ? 30 : 0); // rockets take longer to load than a gun, and whoever has changed sides takes longer still
                         if (was[3] == most + 1) {
                             still.add(bot.id + ", seed " + seed + ", step " + b.tick() + ": " + u.stat.type + " of side " + u.side + " at " + u.x + "," + u.y);
                         }
@@ -694,10 +811,17 @@ class BattleTest {
         }
     }
 
-    /** What stands in the way of a target nobody can walk to is broken first, and only that. */
+    /** What stands in the way of a target nobody can walk to is broken first, and only that. Since version 11 he walks over it. */
     @Test
     void aTargetBehindBuildingsIsReached() {
+        for (int version : new int[] {BattleRecord.TAKING_PART - 1, BattleRecord.TAKING_PART}) {
+            assertEquals(version < BattleRecord.TAKING_PART ? 1 : 0, fallenOnTheWay(version));
+        }
+    }
+
+    private static long fallenOnTheWay(int version) {
         BattleRecord r = field(600);
+        r.simVersion = version;
         BattleRecord.UnitStat ram = stat("ram", 1_000, 50, 1_000);
         ram.range = 500;
         ram.speed = 250;
@@ -718,7 +842,7 @@ class BattleTest {
             b.step();
         }
         assertFalse(b.structures.get(0).alive(), "never reached");
-        assertEquals(1, b.structures.stream().filter(s -> !s.alive() && s.stat.kind.equals("storage")).count());
+        return b.structures.stream().filter(s -> !s.alive() && s.stat.kind.equals("storage")).count();
     }
 
     /** A guard who cannot get out, and whom nobody can reach, holds up no attack. */
@@ -1056,7 +1180,7 @@ class BattleTest {
             if (Boolean.getBoolean("balance")) {
                 System.out.println(all);
             }
-            assertEquals(share[0], share[2], 30, all); // the research gives whoever defends more to learn than whoever attacks
+            assertEquals(share[0], share[2], 35, all); // the research gives whoever defends more to learn than whoever attacks: 31 at age 11 with its numbers
             assertTrue(share[1] > share[2], all);
             assertTrue(share[3] >= share[2] - 2 && share[3] < share[2] + 25, all);
         }

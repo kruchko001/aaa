@@ -73,9 +73,10 @@ namespace Astra.Net
     /// <summary>The regular questions, together: the town, which also comes with every action; how the war stands; and the board of the alliance from news on, -1 for not at all. What is as here is not sent.</summary>
     public sealed class Look { public bool town = true, war; public long news = -1; }
 
-    public sealed class ActionAnswer { public string id; public string code; }
+    /// <summary>made: the number of the first thing it has made, if the server had to give it another one than this device; 0 otherwise.</summary>
+    public sealed class ActionAnswer { public string id; public string code; public int made; }
 
-    /// <summary>Only actions that were refused are answered: all others have been done. What was not asked for is null, and so are war and news without an alliance.</summary>
+    /// <summary>Only actions that were refused, or have made something under another number, are answered: all others have been done just as they are shown. What was not asked for is null, and so are war and news without an alliance.</summary>
     public sealed class BatchAnswer { public List<ActionAnswer> answers; public Town town; public WarSign war; public List<News> news; }
 
     /// <summary>With nothing set it is a search for an opponent.</summary>
@@ -94,6 +95,10 @@ namespace Astra.Net
         public bool breakTreaty;
         /// <summary>The offer that is still here, or 0. What has stayed the same since then, above all the own army, is not sent again.</summary>
         public long after;
+        /// <summary>So many the player has said yes to for what is missing of the gold that a search costs.</summary>
+        public long crowns;
+        /// <summary>The offer of a search whose time was over before the answer came: the fee was paid for nothing.</summary>
+        public long unseen;
     }
 
     public sealed class Offer
@@ -189,6 +194,10 @@ namespace Astra.Net
         /// <summary>What there is for having defended, null if there is nothing; claimed says that it has been taken.</summary>
         public Bag award;
         public bool claimed;
+        /// <summary>The stars that do not follow from the percentage.</summary>
+        public bool quick, coreFelled;
+        /// <summary>What the season gained or lost for whoever reads this.</summary>
+        public int triumph;
     }
 
     /// <summary>Somebody else's town, as a visitor sees it.</summary>
@@ -218,6 +227,17 @@ namespace Astra.Net
         public Outcome outcome;
         /// <summary>One's own side defended, so every hidden trap may be seen. The others see those that went off.</summary>
         public bool ours;
+
+        /// <summary>So many of this entry of the army were sent into battle. Planes that came home may have flown more than once.</summary>
+        public int Sent(int slot)
+        {
+            BattleRecord.ArmySlot a = record.army[slot];
+            if (a.detachment > 0) return orders.Exists(o => o.kind == Order.DETACH && o.slot == a.detachment) ? a.count : 0;
+            return System.Math.Min(a.count, Given(Order.DEPLOY, slot));
+        }
+
+        /// <summary>How often this order was given for this entry of the army or of the tactics.</summary>
+        public int Given(string kind, int slot) => orders.FindAll(o => o.kind == kind && o.slot == slot).Count;
     }
 
     /// <summary>me: place 0 before the first attack on another player, and one beyond the last that is counted for everybody who is further back.</summary>
@@ -236,6 +256,8 @@ namespace Astra.Net
         public string unit = "";
         public int count;
         public string motto = "", language = "";
+        /// <summary>So many the player has said yes to for what is missing for an alliance, a donation or a law.</summary>
+        public long crowns;
     }
 
     public sealed class AllianceRow
@@ -354,6 +376,8 @@ namespace Astra.Net
         public List<WarAttack> attacks;
         /// <summary>The War Chest for one's own attacks once the war is over, empty for none.</summary>
         public string chest = "";
+        /// <summary>What the glory of one's own alliance will change by; nothing once the war is over.</summary>
+        public int win, loss;
     }
 
     public sealed class WarSide
@@ -362,7 +386,10 @@ namespace Astra.Net
         public int emblem;
         public int level;
         public int stars;
-        public int percent;
+        /// <summary>The destruction of all bases of the enemy that were attacked, on average; the same in tenths of a percent.</summary>
+        public int percent, tenths;
+        /// <summary>How long the best attacks on them took together: of two sides that are even in everything else the quicker one wins.</summary>
+        public int seconds;
         public string result;
         public int gloryChange;
         public int xpGain;
@@ -387,7 +414,7 @@ namespace Astra.Net
         public int strength;
     }
 
-    public sealed class WarAttack { public long battleId; public int side; public int place; public int target; public int stars; public int percent; public long at; }
+    public sealed class WarAttack { public long battleId; public int side; public int place; public int target; public int stars; public int percent; public long at; public int seconds; }
 
     /// <summary>The War Base of an enemy as it stands, and the generals in its Castle by level. spied is null if no Spy has a report on it.</summary>
     public sealed class Scouted { public string name; public string nation; public List<Content.PlacedDef> layout; public Tally generals; public Spied spied; }

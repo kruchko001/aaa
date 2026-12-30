@@ -71,8 +71,6 @@ namespace Astra.Game
     {
         private readonly string folder = Path.Combine(Phone.Folder, "astra");
 
-        public FileStore() => Directory.CreateDirectory(folder);
-
         private string At(string key) => Path.Combine(folder, key + ".json");
 
         public string Read(string key) => File.Exists(At(key)) ? File.ReadAllText(At(key)) : "";
@@ -81,6 +79,7 @@ namespace Astra.Game
         {
             string next = At(key) + ".new";
             bool precious = key == GameClient.AccountKey;
+            Directory.CreateDirectory(folder); // not before: on a phone without room the game would not even begin
             File.WriteAllText(next, value);
             if (precious) ToDisk(next);
             if (File.Exists(At(key))) File.Replace(next, At(key), null);
@@ -94,7 +93,10 @@ namespace Astra.Game
             file.Flush(true);
         }
 
-        public void Delete(string key) => File.Delete(At(key));
+        public void Delete(string key)
+        {
+            if (File.Exists(At(key))) File.Delete(At(key));
+        }
     }
 
     /// <summary>What the phone itself can do for the player.</summary>

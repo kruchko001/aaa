@@ -68,6 +68,31 @@ class SlimTest extends OnServer {
         assertEquals("{\"~\":{\"rating\":{\"=\":" + p.town().get("rating") + "}}}", ask(p, other.get("mark").asText()).get("change").toString());
     }
 
+    /** Few towns have bought the second place at the Blacksmith. The others do not even say that it is empty. */
+    @Test
+    void theSecondUpgradeIsNamedOnlyWhileThereIsOne() {
+        Player p = new Player();
+        p.edit(h -> {
+            h.village.buildings.get(0).level = 3;
+            house(h.village, "blacksmith", 2);
+            h.village.desks.add("blacksmith");
+            h.village.resources.put("food", 10_000L);
+        });
+        JsonNode whole = ask(p, "none");
+        assertFalse(whole.get("village").has("secondStudy"), whole.toString());
+        assertFalse(db.sql("SELECT CONVERT(UNCOMPRESS(state) USING utf8mb4) FROM village WHERE account_id = ?").param(p.id).query(String.class).single().contains("secondStudy"));
+
+        JsonNode both = ask(p, whole.get("mark").asText(), p.action("study", "soldier", 0, 0, 0, 1), p.action("study", "archer", 0, 0, 0, 1));
+        assertEquals("archer", both.get("change").at("/~/village/~/secondStudy/=/unit").asText(), both.toString());
+        assertEquals(Slim.sum(p.village()), both.get("sum").asText());
+        assertEquals("archer", p.village().secondStudy.unit);
+
+        JsonNode one = ask(p, both.get("mark").asText(), p.action("cancelStudy", "archer", 0, 0, 0, 1));
+        assertEquals("[\"secondStudy\"]", one.get("change").at("/~/village/-").toString(), one.toString());
+        assertEquals(Slim.sum(p.village()), one.get("sum").asText());
+        assertEquals("soldier", p.village().study.unit);
+    }
+
     @Test
     void whoeverIsNotRememberedGetsTheWholeTown() {
         Player p = new Player();

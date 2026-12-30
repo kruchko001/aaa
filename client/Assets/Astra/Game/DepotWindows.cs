@@ -46,6 +46,7 @@ namespace Astra.Game
         private void Temple(RectTransform column)
         {
             TownWindows.Note(column, Texts.Get("temple.how"), null, 50);
+            bool shut = Ui.Raised(column, Depot.TEMPLE);
             int level = Rules.Best(Village, Depot.TEMPLE);
             foreach (Content.ItemDef i in Rules.depot.Blessings())
             {
@@ -65,20 +66,35 @@ namespace Astra.Game
                     app.Windows.Live(() => left.text = Texts.Get("temple.active", Lasts(now, Client.Now)));
                     continue; // the same again only when it is over
                 }
-                Ui.Buy(row, Texts.Get("temple.bless"), i.price, () => app.Try(new PlayerAction { type = "bless", target = id }, () => App.Sound.Play("bless")), 170, 64, 0, true);
+                if (!Rules.depot.Known(Village, i))
+                {
+                    Content.SubjectDef s = Content.growth.subjects.Find(x => x.gives.Exists(g => g.kind == i.asks));
+                    Kit.Label(words, Texts.Get("lesson.house", s.name, s.gives.Find(g => g.kind == i.asks).level), 16, TextAnchor.MiddleLeft, Kit.Bad);
+                    continue;
+                }
+                Ui.Buy(row, Texts.Get("temple.bless"), i.price, () => app.Try(new PlayerAction { type = "bless", target = id }, () => App.Sound.Play("bless")), 170, 64, 0, true).interactable = !shut;
             }
         }
 
         /// <summary>How long a blessing still works: by the clock, or for so many battles.</summary>
         internal static string Lasts(Village.Boost b, long now) => b.uses > 0 ? Texts.Get(b.uses == 1 ? "temple.battle" : "temple.battles", b.uses) : Texts.Time(b.until - now);
 
-        /// <summary>What a blessing does, and what becomes of it in this town if somebody has learned to make more of it.</summary>
+        /// <summary>What a blessing does, and what becomes of it in this town if somebody has learned to make more of it. Of a shipment, what is in it.</summary>
         internal string Blessing(Content.ItemDef i)
         {
+            if (i.shipment) return Texts.Amounts(Content, Loot.Of(Rules, i.chest[0], Rules.Era(Village))) + ". " + i.info;
             if (i.works + Goods.Uses(i) == 0 || i.gives.Count == 0 || i.gives[0].kind == Goods.TREATY) return i.info;
-            int gives = Rules.goods.Given(Village, i, i.gives[0].kind);
+            string kind = i.gives[0].kind;
+            int gives = Rules.goods.Given(Village, i, kind);
             long lasts = Rules.goods.Lasts(Village, i);
-            return gives == i.gives[0].amount && lasts == i.works * 60_000L ? i.info : i.info + "\n" + (lasts == 0 ? Texts.Get("temple.gives", gives) : Texts.Get("temple.here", gives, Texts.Time(lasts)));
+            string much = kind switch
+            {
+                VillageRules.FREE => Texts.Time(gives * 6_000L), // so many minutes at the end of the work cost nothing
+                "retrain" or "rearm" or "reserves" => "", // it is there or not, and a tenth more of four riders is nobody
+                _ => Texts.Percent(Texts.Tenth(gives)),
+            };
+            if ((much == "" || gives == 10 * i.gives[0].amount) && lasts == i.works * 60_000L) return i.info;
+            return i.info + "\n" + (lasts == 0 ? Texts.Get("temple.gives", much) : much == "" ? Texts.Get("temple.lasts", Texts.Time(lasts)) : Texts.Get("temple.here", much, Texts.Time(lasts)));
         }
 
         // ---------------------------------------------------------------- the Storehouse
@@ -93,21 +109,15 @@ namespace Astra.Game
                 RectTransform row = TownWindows.Shelf(column, Icons.Of("sign/goods"), 74);
                 TownWindows.Words(row, Texts.Get(t.national > 0 ? "store.national" : "store.goods", t.goods + t.national), Texts.Get("store.chance"));
                 HasteWindows.ForCrowns(row, Texts.Get("store.buy"), t.crowns, () => app.Bring(new PlayerAction { type = "buyGoods", x = which }))
-                    .button.interactable = Village.Amount(Goods.CROWNS) >= t.crowns && Rules.depot.GoodsHeld(Village) + t.goods + t.national <= Rules.depot.GoodsRoom(Village);
+                    .button.interactable = Village.Amount(Goods.CROWNS) >= t.crowns && Rules.depot.Sells(Village, t);
             }
-            app.Trade.Grid(column, Content.currencies.Where(c => c.good).Select(c => c.id));
+            app.Trade.Grid(column, Content.currencies.Where(c => c.good).Select(c => c.id), Rules.depot.GoodsRoom(Village));
             TownWindows.Note(column, Texts.Get("store.how"), null, 60);
         }
 
-        /// <summary>How many trade goods the town has, and how many it can keep.</summary>
-        internal void Room(RectTransform column)
-        {
-            int held = Rules.depot.GoodsHeld(Village), room = Rules.depot.GoodsRoom(Village);
-            RectTransform row = TownWindows.Shelf(column, Icons.Of("sign/store"), 64);
-            Kit.Size(Kit.Label(row, Texts.Get("store.room", held, room), 20), 280, 40);
-            Image track = Kit.Size(Kit.Track(row), 100, 24, 1);
-            Kit.Share(Kit.Meter(track.transform, held >= room ? Kit.Gold : Kit.Good), held / (float)room);
-        }
+        /// <summary>How many trade goods the town has, and how many of each kind it can keep.</summary>
+        internal void Room(RectTransform column) =>
+            TownWindows.Words(TownWindows.Shelf(column, Icons.Of("sign/store"), 64), Texts.Get("bag.goods") + "   " + Texts.Number(Rules.depot.GoodsHeld(Village)), Texts.Get("store.room", Rules.depot.GoodsRoom(Village)));
 
         // ---------------------------------------------------------------- shipments
 
@@ -122,16 +132,19 @@ namespace Astra.Game
                 return;
             }
             Content.BuildingDef def = Content.Building(b.type);
-            long Brings(int side) => VillageRules.Portion(def.At(b.level).ships, 100 + side * Content.depot.shipSpread); // chance decides on the server
+            Content.BuildingLevel best = Rules.depot.Ships(Village, b);
+            long Brings(int side) => VillageRules.Portion(best.ships, 100 + side * Content.depot.shipSpread); // chance decides on the server
             RectTransform top = TownWindows.Shelf(column, Ui.Look(def, b.level), 100);
             TownWindows.Words(top, "+" + Texts.Number(Brings(-1)) + " – " + Texts.Number(Brings(1)) + "  " + Loot.Name(Content, what), Texts.Get("ship.how"));
             Kit.Size(Kit.Picture(top, Icons.Of("sign/" + what)), 60, 60);
-            app.Trade.Grid(column, def.At(b.level).shipsFor.Keys);
-            Ui.Buy(app.Windows.Foot(), Texts.Get("ship.send"), def.At(b.level).shipsFor, () => app.Try(new PlayerAction { type = "ship", building = id }, () =>
+            app.Trade.Grid(column, best.shipsFor.Keys);
+            bool shut = b.job != null;
+            if (shut) TownWindows.Note(column, Ui.Closed(b.type), Kit.Bad, 50);
+            Ui.Buy(app.Windows.Foot(), Texts.Get("ship.send"), best.shipsFor, () => app.Try(new PlayerAction { type = "ship", building = id }, () =>
             {
                 App.Sound.Play("ship");
                 app.Overlay.Rise(app.Town.PlaceOf(id) + Vector3.up * 1.5f, "+ " + Loot.Name(Content, what), Kit.Gold, 26);
-            }), 300, 66, 0, true);
+            }), 300, 66, 0, true).interactable = !shut;
         });
 
         // ---------------------------------------------------------------- the Vault
@@ -139,6 +152,7 @@ namespace Astra.Game
         private void Vault(RectTransform column)
         {
             TownWindows.Note(column, Texts.Get("vault.how", Rules.depot.Interest(Village), Texts.Time(Content.depot.outSeconds * 1000L)), null, 70);
+            bool shut = Ui.Raised(column, Depot.VAULT);
             if (Village.deposited > 0)
             {
                 long now = Rules.depot.VaultHolds(Village, Client.Now), earned = now - Village.deposited;
@@ -156,7 +170,7 @@ namespace Astra.Game
                         : earning ? Texts.Get("vault.next", Texts.Time(Village.depositAt + Day - Client.Now)) : Rules.depot.Interest(Village) > 0 ? Texts.Get("vault.most") : "";
                 });
                 if (coming) app.Haste.Button(row, Depot.VAULT);
-                else Kit.Size(Kit.Button(row, Texts.Get(ends > 0 ? "vault.fetch" : "vault.out"), () => app.Try(new PlayerAction { type = "withdraw" }, () => App.Sound.Play("bank")), Kit.Go), 160, 64);
+                else Kit.Size(Kit.Button(row, Texts.Get(ends > 0 ? "vault.fetch" : "vault.out"), () => app.Try(new PlayerAction { type = "withdraw" }, () => App.Sound.Play("bank")), Kit.Go), 160, 64).interactable = !shut;
                 return;
             }
             foreach (Content.NamedDef r in Content.resources.Where(r => Rules.Storage(Village, r.id) > 0))
@@ -168,10 +182,10 @@ namespace Astra.Game
                 foreach (int percent in new[] { 25, 50, 75, 100 })
                 {
                     long amount = Math.Min(have, room * percent / 100);
-                    Button b = Kit.Size(Kit.Button(row, percent + "%\n" + Texts.Short(amount), () =>
+                    Button b = Kit.Size(Kit.Button(row, Texts.Percent(percent) + "\n" + Texts.Short(amount), () =>
                         app.Try(new PlayerAction { type = "deposit", target = id, count = percent }, () => App.Sound.Play("bank")), Kit.Go, null, 17), 96, 64);
                     b.name = "Button deposit " + id + " " + percent;
-                    b.interactable = amount > 0;
+                    b.interactable = amount > 0 && !shut;
                 }
             }
         }
@@ -222,6 +236,8 @@ namespace Astra.Game
             }
             Line(Texts.Get("roads.connected"), paths.roads.Count + " / " + pieces);
             Line(Texts.Get("roads.buildings"), paths.buildings.Count.ToString());
+            Growth.Shield shield = Rules.growth.ShieldOf(Village, false);
+            Line(Texts.Get("roads.health"), "+" + Texts.Number(shield.Sheltered(Rules.land.Sheltered(paths, level))), will > 0 ? "+" + Texts.Number(shield.Sheltered(Rules.land.Sheltered(paths, level + 1))) : null);
             Line(Texts.Get("roads.toll"), Texts.Number(rate), will > 0 ? Texts.Number(will) : null);
             Line(Texts.Get("roads.most"), Texts.Number(Rules.land.TollMost(Village, paths, level)), will > 0 ? Texts.Number(Rules.land.TollMost(Village, paths, level + 1)) : null);
             RectTransform bar = Kit.Size(Kit.Row(column, 12, TextAnchor.MiddleCenter), -1, 66);
@@ -233,7 +249,12 @@ namespace Astra.Game
             Button collect = Kit.Size(Kit.Button(bar, " ", () => app.Town.CollectToll(), Kit.Go), 280, 56);
             collect.name = "Button toll";
             Text coins = collect.GetComponentInChildren<Text>();
-            app.Windows.Live(() => coins.text = Texts.Get("roads.collect", Texts.Number(Rules.land.Tolls(Village, paths, Client.Now))));
+            app.Windows.Live(() =>
+            {
+                long there = Rules.land.Tolls(Village, paths, Client.Now);
+                coins.text = Texts.Get("roads.collect", Texts.Number(there));
+                collect.interactable = there >= Math.Max(1, paths.roads.Count); // for less nobody goes
+            });
 
             if (paving) return;
             if (level >= road.levels.Count)

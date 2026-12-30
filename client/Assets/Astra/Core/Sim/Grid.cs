@@ -17,6 +17,19 @@ namespace Astra.Sim
         /// <summary>Whoever is made to break walls hardly minds one.</summary>
         public const int RAM = 1;
         private const int RAMMED = 5;
+        /// <summary>Since version 11 houses can be walked over, and these are the prices, as the documentation of the research has them: one step ahead, and 1.14 times as much for one aslant. So many times
+        /// that for the edge of a house if somebody is two tiles wide or more, for what lies further in, the same for defenders, and for wild ground: for most, and for defenders and whoever is made to
+        /// break walls. A step aslant onto the edge of a house counts twice. A Bastion costs as much as this however many have chosen it and however far away they are.</summary>
+        private const int AHEAD = 50;
+        private const int ASLANT = 57;
+        private const int WIDE = 5;
+        private const int INSIDE = 10;
+        private const int INSIDE_AT_HOME = 50;
+        private const int WILD = 2;
+        private const int WILDER = 3;
+        private const int BASTION = 10;
+        /// <summary>Points at the edge of a house lie so much farther out than the middle of their tile.</summary>
+        private const int LEANS = 400;
         /// <summary>How somebody deals with walls: breaks them, gets over all of them, only uses the gates, or uses gates and breaks walls.</summary>
         public const int BREAKS = 0;
         public const int CLIMBS = 1;
@@ -33,6 +46,9 @@ namespace Astra.Sim
         private readonly bool[] gates;
         /// <summary>Ground on which every step costs twice as much.</summary>
         private readonly bool[] rough;
+        /// <summary>The outermost tiles of the houses; one of a single tile has none. Whether houses can be walked over, see walkOver.</summary>
+        private readonly bool[] edge;
+        private bool passable;
         private readonly int wallCost;
         private readonly int climbCost;
 
@@ -50,7 +66,7 @@ namespace Astra.Sim
         private bool[] firm = new bool[0];
         /// <summary>What the distance to the target makes of the price, in thousandths, for the search that runs.</summary>
         private int push;
-        /// <summary>Cells to look at next, in rows of equal cost. In every row they go in the order in which they came.</summary>
+        /// <summary>Cells to look at next, in rows of equal cost. In every row they go in the order in which they came, since version 11 of the battles the last one first.</summary>
         private int[] cells = new int[1024];
         /// <summary>Who comes after this one in the same row, -1 for nobody.</summary>
         private int[] after = new int[1024];
@@ -68,6 +84,11 @@ namespace Astra.Sim
         /// <summary>Ways that were found since the town last changed: a crowd that wants to go to the same place asks for the same way again and again.</summary>
         private readonly long[] asked = new long[REMEMBERED];
         private readonly int[][] answers = new int[REMEMBERED][];
+        /// <summary>From how far away whoever asked can strike.</summary>
+        private readonly int[] reaches = new int[REMEMBERED];
+        /// <summary>Ground that hangs together: from every free cell a chain leads to one that all of them have in common, for whoever only uses gates, and for whoever gets through walls as well.
+        /// In a battle things only ever fall, so ground can only grow together. Nothing is counted before somebody asks.</summary>
+        private readonly int[][] chains = new int[2][];
 
         /// <summary>wallCost: what an attacker asks for a wall that has to be broken. climbCost: what a defender asks for one without a gate.</summary>
         public Grid(int size, int wallCost, int climbCost) {
@@ -79,11 +100,17 @@ namespace Astra.Sim
             walls = new int[cells];
             gates = new bool[cells];
             rough = new bool[cells];
+            edge = new bool[cells];
             cost = new int[cells];
             from = new int[cells];
             reached = new int[cells];
             closed = new int[cells];
             Arrays.fill(first, -1);
+        }
+
+        /// <summary>Houses are not in the way any more: since version 11 of the battles.</summary>
+        public void WalkOver() {
+            passable = true;
         }
 
         /// <summary>From now on a wall costs between so many times what a tile costs, and what its level adds.</summary>
@@ -107,8 +134,10 @@ namespace Astra.Sim
 
         /// <summary>Somebody has chosen this wall, or has been called away from it.</summary>
         public void Choose(int wall, int by) {
-            crowd[wall] = Math.Max(0, crowd[wall] + by);
-            Forget();
+            if (crowd.Length > 0) {
+                crowd[wall] = Math.Max(0, crowd[wall] + by);
+                Forget();
+            }
         }
 
         public int Crowd(int wall) {
@@ -128,6 +157,7 @@ namespace Astra.Sim
                         gates[j * size + i] = opens;
                     } else {
                         blocks[j * size + i] = index + 1;
+                        edge[j * size + i] = footprint > 1 && (i == x || j == y || i == x + footprint - 1 || j == y + footprint - 1);
                     }
                 }
             }
@@ -141,8 +171,57 @@ namespace Astra.Sim
                     int cell = j * size + i;
                     blocks[cell] = blocks[cell] == index + 1 ? 0 : blocks[cell];
                     walls[cell] = walls[cell] == index + 1 ? 0 : walls[cell];
+                    Join(cell);
                 }
             }
+        }
+
+        /// <summary>Somebody can walk from one of these cells to the other: through gates, or with broken as if all walls had fallen. Up to version 10 never out of a building or into one.</summary>
+        public bool Together(int cell, int other, bool broken) {
+            int kind = broken ? 1 : 0;
+            if (chains[kind] == null) {
+                chains[kind] = new int[blocks.Length];
+                for (int i = 0; i < blocks.Length; i++) {
+                    chains[kind][i] = i;
+                }
+                for (int i = 0; i < blocks.Length; i++) {
+                    Link(i, kind);
+                }
+            }
+            return Walkable(cell, kind) && Walkable(other, kind) && End(chains[kind], cell) == End(chains[kind], other);
+        }
+
+        private bool Walkable(int cell, int kind) {
+            return (passable || blocks[cell] == 0) && (walls[cell] == 0 || gates[cell] || kind == 1);
+        }
+
+        /// <summary>Something has fallen on this cell.</summary>
+        private void Join(int cell) {
+            for (int kind = 0; kind < chains.Length; kind++) {
+                if (chains[kind] != null) {
+                    Link(cell, kind);
+                }
+            }
+        }
+
+        /// <summary>Whoever can stand here can go straight to the cells beside it; across a corner he only gets where he gets that way too.</summary>
+        private void Link(int cell, int kind) {
+            for (int d = 0; d < 4 && Walkable(cell, kind); d++) {
+                int nx = cell % size + DX[d];
+                int ny = cell / size + DY[d];
+                if (nx >= 0 && ny >= 0 && nx < size && ny < size && Walkable(ny * size + nx, kind)) {
+                    chains[kind][End(chains[kind], cell)] = End(chains[kind], ny * size + nx);
+                }
+            }
+        }
+
+        private static int End(int[] chain, int cell) {
+            int at = cell;
+            while (chain[at] != at) {
+                chain[at] = chain[chain[at]]; // the next one who asks has a shorter way
+                at = chain[at];
+            }
+            return at;
         }
 
         public int CellAt(int px, int py) {
@@ -157,6 +236,22 @@ namespace Astra.Sim
 
         public int CentreY(int cell) {
             return cell / size * TILE + TILE / 2;
+        }
+
+        /// <summary>Since version 11: where somebody goes who crosses this cell. At the edge of a house he keeps away from it, so it is not its middle.</summary>
+        public int PointX(int cell) {
+            return CentreX(cell) + (edge[cell] ? Outwards(cell, cell % size, 1) : 0);
+        }
+
+        public int PointY(int cell) {
+            return CentreY(cell) + (edge[cell] ? Outwards(cell, cell / size, size) : 0);
+        }
+
+        /// <summary>Away from the side on which the same house goes on; at is the row or the column of the cell, step leads to the next one.</summary>
+        private int Outwards(int cell, int at, int step) {
+            bool before = at > 0 && blocks[cell - step] == blocks[cell];
+            bool behind = at < size - 1 && blocks[cell + step] == blocks[cell];
+            return blocks[cell] == 0 || before == behind ? 0 : before ? LEANS : -LEANS;
         }
 
         /// <summary>Structure index of the wall on this cell, or -1.</summary>
@@ -205,7 +300,82 @@ namespace Astra.Sim
             return answers[place] == NO_WAY ? null : answers[place];
         }
 
-        private int[] Seek(int start, int target, int goal, int manner, bool breaking) {
+        /// <summary>Since version 11: the way over everything, with the prices named above. It ends at the target cell, on any cell of the house goal, or where that is within reach already.
+        /// house is what stands there; without one goal is -1. wide: whoever asks is two tiles wide or more. All walls on the way are still there.</summary>
+        public int[] Over(int start, int target, int goal, BattleRecord.StructureStat house, int reach, int manner, int stride, bool wide) {
+            int all = size * size;
+            push = stride > RAM ? Push(start, target, stride) : -stride;
+            long question = (((stride * 8192L + goal + 1L) * 8 + manner * 2 + (wide ? 1 : 0)) * all + target) * all + start;
+            int place = (int)(question % REMEMBERED);
+            if (answers[place] == null || asked[place] != question || reaches[place] != reach) {
+                int[] way = Cross(start, target, goal, house, reach, manner, wide);
+                asked[place] = question;
+                reaches[place] = reach;
+                answers[place] = way == null ? NO_WAY : way;
+            }
+            return answers[place] == NO_WAY ? null : answers[place];
+        }
+
+        private int[] Cross(int start, int target, int goal, BattleRecord.StructureStat house, int reach, int manner, bool wide) {
+            bool home = manner == GATES;
+            int border = wide && !home && push != -RAM ? WIDE : 1;
+            int within = home ? INSIDE_AT_HOME : INSIDE;
+            int wild = home || push == -RAM ? WILDER : WILD;
+            int tx = target % size;
+            int ty = target / size;
+            Begin(start, AHEAD * Math.Max(Math.Abs(start % size - tx), Math.Abs(start / size - ty)));
+            while (left > 0) {
+                int cell = Pop();
+                if (closed[cell] == search) {
+                    continue;
+                }
+                if (cell == target || goal >= 0 && (blocks[cell] == goal + 1 || reach > 0 && Near(PointX(cell), PointY(cell), house, reach))) {
+                    return Trace(cell);
+                }
+                closed[cell] = search;
+                int cx = cell % size;
+                int cy = cell / size;
+                for (int d = 0; d < 8; d++) {
+                    int nx = cx + DX[d];
+                    int ny = cy + DY[d];
+                    if (nx < 0 || ny < 0 || nx >= size || ny >= size) {
+                        continue;
+                    }
+                    int next = ny * size + nx;
+                    if (closed[next] == search) {
+                        continue;
+                    }
+                    bool wall = walls[next] != 0 && !(manner != BREAKS && gates[next]);
+                    if (wall && home || d >= 4 && (wall || walls[cy * size + nx] != 0 || walls[ny * size + cx] != 0)) { // walls are met head-on, and nobody slips through where two of them touch
+                        continue;
+                    }
+                    int step = d < 4 ? AHEAD : ASLANT;
+                    if (wall) {
+                        step = most == 0 ? AHEAD + AHEAD * wallCost / STRAIGHT : AHEAD * Toll(walls[next] - 1);
+                    } else if (blocks[next] != 0) {
+                        step *= !edge[next] ? within : d < 4 ? border : 2 * border;
+                    }
+                    int total = cost[cell] + (rough[next] ? wild * step : step);
+                    if (reached[next] != search || total < cost[next]) {
+                        reached[next] = search;
+                        cost[next] = total;
+                        from[next] = cell;
+                        int far = Math.Abs(nx - tx);
+                        int deep = Math.Abs(ny - ty);
+                        Push(total + AHEAD * Math.Max(far, deep) + (ASLANT - AHEAD) * Math.Min(far, deep), next);
+                    }
+                }
+            }
+            return null;
+        }
+
+        private static bool Near(int x, int y, BattleRecord.StructureStat house, int reach) {
+            long dx = Math.Max(0, Math.Max(house.x * TILE - x, x - (house.x + house.size) * TILE));
+            long dy = Math.Max(0, Math.Max(house.y * TILE - y, y - (house.y + house.size) * TILE));
+            return dx * dx + dy * dy <= (long)reach * reach;
+        }
+
+        private void Begin(int start, int row) {
             search++;
             for (int i = 0; i <= highest; i++) {
                 first[i] = -1;
@@ -214,12 +384,16 @@ namespace Astra.Sim
             left = 0;
             lowest = int.MaxValue;
             highest = 0;
-            int tx = target % size;
-            int ty = target / size;
             cost[start] = 0;
             reached[start] = search;
             from[start] = -1;
-            Push(Estimate(start % size, start / size, tx, ty), start);
+            Push(row, start);
+        }
+
+        private int[] Seek(int start, int target, int goal, int manner, bool breaking) {
+            int tx = target % size;
+            int ty = target / size;
+            Begin(start, Estimate(start % size, start / size, tx, ty));
             while (left > 0) {
                 int cell = Pop();
                 if (closed[cell] == search) {
@@ -290,12 +464,16 @@ namespace Astra.Sim
 
         /// <summary>How many times the usual price a tile with this wall costs.</summary>
         private int Toll(int wall) {
-            int others = firm[wall] ? 1 : crowd[wall] + 1;
-            if (push == -RAM) {
+            bool ram = push == -RAM;
+            int others = firm[wall] && !(passable && ram) ? 1 : crowd[wall] + 1;
+            if (ram) {
                 return Math.Max(1, RAMMED / others);
             }
-            int price = Math.Max(least * TILE, Math.Min(most * TILE, push / others)) + levels[wall] * TILE / 3 - 3 * TILE;
-            return Math.Max(1, price / TILE);
+            int more = levels[wall] * TILE / 3 - 3 * TILE;
+            if (passable) { // here the least comes last, so that nobody ever gets through one for less
+                return Math.Max(least * TILE, (firm[wall] ? BASTION * TILE : Math.Min(most * TILE, push / others)) + more) / TILE;
+            }
+            return Math.Max(1, (Math.Max(least * TILE, Math.Min(most * TILE, push / others)) + more) / TILE);
         }
 
         private static int Estimate(int ax, int ay, int bx, int by) {
@@ -331,7 +509,10 @@ namespace Astra.Sim
             }
             cells[count] = cell;
             after[count] = -1;
-            if (first[row] < 0) {
+            if (passable) { // the last one goes first: among ways that cost the same one is followed to its end, and the others are never looked at
+                after[count] = first[row];
+                first[row] = count;
+            } else if (first[row] < 0) {
                 first[row] = count;
             } else {
                 after[last[row]] = count;

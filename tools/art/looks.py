@@ -7,7 +7,8 @@ SIDES = {'own': (.3, .56, 1), 'foe': (.98, .24, .2)}
 #   scale  Astra's footprint / the footprint the picture was drawn for, k the same for a single level
 #   ground lies flat under everything, body stands on it, top is a gun that turns (nine pictures, north to south by west)
 #   sprung is a trap that has gone off, rest what is left of a building when it has fallen, ripe a tree or a mine that can be picked,
-#   behind the half of a bastion on the far side of its courtyard
+#   behind the half of a bastion on the far side of its courtyard,
+#   aside  so many tiles to the upper right and to the upper left of the middle of its ground a house stands, where the troops have their yard before it (Yard.cs)
 def b(scale, *levels, **more): return dict(scale=scale, levels=levels, **more)
 def lv(ground, *body, top=None, k=1, **more): return dict(ground=ground, body=body, top=top, k=k, **more)
 def trap(name, sprung=None, **more): return lv(None, name, sprung=sprung or name + '_Sprung', **more)
@@ -89,10 +90,10 @@ BUILDINGS = {
     'barracks': b(1, *ages(18, [lv(f'Barracks_Splat_0{g}', f'Barracks_{i:02}') for i, g in zip(range(1, 11), (1, 1, 1, 2, 2, 3, 3, 3, 5, 5))],
                             {13: lv('12_barracks_splat', '12_barracks'), 14: lv('12_barracks_splat', '13_barracks'), 15: lv('12_barracks_splat', '14_barracks'),
                              16: lv('15_barracks_splat_a', '15_barracks_a'), 17: lv('16_barracks_splat_a', '16_barracks_a'), 18: lv('17_barracks_splat_a', '17_barracks_a')}),
-                  ground_scale=1),
-    'factory': b(1, *ages(11, [lv('Barracks_Splat_05', f) for f in many('Factory_', 1, 3, 5, 7, 9)], later('{}_factory_a', 13, 14, ground='Barracks_Splat_05') | later('{}_factory_a', 15, ground='Barracks_Splat_05'))),
+                  ground_scale=1, aside=(0, 1.5)),
+    'factory': b(1, *ages(11, [lv('Barracks_Splat_05', f) for f in many('Factory_', 1, 3, 5, 7, 9)], later('{}_factory_a', 13, 14, ground='Barracks_Splat_05') | later('{}_factory_a', 15, ground='Barracks_Splat_05')), aside=(0, 1.4)),
     'airstrip': b(1, *ages(10, [lv(f'AirStrip_{g}_Splat', f'AirStrip_{i}') for i, g in ((1, 1), (2, 1), (3, 3), (5, 3))],
-                           {13: lv('AirStrip_3_Splat', '13_airstrip'), 15: lv('AirStrip_3_Splat', '14_airstrip', k=.8), 16: lv('AirStrip_3_Splat', '15_airstrip_a', k=.78)})),
+                           {13: lv('AirStrip_3_Splat', '13_airstrip'), 15: lv('AirStrip_3_Splat', '14_airstrip', k=.8), 16: lv('AirStrip_3_Splat', '15_airstrip_a', k=.78)}), aside=(1.5, 0)),
     'waracademy': b(1, *ages(14, [lv(CAMP3 if i < 3 else CAMP3_LATE, t) for i, t in enumerate(many('Tower_Armory_', *range(1, 10)))],
                                  {13: lv(CAMP3_LATE, '12_tower_armory')} | later('{}_tower_armory_a', 15, 16, ground=CAMP3_LATE))),
     'mercenarycamp': b(.9, *ages(16, [lv(None, f'Merc_Camp_{camp}', f'Merc_Camp_{flag}') for camp, flag in (
@@ -283,7 +284,7 @@ UNITS = {
     'md500': ['fdb19ecf'] * 9,
     # whom laws, coalitions, artifacts and generals bring in
     'spartan': ['0ed5123a:event_Spartan'] * 14, 'swordsaint': ['ff976b88'] * 14, 'eventmarine': ['9ddba010'] * 14, 'minuteman': ['b61a8be3'] * 14, 'coalitioncannon': skins('rangedsiege', 7, 7) * 18,
-    'hannibalelephant': ['ee3ecd44'] * 14,
+    'hannibalelephant': ['ee3ecd44'] * 14, 'suntzutank': ['dc1c4b1e'], 'campdefender': ['5957b03f'],
     'joanofarc': ['8f7e9ff4'] * 13, 'alexander': ['de22703d'] * 13, 'cleopatra': ['ce918e4d'] * 13, 'hannibal': ['ee3ecd44'] * 12, 'nobunaga': ['559b820e'] * 12, 'napoleon': ['ad5dcf0e'] * 11,
     'churchill': ['cec8c304'] * 9, 'suntzu': ['1ece395a'] * 4, 'ironside': ['99c7a14f:G_Bjorn'] * 13, 'macarthur': ['096de37d'] * 10, 'zhukov': ['be57cbd0'] * 6, 'petraherrera': ['d07985f3'] * 5,
     'interceptor': ['3cbb307f'] * 6, 'specops': ['0cad5fe4'] * 4,
@@ -346,7 +347,7 @@ SIGNS = {
     'cider': 'fruit', 'diamonds': 'diamond', 'metal': 'metal', 'leather': 'leather', 'fur': 'fur', 'tea': 'tea', 'timber': 'timber', 'cheese': 'cheese', 'salt': 'salt',
     'scrolls': 'scrolls', 'silk': 'silk', 'porcelain': 'porcelain', 'marble': 'marble', 'goods': 'tradeShipment',
     'b-crop': 'Boost_Crop', 'b-commerce': 'Boost_Commerce', 'b-oil': 'boost_Oil', 'b-training': 'boost_training', 'b-construction': 'boost_titans_of_industry', 'b-weapon': 'boost_attack',
-    'lotus': 'lotus_temple', 'lotuspeace': 'lotus_temple', 'w-gladiator': 'spell_gladiator', 'w-terracotta': 'tcFlag', 'w-blitzkrieg': 'spell_blitzkrieg', 'w-satellites': 'scan_icon',
+    'w-gladiator': 'spell_gladiator', 'w-terracotta': 'tcFlag', 'w-blitzkrieg': 'spell_blitzkrieg', 'w-satellites': 'scan_icon',
     'b-armor': 'boost_troop_hitpoints', 'b-medic': 'Boost_Medic', 'p-short': 'peace01', 'p-long': 'peace02', 'p-week': 'peace03', 'event-pass': 'crown_pass_action',
     'b-gathering': 'boost_hunting_gathering', 'b-defender': 'boost_defenders', 'b-tactics': 'boost_tactics', 'b-trap': 'boost_trap', 'b-tower': 'boost_defense',
     'b-animal': 'boost_basket', 'b-loot': 'boost_raiding', 'b-storage': 'boost_storage', 'b-airdefense': 'boost_Air_Defense', 'b-air': 'boost_Air_Superiority', 'b-fortification': 'boost_helath_building',
@@ -371,6 +372,7 @@ SIGNS = {
     # the war tactics
     'firstaid': 'spell_heal', 'barrage': 'spell_barrage_2', 'assaultrally': 'radialrally', 'demolition': 'spell_demolition', 'sabotage': 'spell_sabotage',
     'betrayal': 'spell_betrayal', 'decoy': 'spell_decoy', 'protect': 'spell_invulnerability', 'missile': 'button_missilesilo_zero',
+    'art-suntzu-1': 'noun_artofwar', 'art-suntzu-2': 'noun_artofwar2',
     'star': 'buff_achievementStar', 'xp': 'buff_achievementStar', 'star-off': 'HUD_Atlas_HD/achievementStarSlot', 'star-slot': 'FONT_Atlas_HD/VictorySlot', 'laurel': 'buff_VictoryStar', 'shield': 'spell_invulnerability', 'raid': 'sword', 'scroll': 'envelope',
     'flag': 'explore', 'heal': 'spell_heal', 'storm': 'spell_barrage_2', 'rally': 'HUD_Atlas_HD/rally', 'time': 'Time_194', 'lock': 'lock',
     'strike': 'BattleIcon', 'strike-chest': 'Strike_MysteryBox_Inventory', 'chest': 'chest', 'check': 'checkmark', 'glory': 'glory_icon',
@@ -431,6 +433,8 @@ SIGNS = {
         artifacts='artifact', council='councilcohesion', munitions='mightymunitions',
         leadership='generals', advanced='tactics', hitters='weaponblessing', support='firstaid', reaction='rally').items()},
 }
+# Signs that show the house itself: what the pack calls a picture of them is a cut through a sheet with bits of others on it.
+HOUSES = {'lotus': 'lotustemple', 'lotuspeace': 'lotustemple'}
 
 # Portraits of the councilors, by their ids in the game data; a name in the pack that is not the id itself stands behind the colon.
 PORTRAITS = {'c-' + p.partition(':')[0]: (p.partition(':')[2] or p) + '_portrait' for p in (
@@ -570,7 +574,7 @@ FIGHTERS = {
     'batteringram': ('ram', 'ram', 'man'), 'supplywagon': ('supplies', 'wagon', 'wood*4 machine'), 'rangedsiege': ('ballista cannon', 'siege', 'wood*3 machine'),
     'lightsiege': ('mortar', 'heavy', 'machine'), 'machinegun': ('gatling', 'archer', 'mail'), 'heavytank': ('tankgun', 'heavy', 'machine'), 'bazooka': ('bazooka', 'archer', 'mail'),
     'armoredcar': ('tankgun', 'heavy', 'machine'), 'mrl': ('rockets', 'siege', 'machine'), 'commando': ('charge', 'sword', 'mail'), 'apc': ('gatling', 'tank', 'machine'),
-    'assaultvehicle': ('tankgun', 'heavy', 'machine'), 'fighter': ('plane', 'plane', 'plane'), 'bomber': ('bombs', 'zeppelin plane', 'plane'), 'attackheli': ('bazooka', 'heli', 'plane'),
+    'assaultvehicle': ('tankgun', 'heavy', 'machine'), 'fighter': ('plane', 'plane', 'plane'), 'bomber': ('bombs', 'zeppelin plane', 'plane'), 'attackheli': ('gatling', 'heli', 'plane'),
     'transport': ('bombs', 'plane', 'plane'), 'supportheli': ('supplies', 'heli', 'plane'), 'recon': ('scan', 'plane', 'plane'), 'paratrooper': ('gun', 'sword', 'mail'),
     'defender': ('sword*6 musket gun', 'sword', 'man*4 mail'), 'interceptor': ('missiles', 'plane', 'plane'),
     'specops': ('gun', 'sword', 'mail'), 'decoysoldier': ('sword gun', 'sword', 'decoy'), 'sepoy': ('gun', 'sword', 'mail'), 'greekfirethrower': ('flames', 'sword', 'mail'),
@@ -578,7 +582,7 @@ FIGHTERS = {
     'ghigau': ('axe', 'sword', 'man'), 'urumi': ('sword', 'sword', 'man'), 'marine': ('gun', 'sword', 'mail'), 't34': ('lightgun', 'tank', 'machine'),
     'kagnew': ('bazooka', 'archer', 'mail'), 'md500': ('bazooka', 'heli', 'plane'),
     'spartan': ('sword', 'sword', 'mail'), 'swordsaint': ('sword', 'sword', 'man'), 'eventmarine': ('gun', 'sword', 'mail'), 'minuteman': ('musket', 'musket', 'man'),
-    'coalitioncannon': ('cannon', 'siege', 'wood'), 'hannibalelephant': ('tusks', 'rider', 'beast'),
+    'coalitioncannon': ('cannon', 'siege', 'wood'), 'hannibalelephant': ('tusks', 'rider', 'beast'), 'suntzutank': ('tankgun', 'heavy', 'machine'), 'campdefender': ('flames', 'heavy', 'machine'),
     'joanofarc': ('sword', 'general', 'general'), 'alexander': ('alexander', 'general', 'general'), 'cleopatra': ('cleopatra', 'general', 'general'), 'hannibal': ('tusks', 'general', 'general'),
     'nobunaga': ('nobunaga', 'general', 'general'), 'napoleon': ('napoleon', 'general', 'general'), 'churchill': ('lightgun', 'heavy', 'general'), 'suntzu': ('lightgun', 'heavy', 'general'),
     'ironside': ('sword', 'ironside', 'general'), 'macarthur': ('lightgun', 'heavy', 'general'), 'zhukov': ('bazooka', 'heli', 'general'), 'petraherrera': ('gatling', 'general', 'general'),
@@ -663,6 +667,9 @@ SOUNDS = {
 for guard, like in dict(bunkerdefender='archer', stabledefender='cavalry', bunkertank='heavytank', rocketdefender='bazooka', ambushvehicle='assaultvehicle',
                         postsoldier='soldier', postarcher='archer', postcavalry='cavalry').items():
     UNITS[guard], FIGHTERS[guard] = UNITS[like], FIGHTERS[like]
+# the barbarians of the campaign look like the first of those who are most like them, on all their levels
+for guard, like in dict(clubman='defender', rockchucker='archer', elephant='m-warelephant', genghiskhan='alexander').items():
+    UNITS[guard], FIGHTERS[guard] = UNITS[like][:1], FIGHTERS[like]
 
 known = {files[0]: role for role, files in SOUNDS.items()}
 for id, file in TAPS.items():  # a sound that is there already is not packed twice

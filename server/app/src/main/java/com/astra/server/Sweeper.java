@@ -50,7 +50,7 @@ public class Sweeper {
     @Scheduled(fixedDelayString = "${astra.sweep-ms}")
     void sweep() {
         long now = clock.millis();
-        turn(List.of(battles::settleOneAbandoned, once(battles::tidy), battles::tidyOld, battles::tidyBooks, battles::tidyAnswers, wars::tidyOne, live::tidyOne, () -> letters.tidyOne(now),
+        turn(List.of(battles::settleOneAbandoned, battles::tidy, battles::tidyOld, battles::tidyBooks, battles::tidyAnswers, wars::tidyOne, live::tidyOne, () -> letters.tidyOne(now),
                 once(() -> parliament.tidy(now)), once(() -> alliances.tidy(now)), once(() -> seasons.tidy(now)), once(() -> links.tidy(now)), once(() -> limits.tidy(now)),
                 once(watch::write), once(() -> watch.tidy(now))));
     }

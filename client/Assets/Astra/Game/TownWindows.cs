@@ -110,7 +110,7 @@ namespace Astra.Game
                 string other = d.id;
                 RectTransform row = Shelf(column, Look(d, Math.Max(1, b.level)), 104);
                 Words(row, d.name, d.info);
-                Buy(row, Texts.Get("choose"), Rules.wonders.ReplacePrice(b), () => app.Try(new PlayerAction { type = "replace", building = id, target = other }, () =>
+                Buy(row, Texts.Get("choose"), Rules.wonders.ReplacePrice(Village, b), () => app.Try(new PlayerAction { type = "replace", building = id, target = other }, () =>
                 {
                     App.Sound.Play("place");
                     app.Windows.Close();
@@ -118,13 +118,16 @@ namespace Astra.Game
             }
         });
 
+        /// <summary>So much of it the town has, in its stores or in its inventory.</summary>
+        private long Has(string what) => Content.Item(what) == null ? Village.Amount(what) : Village.bag.Or(what, 0);
+
         internal Key Buy(Transform parent, string does, Bag price, Action click, float width = 190, float height = 62, int workers = 0, bool say = false, int times = 1)
         {
             Key b = Kit.Size(Kit.Button(parent, "", click, Kit.Go), width, height);
             b.name = "Button " + does;
             List<(string id, long n)> all = Loot.Of(Content, price).ToList();
             bool brief = all.Count > 2 && width < 200; // three long numbers would become too small to read
-            List<(Pic look, string n, bool enough)> parts = all.Select(p => (Loot.Picture(Content, p.id), brief ? Texts.Short(p.n * times, true) : Texts.Number(p.n * times), Village.Amount(p.id) >= p.n * times)).ToList();
+            List<(Pic look, string n, bool enough)> parts = all.Select(p => (Loot.Picture(Content, p.id), brief ? Texts.Short(p.n * times, true) : Texts.Number(p.n * times), Has(p.id) >= p.n * times)).ToList();
             if (workers > 0) parts.Add((Icons.Of("sign/citizen"), workers.ToString(), Rules.Citizens(Village) - Rules.BusyCitizens(Village) >= workers));
             if (parts.Count == 0)
             {
@@ -185,7 +188,7 @@ namespace Astra.Game
         internal void Purse(params string[] things)
         {
             foreach (string id in things.Where(id => id == Folk || id == Goods.CROWNS || Village.Amount(id) > 0 || Rules.Storage(Village, id) > 0))
-                Counter(id, id is Folk or Goods.CROWNS ? 112 : 142, () => id == Folk ? Rules.Citizens(Village) - Rules.BusyCitizens(Village) + " / " + Rules.Citizens(Village) : Texts.Number(Village.Amount(id)));
+                Counter(id, id is Folk or Goods.CROWNS ? 112 : 142, () => id == Folk ? Math.Max(0, Rules.Citizens(Village) - Rules.BusyCitizens(Village)) + " / " + Rules.Citizens(Village) : Texts.Number(Village.Amount(id)));
         }
 
         /// <summary>A number in the header of a hall that keeps up to date by itself. Its sign lies over the end of its frame.</summary>
@@ -202,15 +205,17 @@ namespace Astra.Game
 
         /// <summary>
         /// The end of a window about something that can be made better: what the next step costs, and beside it the same at once for Crowns.
-        /// The time stands above each.
+        /// The time stands above each. What can be paid with something else as well has a button for each of these ways too.
         /// </summary>
-        internal void Deal(string does, Bag price, long ms, int workers, bool able, Action go, PlayerAction same, Func<string> work, Action then, int xp = 0)
+        internal void Deal(string does, Bag price, long ms, int workers, bool able, Action go, PlayerAction same, Func<string> work, Action then, int xp = 0, params (Bag asks, Action go)[] others)
         {
-            const float Wide = 290, Gap = 24;
+            List<(Bag asks, Action go)> ways = others.Where(o => o.asks != null).Prepend((price, go)).ToList();
+            const float Gap = 24;
+            float wide = ways.Count > 2 ? 250 : 290;
             RectTransform foot = app.Windows.Foot(), above = Kit.Row(app.Windows.Band(false, 26, 4), Gap, TextAnchor.MiddleCenter);
             void Time(string says, int brings = 0)
             {
-                RectTransform cell = Kit.Size(Kit.Row(above, 5, TextAnchor.MiddleCenter), Wide, 26);
+                RectTransform cell = Kit.Size(Kit.Row(above, 5, TextAnchor.MiddleCenter), wide, 26);
                 Kit.Size(Kit.Whole(cell, Icons.Of("sign/clock")), 22, 22);
                 Text t = Kit.Label(cell, says, 18, TextAnchor.MiddleLeft, app.Windows.Word);
                 t.fontStyle = FontStyle.Bold;
@@ -221,10 +226,23 @@ namespace Astra.Game
                 gain.fontStyle = FontStyle.Bold;
                 gain.horizontalOverflow = HorizontalWrapMode.Overflow;
             }
-            if (same != null && app.Haste.AtOnce(foot, same, price, ms, able, work, then, Wide, 66) != null) Time(Texts.Get("takes.nothing"));
-            Buy(foot, does, price, go, Wide, 66, workers).interactable = able;
-            Time(ms == 0 ? Texts.Get("takes.nothing") : Texts.Time(ms), xp);
+            if (same != null && app.Haste.AtOnce(foot, same, price, ms, able, work, then, wide, 66) != null) Time(Texts.Get("takes.nothing"));
+            foreach ((Bag asks, Action click) in ways)
+            {
+                Buy(foot, does, asks, click, wide, 66, workers).interactable = able;
+                Time(ms == 0 ? Texts.Get("takes.nothing") : Texts.Time(ms), xp);
+            }
         }
+
+        /// <summary>Whether a house is being raised and takes nothing new for as long. What cannot be begun in its window is grey then, and one line says why.</summary>
+        internal bool Raised(RectTransform column, string house)
+        {
+            bool shut = Rules.Shut(Village, house);
+            if (shut) Note(column, Closed(house), Kit.Bad, 50);
+            return shut;
+        }
+
+        internal string Closed(string house) => Texts.Get("house.shut", Called(house));
 
         /// <summary>The end of a window about something that cannot be made better.</summary>
         internal void Highest() => Kit.Size(Kit.Over(app.Windows.Foot(), Texts.Get("building.highest"), 26, TextAnchor.MiddleCenter, Kit.Gold), 500, 60).fontStyle = FontStyle.Bold;
@@ -383,7 +401,7 @@ namespace Astra.Game
             for (int i = 0; i < Categories.Length; i++)
             {
                 int fresh = Content.buildings.Count(d => d.category == Categories[i] && Fresh(d));
-                if (fresh > 0) Kit.Badge(tabs[i].transform, fresh.ToString(), "badge", 0);
+                if (fresh > 0) Kit.Badge(tabs[i].transform, fresh.ToString(), "badge", 0, over: -8); // the chosen tab lies over the edge of its neighbours
             }
             RectTransform cards = app.Windows.Cards(2, 232, 284);
             // first what can be built now, then what there is enough of, and last what a later age brings
@@ -396,7 +414,7 @@ namespace Astra.Game
         internal bool Fresh(Content.BuildingDef d)
         {
             int era = Rules.Era(Village);
-            return d.group == 0 && d.maxByEra[era - 1] > 0 && (era == 1 || d.maxByEra[era - 2] == 0) && !Village.buildings.Exists(b => b.type == d.id);
+            return d.group == 0 && d.maxByEra[era - 1] > 0 && FirstEra(d) == era && !Village.buildings.Exists(b => b.type == d.id);
         }
 
         /// <summary>0 if one more can be built, 1 if there are as many as there may be or something else has to come first, 2 if a later age brings it; and why.</summary>
@@ -404,7 +422,7 @@ namespace Astra.Game
         {
             int era = Rules.Era(Village), limit = Rules.Allowed(Village, def), owned = Village.buildings.Count(b => b.type == def.id);
             why = "";
-            if (Ruin(def) != null) return 0; // it stands there already, and waits
+            if (Ruin(def) != null && def.At(1).era <= era) return 0; // it stands there already, and waits
             if (limit == 0 || def.At(1).era > era)
             {
                 why = NeedsEra(FirstEra(def));
@@ -414,7 +432,7 @@ namespace Astra.Game
             if (rival != null && owned == 0) why = Texts.Get("wonder.taken", Content.Building(rival.type).name);
             else if (owned >= limit)
             {
-                int later = def.maxByEra.FindIndex(n => n > limit) + 1;
+                int later = def.maxByEra.FindIndex(n => n > def.maxByEra[era - 1]) + 1; // what has been learned comes on top in every age
                 Content.SubjectDef lesson = More(def, era);
                 why = lesson != null ? Texts.Get("build.tech", app.Schools.Name(lesson, 1)) : later > era ? Texts.Get("build.more", Texts.Age(Content, later)) : Texts.Get("build.most");
             }
@@ -473,10 +491,10 @@ namespace Astra.Game
             Gifts(column, def);
         });
 
-        /// <summary>What a wonder sends every day.</summary>
+        /// <summary>What a wonder sends every day. The Drone Factory only says so where a chest comes to it.</summary>
         private void Gifts(RectTransform column, Content.BuildingDef def)
         {
-            if (Rules.wonders.Gives(def)) Words(Slip(column, Icons.Of("sign/" + Loot.Gift(def)), 84), Texts.Get("gift.every", Texts.Time(Rules.wonders.Wait(Village, def))), Gift(def));
+            if (Rules.wonders.Gives(def) && (def.group > 0 || Village.buildings.Exists(b => b.type == def.id && Rules.wonders.Stands(Village, b)))) Words(Slip(column, Icons.Of("sign/" + Loot.Gift(def)), 84), Texts.Get("gift.every", Texts.Time(Rules.wonders.Wait(Village, def))), Gift(def));
         }
 
         /// <summary>The ruin of this building in the town, null if there is none or somebody is at work on it.</summary>
@@ -527,7 +545,7 @@ namespace Astra.Game
             Content.BuildingLevel next = asks ? def.At(b.level + 1) : null;
             app.Windows.Bare();
             app.Windows.Name(def.Called(b.level) + "   " + (b.level == 0 ? Texts.Get(!ruin ? "building.first" : b.job == null ? "building.ruin" : "building.repair") : Texts.Get("level.of", b.level, def.levels.Count)));
-            Sheet(column, Look(def, asks ? b.level + 1 : b.level), def.info, All(def, b.level == 0 ? null : more ? def.At(b.level + 1) : null, Math.Max(1, b.level)), true);
+            Sheet(column, Look(def, asks ? b.level + 1 : b.level), def.info, All(def, b.level == 0 ? null : more ? def.At(b.level + 1) : null, Math.Max(1, b.level), b), true);
             foreach (Content.TacticDef t in Content.tactics.Where(t => def.id == Command.SILO && t.facility == def.id && b.level > 0)) // it stands ready for every battle, and costs nothing
             {
                 int ready = Rules.command.Missiles(Village, false), from = def.levels.FindIndex(l => l.era >= t.eras[0]) + 1; // the first levels only defend
@@ -575,20 +593,22 @@ namespace Astra.Game
             List<string> opens = Content.units.Where(u => u.trainable && u.At(1).researchLevel == b.level + 1 && Rules.TeacherOf(u) == def.id).Select(u => NameOf(u.id)).ToList();
             if (opens.Count > 0) Said(Texts.Get("level.opens", b.level + 1, string.Join(", ", opens)), Kit.Brown);
             int player = Rules.PlayerLevel(Village);
-            bool grown = next.era <= Rules.Era(Village), allowed = grown && next.playerLevel <= player;
+            bool grown = next.era <= Rules.Era(Village), occupied = Rules.Occupied(Village, def, Client.Now), allowed = grown && next.playerLevel <= player && !occupied;
             if (next.playerLevel > player) Said(Texts.Get("building.playerLevel", next.playerLevel, player), Kit.Rust);
             if (!grown) Said(NeedsEra(next.era), Kit.Rust);
+            else if (occupied) Said(Texts.Get("building.occupied." + def.id), Kit.Rust);
             void Begun()
             {
                 App.Sound.Play("raise");
                 app.Windows.Close();
             }
-            void Upgrade(int count) => app.Try(new PlayerAction { type = "upgrade", building = id, count = count }, Begun);
+            void Upgrade(int count, string with = "") => app.Try(new PlayerAction { type = "upgrade", target = with, building = id, count = count }, Begun);
             if (def.category == "core")
             {
                 Said(Texts.Get("age.brings", Texts.Age(Content, b.level + 1)), Kit.Brown);
                 app.Age.Brings(column, b.level + 1);
             }
+            Bag inFood = Rules.OtherPrice(Village, def, b.level + 1);
             int alike = Village.buildings.Count(o => o.type == b.type && o.level == b.level && o.job == null);
             if (def.Is("wall") && allowed && next.seconds == 0 && alike > 1)
                 foreach (int n in new[] { 10, alike }.Where(n => n <= alike).Distinct())
@@ -596,75 +616,102 @@ namespace Astra.Game
                     RectTransform many = Shelf(column, null, 78);
                     Words(many, Texts.Get("building.alike", n), "");
                     Buy(many, "x" + n, Rules.BuildPrice(Village, def, b.level + 1), () => Upgrade(n), 240, 62, 0, true, n);
+                    if (inFood != null) Buy(many, "x" + n, inFood, () => Upgrade(n, VillageRules.FOOD), 240, 62, 0, true, n);
                 }
             Deal(Texts.Get(ruin ? "repair" : "upgrade"), Rules.BuildPrice(Village, def, b.level + 1), Rules.BuildMs(Village, def, b.level + 1), Rules.Workers(Village, def, b.level + 1), allowed, () => Upgrade(1),
-                new PlayerAction { type = "upgrade", building = id, count = 1 }, () => Haste.BUILDING, Begun, next.xp);
+                new PlayerAction { type = "upgrade", building = id, count = 1 }, () => Haste.BUILDING, Begun, Rules.NextXp(Village, b), (inFood, () => Upgrade(1, VillageRules.FOOD)), (app.Haste.Manuals(def, b.level + 1, 1), () => app.Haste.Teach(id, Array.Empty<int>(), Begun)));
         }
 
         internal string NameOf(string unit) => Nations.UnitName(Content, Village.nation, unit, Village.UnitLevel(unit));
 
         /// <summary>The blessing of a wonder, and everything that a level of a building can be counted by.</summary>
-        private IEnumerable<(string, string, string, string)> All(Content.BuildingDef def, Content.BuildingLevel next, int level) =>
-            def.gives.Select(g => ("fact-gift", "", Texts.Gives(Content, g.kind, g.amount), (string)null)).Concat(Facts(def, def.At(level), next, level));
+        private IEnumerable<(string, string, string, string)> All(Content.BuildingDef def, Content.BuildingLevel next, int level, Village.Building stands = null) =>
+            def.gives.Select(g => ("fact-gift", "", Texts.Gives(Content, g, Rules.growth.Gives(Village, g)), (string)null)).Concat(Facts(def, def.At(level), next, level, stands));
 
-        /// <summary>How far a building of this level shoots in this town, in thousandths of a tile.</summary>
+        /// <summary>How far a building of this level shoots in this town, or from how far away it notices whoever calls out its guards, in thousandths of a tile.</summary>
         internal long Reach(Content.BuildingDef def, Content.BuildingLevel level)
         {
             Growth.Shield shield = Rules.growth.ShieldOf(Village, false);
-            return level.range == 0 ? 0 : VillageRules.More(level.range, shield.About("reach:", def)) + 100 * shield.About("farther:", def);
+            bool trap = def.Is("trap");
+            if (level.guard != "" && !trap) return VillageRules.Notices(def, level.range + 100 * shield.About("sees:", def), shield.Of("alarm"));
+            long far = level.range == 0 ? 0 : VillageRules.More(level.range, shield.About("reach:", def)) + 100 * shield.About("farther:", def);
+            return trap && level.guard != "" && level.aims == "ground" ? VillageRules.More(far, shield.Of("alarm")) : far;
         }
 
         /// <summary>What a level has in this town: with everything the nation, the Library, the University and the others add, as in a battle. Each value has its sign.</summary>
-        private IEnumerable<(string, string, string, string)> Facts(Content.BuildingDef def, Content.BuildingLevel a, Content.BuildingLevel b, int level)
+        private IEnumerable<(string, string, string, string)> Facts(Content.BuildingDef def, Content.BuildingLevel a, Content.BuildingLevel b, int level, Village.Building stands)
         {
             (string, string, string, string) Fact(string sign, string key, Func<Content.BuildingLevel, string> of) => (sign, Texts.Get("fact." + key), of(a), b == null ? null : of(b));
             (string, string, string, string) ByLevel(string sign, string key, Func<int, string> of) => (sign, Texts.Get("fact." + key), of(level), b == null ? null : of(level + 1));
             int Learned(string kind) => Rules.growth.Tenths(Village, kind, false);
-            Growth.Shield shield = Rules.growth.ShieldOf(Village, false);
-            int extra = shield.About("guards:", def) / 10, sooner = shield.About("quick:", def), slower = shield.About("slow:", def);
-            long Period(int ms) => Math.Max(Content.rules.tickMs, ms - 100 * shield.About("sooner:", def)) * 1000L / (1000 + sooner);
-            if (!def.Is("trap") && !def.Is(Land.YARD)) yield return ByLevel("fact-health", "hp", n => Texts.Number(VillageRules.More(def.HpAt(n, Rules.Era(Village)), shield.Solid(def))));
+            Growth.Shield shield = stands == null ? Rules.growth.ShieldOf(Village, false) : Rules.growth.ShieldOver(Village, stands);
+            int extra = shield.About("guards:", def) / 10, sooner = shield.About("quick:", def), roads = def.category == "core" ? shield.Sheltered(shield.roads) : 0;
+            long Period(int ms) => Math.Max(Content.rules.tickMs, VillageRules.More(Math.Max(0, ms - 100 * shield.About("sooner:", def)), -sooner));
+            // a Town Center and a Parliament do not shoot before somebody has learned it
+            int cannon = def.id == Laws.PARLIAMENT ? shield.Of("parliament:cannon") > 0 ? 100 : 0 : def.category == "core" ? shield.Of(VillageRules.CANNON) / 10 : 100;
+            bool shoots = a.damage > 0 && cannon > 0;
+            if (!def.Is("trap") && !def.Is(Land.YARD)) yield return ByLevel("fact-health", "hp", n => Texts.Number(VillageRules.More(def.HpAt(n, Rules.Era(Village)), shield.Solid(def)) + roads));
             foreach (string id in Content.resources.Select(r => r.id).Append(Museum.FRAGMENTS))
                 if (a.stores.Or(id, 0) > 0 || (b != null && b.stores.Or(id, 0) > 0))
-                    yield return (id, Texts.Get("fact.stores", Loot.Name(Content, id)), Texts.Number(Rules.Stocked(Village, id, a.stores.Or(id, 0))), b == null ? null : Texts.Number(Rules.Stocked(Village, id, b.stores.Or(id, 0))));
+                {
+                    bool store = def.Is("storage") && stands != null && stands.level > 0; // it says what lies in it as well
+                    string lies = store ? Texts.Number(Rules.Lying(Village, id)[Village.buildings.IndexOf(stands)]) + " / " : "";
+                    yield return (id, Texts.Get(store ? "fact.lies" : "fact.stores", Loot.Name(Content, id)), lies + Texts.Number(Rules.Stocked(Village, id, a.stores.Or(id, 0))), b == null ? null : Texts.Number(Rules.Stocked(Village, id, b.stores.Or(id, 0))));
+                }
+            if (a.stores.Or(Goods.RUBIES, 0) > 0) yield return (Goods.RUBIES, Texts.Get("fact.stores", Loot.Name(Content, Goods.RUBIES)), Texts.Number(a.stores[Goods.RUBIES]), b == null ? null : Texts.Number(b.stores[Goods.RUBIES]));
             if (a.seats > 0) yield return Fact("councilor", "seats", l => l.seats.ToString());
             if (a.spare > 0) yield return Fact("fact-room", "spare", l => l.spare.ToString());
             if (a.ratePerHour > 0)
             {
                 string brings = Pictures.Has("sign/" + a.produces) ? a.produces : "fact-gift";
-                yield return Fact(brings, "rate", l => Texts.Number(Rules.Rate(Village, l)));
+                yield return Fact(brings, "rate", l => Texts.Number(Rules.Rate(Village, l, stands)));
                 yield return ByLevel("fact-room", "holds", n => Texts.Number(Rules.Holds(Village, def, n)));
             }
             if (a.capacity > 0) yield return a.facility == Hired ? Fact("mercenary", "armies", l => Rules.Manned(Village, a.facility, l.capacity).ToString()) : Fact("fact-army", "capacity", l => Rules.Manned(Village, a.facility, l.capacity).ToString());
-            if (a.army > 0) yield return Fact("fact-army", "capacity", l => Texts.Number(Rules.With(Village, "capacity", l.army)));
+            if (a.army > 0) yield return Fact("fact-army", "capacity", l => Texts.Number(Rules.Places(Village, "capacity", l.army)));
             if (a.citizens > 0) yield return Fact("citizen", "citizens", l => l.citizens.ToString());
-            if (a.damage > 0) yield return Fact("fact-damage", "damage", l => Texts.Number(VillageRules.More(l.damage, shield.Sharp(def))));
-            if (a.damage > 0 && a.periodMs > 0) yield return Fact("fact-time", "period", l => Texts.Tenths(Period(l.periodMs)) + Texts.Get("time.s"));
-            if (a.range > 0) yield return Fact("fact-range", "range", l => Texts.Tenths(Reach(def, l)));
-            if (a.damage > 0 && a.aims != "all") yield return Fact("fact-target", "aims", l => Texts.Get("fact.aims." + l.aims));
-            if (a.guests > 0) yield return Fact("fact-guests", "guests", l => l.guests.ToString());
-            if (a.warLoot > 0) yield return Fact("warloot", "warLoot", l => Texts.Number(VillageRules.More(l.warLoot, Learned("warRoom"))));
-            if (a.guardCount + extra > 0) yield return Fact("fact-guard", "guards", l => (l.guardCount + extra).ToString());
-            if (a.slow > 0) yield return Fact("fact-speed", "slow", l => VillageRules.More(l.slow, slower) + "%");
+            if (shoots) yield return Fact("fact-damage", "damage", l => Texts.Number(VillageRules.More(VillageRules.Portion(l.damage + (l.led > 0 && Rules.Led(Village) ? l.led : 0), cannon), shield.Sharp(def))));
+            if (shoots && a.periodMs > 0) yield return Fact("fact-time", "period", l => Texts.Tenths(Period(l.periodMs)) + Texts.Get("time.s"));
+            if (a.range > 0 && (shoots || a.damage == 0)) yield return Fact("fact-range", "range", l => Texts.Tenths(Reach(def, l)));
+            if (shoots && a.aims != "all") yield return Fact("fact-target", "aims", l => Texts.Get("fact.aims." + l.aims));
+            if (a.guests > 0) yield return Fact("fact-guests", "guests", l => (l.guests + Rules.growth.Sum(Village, "guests", false)).ToString());
+            if (a.warLoot > 0)
+                foreach (string id in Content.eras[Rules.Era(Village) - 1].bounty.Keys.Append(Goods.RUBIES))
+                    yield return (id, Texts.Get("fact.stores", Loot.Name(Content, id)), Texts.Number(Rules.WarLootRoom(Village, id, a)), b == null ? null : Texts.Number(Rules.WarLootRoom(Village, id, b)));
+            if (extra > 0 && def.id == VillageRules.BLACKSMITH) extra = Content.rules.bonds.smiths[Rules.growth.Smith(Village.nation)];
+            int Guards(Content.BuildingLevel l) => (def.id == Laws.PARLIAMENT && shield.Of("parliament:guards") == 0 ? 0 : l.guardCount) + extra; // and those of the Parliament do not come out before a law says so
+            if (Guards(a) > 0) yield return Fact("fact-guard", "guards", l => Guards(l).ToString());
+            if (a.slow > 0) yield return Fact("fact-speed", "slow", l => Texts.Percent(shield.Slowing(def, l)));
+            if (a.dulls > 0) yield return Fact("fact-damage", "dulls", l => Texts.Percent(shield.Dulling(def, l)));
             if (a.slowMs > 0) yield return Fact("fact-time", "slowMs", l => Texts.Time(l.slowMs));
             if (a.alert > 0) yield return Fact("fact-range", "alert", l => Texts.Tenths(l.alert));
-            if (a.lure > 0) yield return Fact("fact-range", "lure", l => Texts.Tenths(l.lure));
+            if (a.lure > 0) yield return Fact("fact-range", "lure", l => Texts.Tenths(l.lure + 100 * shield.About("lures:", def)));
+            int helped = shield.Of("wonders:defence") > 0 ? 100 : 0;
+            if (def.stalls > 0) yield return ("fact-speed", Texts.Get("fact.slow"), Texts.Percent(VillageRules.More(def.stalls, helped)), null);
+            if (def.tends.Count > 0) yield return ("fact-healing", Texts.Get("fact.tends", Texts.Time(def.tendMs)), Texts.Number(VillageRules.More(def.tends[Math.Min(Rules.Era(Village), def.tends.Count) - 1], helped)), null);
+            if (def.stallReach + def.tendReach > 0) yield return ("fact-range", Texts.Get("fact.around"), Texts.Tenths(Math.Max(def.stallReach, def.tendReach)), null);
             if (a.lureMs > 0) yield return Fact("fact-time", "lureMs", l => Texts.Time(l.lureMs));
             if (a.coalitions > 0) yield return Fact("allies", "coalitions", l => l.coalitions.ToString());
             if (a.ships > 0) yield return Fact("ship", "ships", l => Texts.Number(l.ships));
             if (a.goodsRoom > 0) yield return Fact("goods", "goodsRoom", l => "+" + l.goodsRoom);
-            if (a.vault > 0) yield return Fact("fact-vault", "vault", l => Texts.Number(l.vault));
-            if (def.id == Haste.ARCHIVE) yield return Fact("speeds", "speeds", l => l.speeds + "%");
+            if (a.vault > 0) yield return ByLevel("fact-vault", "vault", n => Texts.Number(Rules.depot.VaultAt(Village, "gold", n)));
+            if (def.id == Haste.ARCHIVE) yield return Fact("speeds", "speeds", l => Texts.Percent(l.speeds));
             if (Content.Thing(def.id) is { } yields)
             {
-                yield return (yields.pays, Texts.Get("fact.brings"), Texts.Number(Rules.land.Gain(Village, yields)) + " " + Loot.Name(Content, yields.pays), null);
-                yield return ("fact-time", Texts.Get("fact.rests"), Texts.Time(yields.rest[Rules.Era(Village) - 1] * 1000L), null);
+                long usual = Rules.land.Usual(Village, yields), off = usual * yields.varies / 100;
+                yield return (yields.pays, Texts.Get("fact.brings"), Texts.Number(Rules.land.Paid(Village, yields, usual - off, stands)) + " – " + Texts.Number(Rules.land.Paid(Village, yields, usual + off, stands)) + " " + Loot.Name(Content, yields.pays), null);
+                yield return ("fact-time", Texts.Get("fact.rests"), Texts.Time(Rules.land.RestMs(Village, yields, stands)), null);
+            }
+            if (def.truceHours > 0)
+            {
+                yield return ("fact-shield", Texts.Get("fact.truce"), Texts.Time(app.Haste.Peace(def)), null);
+                yield return ("fact-time", Texts.Get("fact.truce.again"), Texts.Time(Rules.wonders.TreatyWait(Village, def)), null);
             }
             if (def.id == Voyages.DOCK) yield return ByLevel("ship", "slots", n => Rules.voyages.Slots(n).ToString());
             if (def.id == Command.DRONES)
             {
-                yield return ByLevel("drone", "drone", n => Texts.Tenths(VillageRules.More(Content.drones.radius[n - 1], Learned("drone:reach"))));
-                yield return ByLevel("fact-range", "watch", n => Texts.Tenths(VillageRules.More(Content.drones.watchRadius[n - 1], Learned("drone:watch"))));
+                yield return ByLevel("drone", "drone", n => Texts.Tenths(VillageRules.More(Content.drones.radius[n - 1], Learned("drone:reach")) + 100 * Learned("drone:tiles")));
+                yield return ByLevel("fact-range", "watch", n => Texts.Tenths(VillageRules.More(Content.drones.watchRadius[n - 1], Learned("drone:watch")) + 100 * Learned("drone:watchtiles")));
             }
             if (def.id == Museum.HOUSE)
             {
@@ -679,7 +726,7 @@ namespace Astra.Game
                 yield return ByLevel("wrench", "assembly", n => m.assembly[n - 1].ToString());
                 yield return ByLevel("module", "munitions", n => m.munitions.Count(x => x.level <= n).ToString());
             }
-            if (def.id == Laws.PARLIAMENT) yield return ByLevel("law", "luck", n => 100 - Rules.laws.Odds(Village, n)[0] + "%");
+            if (def.id == Laws.PARLIAMENT) yield return ByLevel("law", "luck", n => Texts.Percent(100 - Rules.laws.Odds(Village, n)[0]));
         }
 
         /// <summary>What the building of this kind is called that stands in the town, the highest of them.</summary>

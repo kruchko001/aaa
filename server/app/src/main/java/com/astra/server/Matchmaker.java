@@ -25,12 +25,20 @@ public class Matchmaker {
     /** Whoever has been heard of so lately is there: about ten questions that an app asks. */
     static final long ONLINE_MS = 180_000L;
     private static final long REMATCH_MS = 12 * 3_600_000L;
+    /** So long nobody who asks for the next opponent is shown the same town twice, unless nobody else is left. In the research the phone uses up the list it was sent before it asks for another one. */
+    private static final long SHOWN_MS = 15 * 60_000L;
+    private static final int SHOWN = 32;
+    private static final long REMEMBERED_BYTES = 8L << 20;
     /** So many Medals are at stake between two towns together. Among equals each side stakes half of them. */
     private static final int STAKE = 40;
 
     private final JdbcClient db;
     private final Content content;
     private final Clock clock;
+    private final Memory<List<Shown>> shown = new Memory<>(REMEMBERED_BYTES, all -> 100 + 40 * all.size());
+
+    /** A town somebody has been shown, and when. */
+    private record Shown(long town, long at) {}
 
     Matchmaker(JdbcClient db, Content content, Clock clock) {
         this.db = db;
@@ -43,19 +51,33 @@ public class Matchmaker {
         return ThreadLocalRandom.current().nextInt(Integer.MAX_VALUE);
     }
 
+    /** Whoever begins to look for an opponent, and does not ask for the next one, can be shown anybody again: in the research the list ends when the player goes home. */
+    void begin(long seeker) {
+        shown.forget(seeker);
+    }
+
     /** {@code hold} takes a town for the seeker, or says that somebody was faster. Nobody who is shielded, being scouted or raided, online, far from the seeker's era, an ally, or raided by them lately. */
     Optional<Long> findPlayer(long seeker, int rating, int era, LongPredicate hold) {
+        long now = clock.millis();
+        List<Shown> known = shown.get(seeker);
+        List<Shown> before = known == null ? List.of() : known.stream().filter(s -> s.at > now - SHOWN_MS).toList();
+        List<Long> seen = before.stream().map(Shown::town).toList();
         for (int window : WINDOWS) {
             for (int from : new int[] {lot(), 0}) { // from the start again, if nobody is left behind the drawn lot
-                List<Long> found = candidates(seeker, rating, era, window, from);
+                List<Long> found = candidates(seeker, rating, era, window, from, CANDIDATES + seen.size());
+                found.removeAll(seen);
                 Collections.shuffle(found, ThreadLocalRandom.current());
                 for (long town : found) {
                     if (hold.test(town)) {
+                        List<Shown> after = new ArrayList<>(before.subList(Math.max(0, before.size() - SHOWN + 1), before.size()));
+                        after.add(new Shown(town, now));
+                        shown.put(seeker, after);
                         return Optional.of(town);
                     }
                 }
             }
         }
+        shown.forget(seeker); // everybody has had a turn: after the barbarians it begins again
         return Optional.empty();
     }
 
@@ -72,7 +94,7 @@ public class Matchmaker {
      * The next few in the order of their lots, whatever their band: a full band is not drawn less often per town
      * than an empty one. Each band is read along the index and not further than needed.
      */
-    private List<Long> candidates(long seeker, int rating, int era, int window, int from) {
+    private List<Long> candidates(long seeker, int rating, int era, int window, int from, int most) {
         long now = clock.millis();
         List<String> parts = new ArrayList<>();
         List<Object> values = new ArrayList<>();
@@ -87,9 +109,9 @@ public class Matchmaker {
                                       WHERE m.account_id = ? AND o.account_id = v.account_id)
                     ORDER BY v.lot LIMIT ?)""");
             values.addAll(List.of(band, from, rating - window, rating + window, Math.max(content.rules.raid.era, era - 1), era + 1, seeker, now, now,
-                    now - ONLINE_MS, seeker, now - REMATCH_MS, seeker, CANDIDATES));
+                    now - ONLINE_MS, seeker, now - REMATCH_MS, seeker, most));
         }
-        values.add(CANDIDATES);
+        values.add(most);
         return new ArrayList<>(db.sql("SELECT account_id FROM (" + String.join(" UNION ALL ", parts) + ") found ORDER BY lot LIMIT ?").params(values).query(Long.class).list());
     }
 

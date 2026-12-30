@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Astra.Net;
@@ -49,8 +50,8 @@ namespace Astra.Game
 #endif
         private bool busy, dirty, rested, connecting;
         private string refusal;
-        /// <summary>A battle that was cut off, and of which the player does not know yet how it ended.</summary>
-        private long cutOff;
+        /// <summary>A battle that was cut off, and of which the player does not know yet how it ended; whole if all orders have arrived after all.</summary>
+        private (long battle, bool whole) cutOff;
         private float busySince, patience, nextSettle, nextTry;
         /// <summary>When the player last asked for a try, 0 if not since the connection was lost.</summary>
         private float tried;
@@ -72,6 +73,7 @@ namespace Astra.Game
         private const int ManyWindows = 9;
         private bool asleep;
         private float lastTouch;
+        private Presence presence;
 
         public static Sound Sound { get; private set; }
         public GameClient Client { get; private set; }
@@ -117,6 +119,7 @@ namespace Astra.Game
 
         private void Awake()
         {
+            CultureInfo.DefaultThreadCurrentCulture = CultureInfo.CurrentCulture = CultureInfo.InvariantCulture; // the phone's region has no say: a Turkish one put a dot on the I of BUILD
             Application.logMessageReceived += Heard;
             Application.targetFrameRate = Device.PicturesPerSecond;
             QualitySettings.globalTextureMipmapLimit = Device.Weak ? 1 : 0; // half the size of everything in the world, a quarter of its memory: see AstraImport
@@ -164,6 +167,7 @@ namespace Astra.Game
             Alliance = new AllianceWindows(this);
             Trade = new TradeWindows(this);
             Events = new EventWindows(this);
+            presence = new Presence(this, float.TryParse(Argument("-astra-presence"), out float often) ? often : 3 * 3600, FallAsleep);
             Client = NewClient();
             Client.Changed += () => dirty = true;
             Client.Learned += c => Pictures.Book.ages = PaintedAges.Of(c);
@@ -173,7 +177,7 @@ namespace Astra.Game
                 if (mending) unsaved.Add(what); // told together, when everything is sent
                 else Overlay.Notice(what, true);
             };
-            Client.CutOff += id => cutOff = id;
+            Client.CutOff += (id, whole) => cutOff = (id, whole);
             LayCovers();
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             Tour.Begin(this, pointer);
@@ -307,7 +311,7 @@ namespace Astra.Game
 
         /// <summary>
         /// Does something in the town at once, or says why not. Where only food, gold and the like are missing, the player is asked whether
-        /// Crowns shall make up for it, and it may be done after all: what comes next then belongs into "then".
+        /// Crowns shall make up for it, and it may be done after all: what comes next then belongs into "then". The same where nobody is free for it.
         /// </summary>
         public bool Try(PlayerAction a, Action then = null)
         {
@@ -319,6 +323,7 @@ namespace Astra.Game
             }
             Sound.Play("no");
             if (code == VillageRules.NOT_ENOUGH && Haste.Offer(a, then)) return false;
+            if (code == VillageRules.NO_CITIZEN && Haste.Relieve(a, then)) return false;
             Overlay.Notice(Texts.Reason(code), true);
             return false;
         }
@@ -339,7 +344,7 @@ namespace Astra.Game
             Run(async () =>
             {
                 bool refused = false;
-                void Watch(PlayerAction other, string code) => refused |= other == a;
+                void Watch(PlayerAction other, string code) => refused |= other.id == a.id;
                 Client.TakenBack += Watch;
                 try
                 {
@@ -355,10 +360,51 @@ namespace Astra.Game
             });
         }
 
-        /// <summary>Two or three things are a message, more are a window with pictures, and so is all that was in a chest. The note is what else there is to know.</summary>
-        public void Received(Bag what, string note = null, Content.ItemDef chest = null)
+        /// <summary>
+        /// Before something is opened or taken that could wait: if the stores have no room for most of the food, gold or oil in it, the player is asked whether to do it all the same. What is in it may be
+        /// one of several: then it is asked if that holds for each of them.
+        /// </summary>
+        public void Mind(IEnumerable<Content.RewardDef> inside, Action then)
         {
+            VillageRules rules = Client.Rules;
+            Village v = Client.Shown;
+            bool Lost(Content.RewardDef r)
+            {
+                Bag all = rules.goods.Worth(r, rules.Era(v));
+                return rules.goods.Spills(v, all).Any(e => e.Value * 2 > all[e.Key]);
+            }
+            List<Content.RewardDef> any = inside.ToList();
+            if (any.Count == 0 || !any.All(Lost)) then();
+            else Windows.Doubt(Texts.Get("received.stores"), any.Count > 1 ? Texts.Get("received.sure") // nobody knows yet which of them it will be
+                : Texts.Get("received.sure.what", Texts.Amounts(Client.Content, rules.goods.Spills(v, rules.goods.Worth(any[0], rules.Era(v))))), Texts.Get("yes"), then);
+        }
+
+        /// <summary>The same for rewards that all come at once: there the sum of them counts.</summary>
+        public void MindAll(IEnumerable<Content.RewardDef> together, Action then)
+        {
+            Content.RewardDef sum = new();
+            foreach (Content.RewardDef r in together)
+                foreach (KeyValuePair<string, long> e in Client.Rules.goods.Worth(r, Client.Rules.Era(Client.Shown))) sum.loot.Plus(e.Key, e.Value);
+            Mind(new[] { sum }, then);
+        }
+
+        /// <summary>
+        /// Two or three things are a message, more are a window with pictures, and so is all that was in a chest. The note is what else there is to know. For what the stores had no room it is said that it
+        /// is lost: see Goods.Bring.
+        /// </summary>
+        public void Received(Bag all, string note = null, Content.ItemDef chest = null)
+        {
+            Bag what = new(), over = new();
+            foreach (KeyValuePair<string, long> e in all)
+                if (e.Key.StartsWith(Goods.LOST)) over[e.Key.Substring(Goods.LOST.Length)] = e.Value;
+                else what[e.Key] = e.Value;
+            if (over.Count > 0) note = Texts.Get("received.over", Texts.Amounts(Client.Content, over)) + (note == null ? "" : "\n" + note);
             Sound.Play("claim");
+            if (what.Count == 0)
+            {
+                Overlay.Notice(note, true);
+                return;
+            }
             if (what.Count <= 3 && chest == null)
             {
                 Overlay.Notice(Texts.Get("quest.claimed", Texts.Amounts(Client.Content, what)));
@@ -416,6 +462,7 @@ namespace Astra.Game
                 await Client.Connect();
                 if (this == null || Client.State == Connection.Stopped) return;
                 mending |= Client.UnsentCount > 0; // from the last time
+                presence.Begin();
                 if (stage == null) SetUp();
                 GoHome();
             }
@@ -552,6 +599,7 @@ namespace Astra.Game
         {
             Overlay.Holds = Windows.Alone || away == null && Town != null && Town.Celebrates;
             Overlay.OverWindow = Windows.IsOpen;
+            Overlay.UnderCard = away == null && guided;
             if (Windows.Theme.Length > 0) Sound.Music(Windows.Theme);
             else if (away is BattleScene b) Sound.Music(b.Begun ? "music-battle" : "music-before");
             else if (Town != null) Sound.Music(guided ? "music-guide" : "music-home");
@@ -565,25 +613,28 @@ namespace Astra.Game
             else BattleWindows.Prepare();
         }
 
+        /// <summary>What looking for one opponent costs.</summary>
+        public Bag Fee => new() { ["gold"] = Client.Content.rules.searchCost[Client.Rules.Era(Client.Shown) - 1] };
+
         /// <summary>Looks for an opponent, and for the next one.</summary>
-        public void Search() => OutOfPeace("treaty.end.search", peace => Find(new BattleRequest { breakTreaty = peace }, true, "battle.searching"), BattleWindows.Prepare);
+        public void Search() => OutOfPeace("treaty.end.search", peace => Haste.Afford(Fee, crowns => Find(new BattleRequest { breakTreaty = peace, crowns = crowns }, true, "battle.searching")));
 
         public void StartMission(string id) => Find(new BattleRequest { mission = id });
 
         public void FindWar(int place) => Find(new BattleRequest { warPlace = place });
 
-        public void Revenge(long battleId) => OutOfPeace("treaty.end.revenge", peace => Find(new BattleRequest { revenge = battleId, breakTreaty = peace }), Reports.Open);
+        public void Revenge(long battleId) => OutOfPeace("treaty.end.revenge", peace => Find(new BattleRequest { revenge = battleId, breakTreaty = peace }));
 
         public void FindStrike() => Find(new BattleRequest { strike = true });
 
         public void TakeUp(long challenge) => Find(new BattleRequest { challenge = challenge });
 
         /// <summary>An attack on another player ends one's own Peace Treaty, so the player is asked first.</summary>
-        private void OutOfPeace(string question, Action<bool> go, Action back)
+        private void OutOfPeace(string question, Action<bool> go)
         {
             long left = Client.ShieldUntil - Client.Now;
             if (left <= 0) go(false);
-            else Windows.Ask(Texts.Get("treaty"), Texts.Get(question, Texts.Time(left), Client.Content.rules.raid.Broken(left)), Texts.Get("yes"), () => go(true), back);
+            else Windows.Doubt(Texts.Get("treaty"), Texts.Get(question, Texts.Time(left), Client.Content.rules.raid.Broken(left)), Texts.Get("yes"), () => go(true));
         }
 
         private void Find(BattleRequest what, bool more = false, string says = "wait") => Run(async () =>
@@ -716,9 +767,11 @@ namespace Astra.Game
                 Windows.MarkDirty();
             }
             Mend();
-            if (cutOff != 0 && Resting) TellOfCutOff();
+            if (away == null && !changing && !busy) Client.SettleWhatHangs();
+            if (cutOff.battle != 0 && Resting) TellOfCutOff();
             Alliance.Invite(Resting);
             if (Input.GetKeyDown(KeyCode.Escape) && !busy) Back();
+            presence.Look(Town != null && !guided && !Fighting && !busy && !changing && !gate.gameObject.activeSelf);
             Tune();
             ShowCovers();
         }
@@ -808,26 +861,46 @@ namespace Astra.Game
         /// <summary>What became of a battle that was cut off is shown like the end of any other.</summary>
         private void TellOfCutOff()
         {
-            long id = cutOff;
-            cutOff = 0;
+            (long id, bool whole) = cutOff;
+            Told(id);
             Run(async () =>
             {
                 Replay r = await Client.LoadReplay(id);
-                if (this != null) Aftermath.Open(r.outcome, r.opponent, r.record, id, r.kind, true);
+                if (this != null) Aftermath.Open(r.outcome, r.opponent, r.record, id, r.kind, true, whole: whole);
             }, _ => { }); // the Battle Log has it too
+        }
+
+        /// <summary>The player sees how this battle ended: nobody has to tell of it once more.</summary>
+        internal void Told(long battleId)
+        {
+            if (cutOff.battle == battleId) cutOff = default;
         }
 
         /// <summary>Somebody scouts or attacks the town just now: its gates stay shut until that is over.</summary>
         private bool Raided => (away == null || away is PlanView) && Client.RaidedUntil > Client.Now;
 
-        /// <summary>The back button of a phone: one step out, never out of a running battle.</summary>
+        /// <summary>
+        /// The back button of a phone: one step out, and out of a running battle only after the question that its own button asks. At home there is nothing left to step out of:
+        /// it asks whether to leave the game, and during the first steps of a beginner it does so over an open window as well. While the game loads it does nothing.
+        /// </summary>
         internal void Back()
         {
-            if (Windows.IsOpen) Windows.Close();
-            else if (away != null && !Fighting) Leave();
-            else if (Town != null && Town.Placing != null) Town.DropCarry();
-            else if (Town != null && Town.Selected != 0) Town.Select(0);
+            if (changing || gate.gameObject.activeSelf) return;
+            if (Windows.IsOpen && (away != null || !guided || Windows.Title == Texts.Get("quit"))) Windows.Close();
+            else if (away is BattleScene b && b.Live) b.Back();
+            else if (away != null) Leave();
+            else if (Town == null) return;
+            else if (Town.Placing != null) Town.DropCarry();
+            else Windows.Doubt(Texts.Get("quit"), Texts.Get("quit.sure"), Texts.Get("quit"), Quit);
         }
+
+        /// <summary>As if the phone had put the game aside, and then it is over. For the server it waits only a moment: what is unsent is kept.</summary>
+        private void Quit() => Run(async () =>
+        {
+            Remind();
+            await Task.WhenAny(Client.Rest(), Task.Delay(2000));
+            Application.Quit();
+        });
 
         private void ShowCovers()
         {
@@ -847,7 +920,7 @@ namespace Astra.Game
             }
             if (closed)
             {
-                gateText.text = Texts.Get(refusal == Unknown ? "gate.unknown" : trying ? "link.trying" : lost ? "gate.lost" : asleep && s != Connection.Stopped ? "gate.idle" : s == Connection.Maintenance && Client.OpensIn > 0 ? "gate.Maintenance.until" : "gate." + s, Texts.Time(Client.OpensIn));
+                gateText.text = refusal == RequestFailed.PhoneFull && !connecting ? Texts.Reason(refusal) : Texts.Get(refusal == Unknown ? "gate.unknown" : trying ? "link.trying" : lost ? "gate.lost" : asleep && s != Connection.Stopped ? "gate.idle" : s == Connection.Maintenance && Client.OpensIn > 0 ? "gate.Maintenance.until" : "gate." + s, Texts.Time(Client.OpensIn));
                 if (s == Connection.SignedInElsewhere && Client.GivenUp > 0) gateText.text += "\n" + Texts.Get("gate.givenUp", Client.GivenUp);
                 if (!lost) tried = 0;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -878,6 +951,8 @@ namespace Astra.Game
         private void OnApplicationPause(bool paused)
         {
             lastTouch = Time.unscaledTime;
+            if (!paused) Client?.Back();
+            if (!paused) presence?.Begin();
             if (Client?.Shown == null || asleep || Client.State == Connection.Stopped) return;
             if (paused) Remind();
             else Phone.Forget();
@@ -886,7 +961,7 @@ namespace Astra.Game
                 if (paused) Client.HangUp();
                 return;
             }
-            if (Client.State == Connection.Online || Client.State == Connection.Retrying) _ = paused ? Client.Rest() : Client.Flush();
+            if (paused && Client.State is (Connection.Online or Connection.Retrying)) _ = Client.Rest();
         }
     }
 }

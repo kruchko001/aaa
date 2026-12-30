@@ -137,12 +137,14 @@ namespace Astra.Rules
             return VillageRules.OK;
         }
 
-        /// <summary>How often in a hundred a contribution counts once, twice and so on in this Parliament. What was learned takes from the first and adds to the second.</summary>
+        /// <summary>How often in a hundred a contribution counts once, twice and so on in this Parliament. What was learned takes from the first and adds to the one it speaks of.</summary>
         public List<int> Odds(Village v, int parliament) {
             List<int> odds = new(def.odds[Math.Min(def.odds.Count, Math.Max(1, parliament)) - 1]);
-            int luck = Math.Min(odds[0], rules.growth.Sum(v, "law:luck", false));
-            odds[0] = odds[0] - luck;
-            odds[1] = odds[1] + luck;
+            for (int i = 1; i < odds.Count; i++) {
+                int luck = Math.Min(odds[0], rules.growth.Sum(v, "law:luck:" + def.times[i], false));
+                odds[0] = odds[0] - luck;
+                odds[i] = odds[i] + luck;
+            }
             return odds;
         }
 

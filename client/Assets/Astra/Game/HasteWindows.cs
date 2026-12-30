@@ -56,6 +56,31 @@ namespace Astra.Game
             if (Rules.haste.Worth(Village, lacks) < 0) return app.Foundry.Lead(lacks);
             Bag price = new(); // the stores go on filling while the question stands
             foreach (KeyValuePair<string, long> e in lacks) price[e.Key] = Village.Amount(e.Key) + e.Value;
+            Afford(price, crowns =>
+            {
+                (a.crowns, a.agreed) = (true, crowns);
+                app.Try(a, then);
+            }, a.type == "train");
+            return true;
+        }
+
+        /// <summary>
+        /// Goes on at once if the town has what something costs. If not, it asks whether Crowns shall make up for it, and says how many the player has agreed to.
+        /// held: for no more than the stores could hold. what: a line that says for what, where it is not all the player has asked for.
+        /// </summary>
+        public void Afford(Bag price, Action<long> then, bool held = false, string what = null)
+        {
+            Bag missing = Rules.haste.Missing(Village, price, 1);
+            if (missing.Count == 0)
+            {
+                then(0);
+                return;
+            }
+            if (held && !Rules.haste.Holds(Village, missing))
+            {
+                app.Overlay.Notice(Texts.Get("missing.room"), true);
+                return;
+            }
             app.Windows.Over(Texts.Get("missing"), column =>
             {
                 Bag still = Rules.haste.Missing(Village, price, 1);
@@ -66,17 +91,59 @@ namespace Astra.Game
                 }
                 long crowns = Rules.haste.Worth(Village, still), have = Village.Amount(Goods.CROWNS);
                 TownWindows.Note(column, Texts.Get("missing.how"), Kit.Ink, 60, TextAnchor.MiddleCenter);
+                if (what != null) TownWindows.Heading(column, what);
                 foreach ((string id, long n) in Loot.Of(Content, still))
                     TownWindows.Words(TownWindows.Shelf(column, Loot.Picture(Content, id), 64), Texts.Number(n) + "  " + Loot.Name(Content, id, n), "");
-                TownWindows.Note(column, Texts.Get("crowns.have", Texts.Number(have)), have < crowns ? Kit.Bad : Kit.Dim, 40, TextAnchor.MiddleCenter);
+                TownWindows.Note(column, Purse(), have < crowns ? Kit.Bad : Kit.Dim, 40, TextAnchor.MiddleCenter);
                 RectTransform foot = app.Windows.Foot();
                 Kit.Size(Kit.Button(foot, Texts.Get("no"), app.Windows.Close), 200, 60);
                 ForCrowns(foot, Texts.Get("missing.buy"), crowns, () =>
                 {
                     app.Windows.Close();
-                    a.crowns = true;
-                    app.Try(a, then);
+                    then(crowns);
                 }, 240).button.interactable = have >= crowns;
+            });
+        }
+
+        /// <summary>
+        /// Nobody is free for an action: asks whether the work that costs the least to finish, or as many as it takes, shall end for Crowns, so that it can be done after all.
+        /// False if that does not help.
+        /// </summary>
+        public bool Relieve(PlayerAction a, Action then)
+        {
+            Bag lacks = Client.Lacking(a);
+            if (lacks == null) return false;
+            long crew = Rules.Citizens(Village) - Rules.BusyCitizens(Village) + lacks.Or(VillageRules.CITIZENS, 0);
+            List<Haste.Hold> Ends() => Rules.haste.ToFree(Village, crew - Rules.Citizens(Village) + Rules.BusyCitizens(Village), Client.Now);
+            if (Ends() == null) return false;
+            app.Windows.Over(Texts.Get("hands"), column =>
+            {
+                List<Haste.Hold> ends = Ends();
+                if (ends == null || ends.Count == 0) // somebody has come home while the question stood
+                {
+                    app.Windows.Close();
+                    return;
+                }
+                TownWindows.Note(column, Texts.Get("hands.how"), Kit.Ink, 60, TextAnchor.MiddleCenter);
+                foreach (Haste.Hold h in ends)
+                {
+                    (Pic look, string name, long from) = Of(h.what, h.building);
+                    Ui.Countdown(TownWindows.Words(TownWindows.Shelf(column, look, 84), name, ""), from, Client.Now + Left(h.what, h.building));
+                }
+                TownWindows.Note(column, Purse(), Kit.Dim, 40, TextAnchor.MiddleCenter);
+                long All() => ends.Sum(h => Price(h.what, h.building));
+                RectTransform foot = app.Windows.Foot();
+                Kit.Size(Kit.Button(foot, Texts.Get("no"), app.Windows.Close), 200, 60);
+                (Key go, Action<long> show) = ForCrowns(foot, Texts.Get("hurry.finish"), All(), () =>
+                {
+                    app.Windows.Close();
+                    if (ends.All(h => Left(h.what, h.building) == 0 || app.Try(new PlayerAction { type = "finish", target = h.what, building = h.building }))) app.Try(a, then);
+                }, 240);
+                app.Windows.Live(() =>
+                {
+                    show(All());
+                    go.interactable = Village.Amount(Goods.CROWNS) >= All();
+                });
             });
             return true;
         }
@@ -91,11 +158,14 @@ namespace Astra.Game
             foreach (Village.Clearing c in Village.clearings) yield return (Haste.CLEARING, c.plot);
             if (Village.paving != null) yield return (Haste.PAVING, 0);
             if (Depot.OutAt(Village) > Client.Now) yield return (Depot.VAULT, 0);
-            if (Village.study != null && !Rules.Studied(Village, Client.Now)) yield return (Haste.STUDY, 0);
+            foreach (Village.Study s in Ui.Studies)
+                if (s.endsAt > Client.Now) yield return (s == Village.study ? Haste.STUDY : Haste.SECOND_STUDY, 0);
             foreach (string house in Village.lessons.Keys) yield return (house, 0);
             foreach (KeyValuePair<string, Village.Queue> q in Village.queues)
                 if (q.Value.batches.Count > 0) yield return (Haste.QUEUE + q.Key, 0);
             foreach (Village.Assembly o in Village.assemblies) yield return (Manufactory.ORDER, o.id);
+            for (int i = 0; i < Village.voyages.Count; i++)
+                if (Left(Haste.VOYAGE, i) > 0) yield return (Haste.VOYAGE, i);
         }
 
         private long Left(string what, int building) => Rules.haste.Left(Village, what, building, Client.Now);
@@ -109,6 +179,11 @@ namespace Astra.Game
                 Village.Batch first = Village.queues[hall].batches[0];
                 Content.TacticDef t = Content.Tactic(first.item);
                 return (t != null ? Loot.Tactic(t) : Nations.UnitPicture(Village.nation, first.item, Village.UnitLevel(first.item)), Texts.Get("hurry.queue", Texts.Get("facility." + hall)), Village.queues[hall].since);
+            }
+            if (what.StartsWith(Haste.REST))
+            {
+                string general = what.Substring(Haste.REST.Length);
+                return (Icons.Of("unit/" + general), Content.Unit(general).name, Client.Now); // nobody has written down when it began
             }
             switch (what)
             {
@@ -126,12 +201,22 @@ namespace Astra.Game
                     Village.Building house = Village.At(building);
                     Content.TacticDef army = Content.Tactic(Rules.eventBuildings.Army(Village, house));
                     return (Loot.Tactic(army), army.name, house.since);
+                case Haste.ERRAND:
+                case Haste.RIPENING:
+                    Village.Building tree = Village.At(building);
+                    Content.ThingDef there = ThingAt(building);
+                    return (tree != null ? Ui.Look(Content.Building(tree.type), tree.level) : Icons.Of("thing/" + there.id), there.name, what == Haste.RIPENING ? tree.since : Rules.land.Errand(Village, building).startedAt);
+                case Haste.VOYAGE:
+                    Village.Voyage ship = Village.voyages[building];
+                    return (Icons.Of("sign/voyage"), Content.Port(ship.to).name, ship.startedAt);
                 case Manufactory.ORDER:
                     Village.Assembly order = Manufactory.Order(Village, building);
                     return (Icons.Of("sign/" + order.part), order.count + " x " + Loot.Name(Content, order.part), order.startedAt);
                 case Haste.STUDY:
-                    (Pic look, string name) = Ui.Studied();
-                    return (look, name, Village.study.startedAt);
+                case Haste.SECOND_STUDY:
+                    Village.Study s = what == Haste.STUDY ? Village.study : Village.secondStudy;
+                    (Pic look, string name) = Ui.Studied(s);
+                    return (look, name, s.startedAt);
                 default:
                     Village.Lesson l = Village.lessons[what];
                     (Pic picture, string subject) = app.Growth.Taught(l);
@@ -139,12 +224,21 @@ namespace Astra.Game
             }
         }
 
+        /// <summary>What lies there, or which tree or mine it is.</summary>
+        private Content.ThingDef ThingAt(int id) => Content.Thing(Village.At(id)?.type ?? Village.Lying(id).kind);
+
+        /// <summary>What it says on the button that ends this work. Whatever rests has a word of its own.</summary>
+        internal string Word(string what, int building) => what == Haste.RIPENING ? "ripen." + ThingAt(building).id : "hurry.finish";
+
         /// <summary>A button beside running work. The last minutes are free and need no question; before that it opens the window with everything that helps.</summary>
         internal void Button(RectTransform row, string what, int building = 0, float width = 120, float height = 58)
         {
             (_, Action<long> show) = ForCrowns(row, Texts.Get("hurry.finish"), Price(what, building), () => Finish(what, building), width, height);
             app.Windows.Live(() => show(Price(what, building)));
         }
+
+        /// <summary>How many Crowns there are, beside what costs some.</summary>
+        internal string Purse() => Texts.Count(Village.Amount(Goods.CROWNS), "crowns.have", Village.Amount(Goods.CROWNS));
 
         /// <summary>What it costs at this moment to end that work. 0 is free.</summary>
         internal long Price(string what, int building) => Rules.haste.CrownsToEnd(Village, what, Left(what, building));
@@ -162,18 +256,18 @@ namespace Astra.Game
         /// </summary>
         internal Key AtOnce(Transform row, PlayerAction a, Bag price, long ms, bool able, Func<string> work, Action then, float width = 120, float height = 58)
         {
-            long time = Rules.haste.CrownsToEnd(Village, a.type is "place" or "upgrade" ? Haste.BUILDING : a.type, ms), lacks = Rules.haste.Worth(Village, Rules.haste.Missing(Village, price, 1)), all = time + lacks;
+            long time = Rules.haste.CrownsToEnd(Village, a.type is "place" or "upgrade" ? Haste.BUILDING : a.type == "learn" ? Rules.growth.HouseOf(a.target) : a.type, ms), lacks = Rules.haste.Worth(Village, Rules.haste.Missing(Village, price, 1)), all = time + lacks;
             if (time == 0 || lacks < 0) return null;
             Key go = ForCrowns(row, Texts.Get("hurry.now"), all, () => app.Windows.Over(Texts.Get("hurry.now"), column =>
             {
                 TownWindows.Note(column, Texts.Get("hurry.sure", Texts.Number(all)), Kit.Ink, 120, TextAnchor.MiddleCenter);
-                TownWindows.Note(column, Texts.Get("crowns.have", Texts.Number(Village.Amount(Goods.CROWNS))), Kit.Dim, 40, TextAnchor.MiddleCenter);
+                TownWindows.Note(column, Purse(), Kit.Dim, 40, TextAnchor.MiddleCenter);
                 RectTransform foot = app.Windows.Foot();
                 Kit.Size(Kit.Button(foot, Texts.Get("no"), app.Windows.Close), 200, 60);
                 ForCrowns(foot, Texts.Get("hurry.now"), all, () =>
                 {
                     app.Windows.Close();
-                    a.crowns = lacks > 0;
+                    (a.crowns, a.agreed) = (lacks > 0, lacks); // no more than the button has said, whatever raiders have taken meanwhile
                     app.Try(a, () => app.Try(new PlayerAction { type = "finish", target = work(), building = a.building }, then));
                 }, 240);
             }), width, height).button;
@@ -181,7 +275,10 @@ namespace Astra.Game
             return go;
         }
 
-        private void Done(string what, int building) => app.Try(new PlayerAction { type = "finish", target = what, building = building }, () => App.Sound.Play("hammer"));
+        private void Done(string what, int building) => app.Try(new PlayerAction { type = "finish", target = what, building = building }, () =>
+        {
+            if (what != Haste.ERRAND) App.Sound.Play(what == Haste.RIPENING ? "ready" : what == Haste.VOYAGE ? "sail" : "hammer"); // whoever comes home is heard anyway
+        });
 
         /// <summary>Everything that ends this work earlier.</summary>
         public void Hurry(string what, int building) => app.Windows.Over(Texts.Get("hurry"), column =>
@@ -200,13 +297,20 @@ namespace Astra.Game
             RectTransform all = TownWindows.Shelf(column, Icons.Of("sign/finish"), 84);
             long free = Rules.haste.FreeMs(Village, what);
             TownWindows.Words(all, Texts.Get("hurry.now"), free == 0 ? "" : Texts.Get("hurry.free", Texts.Time(free)));
-            (Button go, Action<long> show) = ForCrowns(all, Texts.Get("hurry.finish"), Price(what, building), () => Done(what, building));
+            (Button go, Action<long> show) = ForCrowns(all, Texts.Get(Word(what, building)), Price(what, building), () => Done(what, building));
             app.Windows.Live(() =>
             {
                 show(Price(what, building));
                 go.interactable = Village.Amount(Goods.CROWNS) >= Price(what, building);
             });
 
+            if (what == Haste.ERRAND)
+            {
+                Content.ThingDef d = ThingAt(building);
+                Bag over = Rules.goods.Spills(Village, Rules.land.Brings(Village, d, Rules.land.Home(Village, d) + 1, Village.Lying(building) is { left: <= 1 }, Village.At(building)));
+                if (over.Count > 0) TownWindows.Note(column, Texts.Get("hurry.full", Texts.Amounts(Content, over)), Kit.Bad, 40, TextAnchor.MiddleCenter);
+            }
+            if (what.StartsWith(Haste.REST) || what is Haste.ERRAND or Haste.RIPENING) return; // speed-ups are for work
             TownWindows.Heading(column, Texts.Get("hurry.items"));
             bool any = false;
             foreach (Content.ItemDef i in Content.items.Where(i => i.minutes > 0 && Haste.Suits(i, what) && Village.bag.Or(i.id, 0) > 0))
@@ -223,10 +327,10 @@ namespace Astra.Game
         });
 
         private void Speed(Content.ItemDef i, int count, string what, int building) =>
-            app.Try(new PlayerAction { type = "speed", item = i.id, count = count, target = what, building = building }, () => App.Sound.Play("hammer"));
+            app.Try(new PlayerAction { type = "speed", item = i.id, count = count, target = what, building = building }, () => App.Sound.Play(what == Haste.VOYAGE ? "sail" : "hammer"));
 
-        /// <summary>A line for all work that is under way, each with its button. Returns whether there was any.</summary>
-        internal bool Table(RectTransform column, Func<string, bool> which = null)
+        /// <summary>A line for all work that is under way, each with its button: it ends the work, or uses one of these on it. Returns whether there was any.</summary>
+        internal bool Table(RectTransform column, Func<string, bool> which = null, Content.ItemDef one = null)
         {
             bool any = false;
             foreach ((string what, int building) in Works())
@@ -236,7 +340,8 @@ namespace Astra.Game
                 (Pic look, string name, long from) = Of(what, building);
                 RectTransform row = TownWindows.Shelf(column, look, 78);
                 Ui.Countdown(TownWindows.Words(row, name, ""), from, Client.Now + Left(what, building));
-                Button(row, what, building);
+                if (one == null) Button(row, what, building);
+                else Kit.Size(Kit.Button(row, Texts.Get("bag.use"), () => Speed(one, 1, what, building), Kit.Go), 120, 56);
             }
             return any;
         }
@@ -246,7 +351,7 @@ namespace Astra.Game
         /// <summary>For what shall it be used? Blessings and treaties work for the whole town at once.</summary>
         public void Use(Content.ItemDef i)
         {
-            if (i.chest.Count > 0) app.Bring(new PlayerAction { type = "use", target = i.id }, i);
+            if (i.chest.Count > 0) app.Mind(i.chest, () => app.Bring(new PlayerAction { type = "use", target = i.id }, i.shipment ? null : i));
             else if (i.minutes > 0) app.Windows.Over(i.name, column =>
             {
                 if (Village.bag.Or(i.id, 0) == 0)
@@ -254,8 +359,8 @@ namespace Astra.Game
                     app.Windows.Close();
                     return;
                 }
-                TownWindows.Note(column, Texts.Get("hurry.which"));
-                if (!Table(column, what => Haste.Suits(i, what))) TownWindows.Note(column, Texts.Get("hurry.idle"), null, 60);
+                TownWindows.Note(column, Texts.Get("hurry.which") + "   x" + Village.bag.Or(i.id, 0));
+                if (!Table(column, what => Haste.Suits(i, what), i)) TownWindows.Note(column, Texts.Get("hurry.idle"), null, 60);
             });
             else if (i.builds.Length > 0)
             {
@@ -269,16 +374,30 @@ namespace Astra.Game
             }
             else if (i.directive.Length > 0) app.Growth.Fly();
             else if (i.piece != null) app.Exhibits.Unpack(i);
+            else if (i.invites.Length > 0) app.Chambers.Unpack(i);
             else if (i.manual == "wall") app.Windows.Over(i.name, Walls);
             else if (i.manual == "general") app.Windows.Over(i.name, Generals);
             else app.Try(new PlayerAction { type = "use", target = i.id }, () => App.Sound.Play("claim"));
         }
 
+        /// <summary>What it takes to raise this wall, and as many more of its level, with manuals. Null if the town has none, or if they do nothing for it.</summary>
+        internal Bag Manuals(Content.BuildingDef def, int next, int pieces)
+        {
+            string manual = Content.items.Find(i => i.manual == "wall").id;
+            return Haste.ByManual(def) && next > 1 && Village.bag.Or(manual, 0) > 0 ? new Bag { [manual] = pieces * Rules.haste.WallManuals(Village, next) } : null;
+        }
+
+        /// <summary>Raises a piece of wall with manuals, and those others with it.</summary>
+        internal void Teach(int first, IReadOnlyCollection<int> others, Action then) => app.Try(new PlayerAction
+        {
+            type = "use", target = Content.items.Find(i => i.manual == "wall").id, building = first, count = 1 + others.Count, item = string.Join(",", others),
+        }, then);
+
         private void Walls(RectTransform column)
         {
             TownWindows.Note(column, Texts.Get("manual.wall"));
             string manual = Content.items.Find(i => i.manual == "wall").id;
-            foreach (IGrouping<(string type, int level), Village.Building> g in Village.buildings.Where(b => Content.Building(b.type).Is("wall") && b.level > 0 && b.job == null)
+            foreach (IGrouping<(string type, int level), Village.Building> g in Village.buildings.Where(b => Haste.ByManual(Content.Building(b.type)) && b.level > 0 && b.job == null)
                 .GroupBy(b => (b.type, b.level)).OrderBy(g => g.Key.type).ThenBy(g => g.Key.level))
             {
                 Content.BuildingDef def = Content.Building(g.Key.type);
@@ -286,8 +405,8 @@ namespace Astra.Game
                 RectTransform row = TownWindows.Shelf(column, Ui.Look(def, g.Key.level + (last ? 0 : 1)), 78);
                 TownWindows.Words(row, def.Called(g.Key.level) + "   " + Texts.Get("level", g.Key.level) + (last ? "" : " > " + (g.Key.level + 1)),
                     able ? Texts.Get("building.alike", g.Count()) : last ? Texts.Get("building.highest") : Ui.NeedsEra(def.At(g.Key.level + 1).era), able ? Kit.Dim : Kit.Bad);
-                int first = g.First().id, asks = Rules.haste.WallManuals(Village, g.Key.level);
-                Kit.Size(Kit.Button(row, Texts.Get("hurry.use", asks), () => app.Try(new PlayerAction { type = "use", target = manual, building = first }, () =>
+                int first = g.First().id, asks = Rules.haste.WallManuals(Village, g.Key.level + 1);
+                Kit.Size(Kit.Button(row, Texts.Get("hurry.use", asks), () => Teach(first, Array.Empty<int>(), () =>
                 {
                     App.Sound.Play("done");
                     if (Village.bag.Or(manual, 0) == 0) app.Windows.Close();
@@ -354,10 +473,26 @@ namespace Astra.Game
             }
         });
 
+        /// <summary>For how long the Eiffel Tower brings peace to this town.</summary>
+        internal long Peace(Content.BuildingDef tower) => tower.truceHours * 3_600_000L * (100 + Rules.Bonus(Village.nation, "shield")) / 100;
+
+        /// <summary>It starts a Peace Treaty once the player has said yes, unless there is one already.</summary>
+        public void Tower(int id)
+        {
+            Village.Building b = Village.At(id);
+            if (b == null) return; // gone since the button was drawn
+            if (Client.Peace) app.Overlay.Notice(Texts.Reason(VillageRules.TREATY_RUNS), true);
+            else app.Windows.Ask(Texts.Get("treaty"), Texts.Get("treaty.tower", Texts.Time(Peace(Content.Building(b.type)))), Texts.Get("yes"), () =>
+                app.Try(new PlayerAction { type = "treaty", building = id }, () => App.Sound.Play("claim")));
+        }
+
         // ---------------------------------------------------------------- the fallen
 
         /// <summary>Troops that did not come back can be trained again all at once.</summary>
-        public bool Fallen => Village.lost.Count > 0 && Rules.haste.Replacements(Village).Count > 0;
+        public bool Fallen => Village.lost.Count > 0 && !Early && Rules.haste.Replacements(Village).Count > 0;
+
+        /// <summary>The first ages cannot do that yet.</summary>
+        private bool Early => Rules.Era(Village) < Content.haste.retrainEra;
 
         /// <summary>Everybody who fell in the last battles, and what it takes to have them again.</summary>
         internal void Retrain() => app.Windows.Over(Texts.Get("retrain"), column =>
@@ -369,7 +504,9 @@ namespace Astra.Game
                 return;
             }
             Tally who = Rules.haste.Replacements(Village);
-            if (who.Count == 0) TownWindows.Note(column, Texts.Get("retrain.full"), Kit.Bad, 60);
+            string closed = Rules.haste.Closed(Village);
+            if (Early) TownWindows.Note(column, Ui.NeedsEra(Content.haste.retrainEra), Kit.Bad, 60);
+            else if (who.Count == 0) TownWindows.Note(column, closed == "" ? Texts.Get("retrain.full") : Ui.Closed(closed), Kit.Bad, 60);
             RectTransform row = null;
             int k = 0;
             foreach (KeyValuePair<string, int> u in who.Count > 0 ? who : Village.lost)
@@ -379,7 +516,7 @@ namespace Astra.Game
                 TownWindows.Some(row, t != null ? Loot.Tactic(t) : Nations.UnitPicture(Village.nation, u.Key, Village.UnitLevel(u.Key)), "x" + u.Value, 108);
             }
             if (Rules.haste.Instant(Village)) TownWindows.Note(column, Texts.Get("retrain.instant"), Kit.Gold);
-            if (who.Count > 0) Ui.Buy(app.Windows.Foot(), Texts.Get("retrain.go"), Rules.haste.ReplacePrice(Village, who), () => app.Try(new PlayerAction { type = "retrain" }, () => App.Sound.Play("train")), 300, 66, 0, true);
+            if (who.Count > 0 || closed != "") Ui.Buy(app.Windows.Foot(), Texts.Get("retrain.go"), Rules.haste.ReplacePrice(Village, who), () => app.Try(new PlayerAction { type = "retrain" }, () => App.Sound.Play("train")), 300, 66, 0, true).interactable = who.Count > 0 && !Early;
         });
     }
 }

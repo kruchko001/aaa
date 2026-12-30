@@ -191,7 +191,7 @@ namespace Astra.Game
     internal sealed class Folk : MonoBehaviour
     {
         public const float Runs = 2.8f;
-        private const float Strolls = 0.9f, Front = 180;
+        private const float Front = 180;
         /// <summary>So close a hunter comes to the animal, so far it may get away again, and so many seconds before its end the spear or the shot leaves.</summary>
         private const float Close = 1.1f, Away = 1.6f, Aims = 0.45f;
 
@@ -210,6 +210,8 @@ namespace Astra.Game
         private sealed class Person : Walker
         {
             public bool woman;
+            /// <summary>So many tiles a second they stroll: nobody is in a hurry, and no two keep step.</summary>
+            public readonly float strolls = Random.Range(0.5f, 0.7f);
             /// <summary>What they are doing.</summary>
             public string does = "";
             /// <summary>Until then they are in their house and nobody sees them. 0 once they have come out.</summary>
@@ -487,7 +489,7 @@ namespace Astra.Game
 
         private void Stroll(Person p, float clock)
         {
-            if (!Come(p, p.to, Strolls, "walk", clock)) return;
+            if (!Come(p, p.to, p.strolls, "walk", clock)) return;
             if (p.with != null)
             {
                 p.body.Face(Walker.Towards(p.at, p.with.at));

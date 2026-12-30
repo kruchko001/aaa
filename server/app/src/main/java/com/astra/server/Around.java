@@ -50,7 +50,8 @@ class Around {
         this.tables = """
                 AS q (id, at) LEFT JOIN alliance_member m ON m.account_id = q.id LEFT JOIN alliance a ON a.id = m.alliance_id LEFT JOIN war w ON w.id = a.war_id
                 LEFT JOIN glory_claim c ON c.account_id = m.account_id
-                LEFT JOIN war_member f ON f.war_id = w.id AND f.account_id = m.account_id""";
+                LEFT JOIN war_side s ON s.alliance_id = a.id AND s.war_id = w.id
+                LEFT JOIN war_member f ON f.war_id = s.war_id AND f.side = s.side AND f.account_id = m.account_id""";
         this.columns = """
                 SELECT q.id, COALESCE((SELECT id FROM battle FORCE INDEX (ix_battle_attacker) WHERE attacker_id = q.id AND state = 'active' LIMIT 1), 0),
                   (SELECT COUNT(*) FROM battle FORCE INDEX (ix_battle_unseen) WHERE defender_id = q.id AND state = 'settled' AND seen = FALSE)
@@ -58,11 +59,13 @@ class Around {
                   (%s), (%s),
                   a.id, a.name, a.emblem, a.xp, m.standing, a.search_size, w.state, w.planning_until, w.battle_until, f.attacks_used,
                   IF(m.standing > 0, (SELECT COUNT(*) FROM alliance_ask k WHERE k.alliance_id = a.id), 0),
-                  (SELECT COUNT(*) FROM alliance_member o WHERE o.alliance_id = a.id AND o.call_open > 0 AND o.account_id <> m.account_id), w.size,
+                  (SELECT COUNT(*) FROM alliance_member o WHERE o.alliance_id = a.id AND o.call_open > 0 AND o.account_id <> m.account_id AND o.call_at > q.at - %d
+                    AND COALESCE(CAST(JSON_EXTRACT(o.call_given, CONCAT('$."', m.account_id, '"')) AS SIGNED), 0) < %d), w.size,
                   (SELECT COUNT(*) FROM help h WHERE h.alliance_id = a.id AND h.account_id <> m.account_id AND h.ends_at > q.at
                     AND NOT EXISTS (SELECT 1 FROM help_given g WHERE g.help_id = h.id AND g.account_id = m.account_id)),
                   GREATEST(0, a.best_star - GREATEST(a.first_star, IF(c.gauntlet = a.gauntlet, c.star, 0)))
-                FROM """.formatted(Letters.WAITING.replaceFirst("\\?", "q.id").replace("?", "q.at"), recruits.waiting().replace("?", "q.id")) + " ";
+                FROM """.formatted(Letters.WAITING.replaceFirst("\\?", "q.id").replace("?", "q.at"), recruits.waiting().replace("?", "q.id"),
+                content.alliances.callHours * 3_600_000L, content.alliances.donorMost) + " ";
         long gather = PATIENCE * settings.gatherMs();
         this.coach = new Coach<>(LANES, gather, this::read);
         this.events = new Coach<>(LANES, gather, all -> live.own(all.stream().map(Asked::account).toList(), clock.millis()));

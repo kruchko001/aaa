@@ -19,6 +19,7 @@ namespace Astra.Rules
         public List<string> traits;
         public List<TacticDef> tactics;
         public List<NationDef> nations;
+        public List<OutpostDef> outposts;
         public List<MissionDef> missions;
         public List<BotDef> bots;
         public List<QuestDef> quests;
@@ -54,6 +55,7 @@ namespace Astra.Rules
         private readonly Index<UnitDef> unitById = new();
         private readonly Index<TacticDef> tacticById = new();
         private readonly Index<NationDef> nationById = new();
+        private readonly Index<OutpostDef> outpostById = new();
         private readonly Index<MissionDef> missionById = new();
         private readonly Index<QuestDef> questById = new();
         private readonly Index<KindDef> kindById = new();
@@ -78,7 +80,7 @@ namespace Astra.Rules
 
         public sealed class RulesDef {
             public int gridSize;
-            /// <summary>Who comes out of a building once only: how near an attacker has to be, how long it takes from then until the first one, and from one to the next, in milliseconds;
+            /// <summary>Who comes out of a building once only: how near to its walls an attacker has to be, how long it takes from then until the first one, and from one to the next, in milliseconds;
             /// 0 for all at once. By the building, or by the building and who it is; "" for all others.</summary>
             public Book<List<int>> hosts = new();
             public int margin;
@@ -116,6 +118,8 @@ namespace Astra.Rules
             public DetachmentsDef detachments;
             /// <summary>Gold for every opponent that is found, by age.</summary>
             public List<int> searchCost;
+            /// <summary>Crowns for whoever reaches an age.</summary>
+            public List<int> eraCrowns;
             public int battleGraceSeconds;
             public int startRating;
             /// <summary>From this era on a nation can be chosen, and later exchanged for another one.</summary>
@@ -181,6 +185,10 @@ namespace Astra.Rules
             public string castleUnit;
             public string heirUnit;
             public string raiderUnit;
+            /// <summary>How many come out of a fallen Blacksmith, by the troops that its nation has of its own.</summary>
+            public Tally smiths = new();
+            /// <summary>Out of a House comes one after the other, but there are never more of them on the field at the same time than this.</summary>
+            public int militiaMost;
         }
 
         /// <summary>Attacks on the towns of other players.</summary>
@@ -219,7 +227,7 @@ namespace Astra.Rules
             public int brokenMost;
             /// <summary>Crowns for the defender, by the number of attackers beaten: the last step that was reached.</summary>
             public List<AwardDef> awards;
-            /// <summary>The Storage Blessing works against attacks that destroyed at least this.</summary>
+            /// <summary>An attack that destroyed more than this uses up the Blessings that protect a town, and the Storage Blessing brings back a part of the loot.</summary>
             public int refundPercent;
             /// <summary>For a victory, in food and gold as much of each, and in oil: by the age of the attacker.</summary>
             public List<long> won;
@@ -258,7 +266,7 @@ namespace Astra.Rules
             public int crowns;
         }
 
-        /// <summary>Loadouts, detachments in each of them, kinds of troops in each of those, and the share of all the room for troops that one kind can take.</summary>
+        /// <summary>Loadouts, detachments in each of them, kinds of troops in each of those, and the share of the room for ground troops that one detachment can take.</summary>
         public sealed class DetachmentsDef {
             public int era;
             public int sets;
@@ -282,8 +290,10 @@ namespace Astra.Rules
         public sealed class EraDef {
             public int id;
             public string name;
-            /// <summary>The unit in which rewards of this era are counted.</summary>
+            /// <summary>What a town of this era has for others: the unit in which victories over it are counted.</summary>
             public Bag bounty;
+            /// <summary>What a goal of the day pays in this era: the unit in which chests and prizes are counted.</summary>
+            public Bag wage;
             /// <summary>What a single Crown buys of whatever is missing.</summary>
             public Bag crown;
         }
@@ -301,9 +311,24 @@ namespace Astra.Rules
             public int turn;
             /// <summary>It is being upgraded. Never in the content, only when a town is looked at or attacked.</summary>
             public bool busy;
+            /// <summary>It stands on a road to the Town Center at home. Only in a War Base, which has no roads of its own.</summary>
+            public bool linked;
+            /// <summary>It is put up for the first time: level 1 is not there yet.</summary>
+            public bool begun;
+            /// <summary>In the campaign: whoever lives there has built it in their own way, and it only looks like one of ours.</summary>
+            public string outpost = "";
+        }
+
+        /// <summary>What a building of the campaign is that no player can have.</summary>
+        public sealed class OutpostDef {
+            public string id;
+            public List<string> traits;
+            public BuildingLevel has;
         }
 
         public sealed class BuildingDef {
+            private const int UNFINISHED = 5;
+
             /// <summary>Wonders: the tactic they lend to every battle, how many percent slower attackers are around them, and what they give back to defenders around them, by age.</summary>
             public string power = "";
             public int stalls;
@@ -316,6 +341,11 @@ namespace Astra.Rules
             public Book<List<int>> daily = new();
             public int dailyMore;
             public int giftSeconds;
+            /// <summary>The Eiffel Tower: a Peace Treaty of so many hours, for nothing, and after so many days the next one.</summary>
+            public int truceHours;
+            public int truceDays;
+            /// <summary>Who comes when it has fallen.</summary>
+            public List<CrewDef> avengers = new();
             public string id;
             public string name;
             public string category;
@@ -336,6 +366,9 @@ namespace Astra.Rules
             public string asks = "";
             /// <summary>What it adds to the growth of the town once it stands.</summary>
             public List<TraitDef> gives = new();
+            /// <summary>Whoever has learned it gets more out of it next to one of these, or within so many tiles of one.</summary>
+            public string beside = "";
+            public int within;
             /// <summary>Strikes everybody within its range at once.</summary>
             public bool pulses;
             /// <summary>Takes aim at whoever is farthest away.</summary>
@@ -346,6 +379,8 @@ namespace Astra.Rules
             public bool opens;
             /// <summary>A trap that brings down drones as well.</summary>
             public bool downs;
+            /// <summary>By how many tenths of a percent its blows hurt whoever carries that mark more.</summary>
+            public Tally harder = new();
             /// <summary>How many citizens a job on it takes.</summary>
             public int workers;
             /// <summary>It can be turned by quarters to the left. Seen from above it then stands at the bottom, on the right, at the top or on the left of its court.</summary>
@@ -359,9 +394,13 @@ namespace Astra.Rules
             /// <summary>Other names, each from a level on.</summary>
             public List<LaterDef> later = new();
 
-            /// <summary>What it can take in a town of that age, before anything is added.</summary>
+            /// <summary>What it could take when it is put up for the first time if it were done, where that is not the same as at level 1.</summary>
+            public int begunHp;
+
+            /// <summary>What it can take in a town of that age, before anything is added. What nobody has finished yet, level 0 or a Wonder that lacks a stage, takes a fifth.</summary>
             public int HpAt(int level, int era) {
-                return hpByAge.Count == 0 ? At(level).hp : hpByAge[Math.Min(era, hpByAge.Count) - 1];
+                int whole = hpByAge.Count > 0 ? hpByAge[Math.Min(era, hpByAge.Count) - 1] : level == 0 && begunHp > 0 ? begunHp : At(Math.Max(1, level)).hp;
+                return level == 0 || category == "wonder" && level < levels.Count ? whole / UNFINISHED : whole;
             }
 
             /// <summary>The highest level this age knows, 0 for none.</summary>
@@ -413,6 +452,8 @@ namespace Astra.Rules
             /// <summary>Citizens for this work; 0: as many as the building says.</summary>
             public int workers;
             public Bag cost = new();
+            /// <summary>What can be paid for it instead, if the player likes that better: food for walls. Empty where there is only one price.</summary>
+            public Bag otherCost = new();
             public Bag stores = new();
             public string produces = "";
             public long ratePerHour;
@@ -429,12 +470,15 @@ namespace Astra.Rules
             /// <summary>Up to which level it teaches these troops.</summary>
             public Tally teaches = new();
             public int damage;
+            /// <summary>So much more damage as long as a general of the town is there and well.</summary>
+            public int led;
             public int periodMs;
             public int range;
             public int minRange;
             public int flightMs;
             public int splash;
             public int scatter;
+            /// <summary>Who comes out of it. The Parliament tells only how many and how good they are: it takes a law to call them.</summary>
             public string guard = "";
             public int guardCount;
             /// <summary>How good they are.</summary>
@@ -442,7 +486,9 @@ namespace Astra.Rules
             /// <summary>So many come out together, one if nothing is said; the first of them so long after they have seen somebody, the others after periodMs each.</summary>
             public int guardWave;
             public int guardFirstMs;
-            /// <summary>all, ground or air.</summary>
+            /// <summary>They come out once only, one after the other, when somebody is so near to the walls. 0: again and again.</summary>
+            public int guardOnce;
+            /// <summary>Whom it reaches: all, ground, or with helicopters as well ground+hover and air+hover.</summary>
             public string aims = "all";
             /// <summary>The player level a town must have reached before this level can be begun.</summary>
             public int playerLevel;
@@ -493,6 +539,22 @@ namespace Astra.Rules
             public int speeds;
         }
 
+        /// <summary>Those around a general: how many, and at which of his levels each of them is a level better than before.</summary>
+        public sealed class RetinueDef {
+            public string unit;
+            public int count;
+            public int level;
+            public List<int> rises = new();
+
+            public int LevelAt(int general) {
+                int now = level;
+                foreach (int n in rises) {
+                    now += n <= general ? 1 : 0;
+                }
+                return now;
+            }
+        }
+
         public sealed class UnitDef {
             public string id;
             public string name;
@@ -505,23 +567,40 @@ namespace Astra.Rules
             public int speed;
             public int range;
             public int periodMs;
-            public int flightMs;
+            /// <summary>So long after a strike has begun a blow by hand is felt, and the load of a plane is down. A shot has a time of its own, see shotAt.</summary>
+            public int blowMs;
             public int splash;
             public bool heals;
             /// <summary>The kind of troops whose place it takes among those who defend a War Base, or empty: a nation has its own for them.</summary>
             public string defends = "";
             public int trainSeconds;
             public string facility;
+            /// <summary>A hall it does not come from, or a troop that it resembles: whatever makes those better makes it better as well; or empty.</summary>
+            public string kin = "";
+            /// <summary>Hired, or here only because somebody has called for it: the laws about the army beside the detachments do not mean it.</summary>
+            public bool called;
             public bool trainable;
+            /// <summary>Members of an alliance can donate it to each other.</summary>
+            public bool donated;
             /// <summary>Goes over walls; only what aims at the air can hit it.</summary>
             public bool flies;
+            /// <summary>A helicopter: it flies, but is no plane. Only what aims at such can hit it.</summary>
+            public bool hovers;
+            /// <summary>all, ground or air, and from hoverFrom on helicopters as well, if it is not 0: see aimsAt.</summary>
             public string aims = "all";
+            public int hoverFrom;
+            /// <summary>It comes down without a sound: of those who defend a town only Generals get up for it.</summary>
+            public bool unheard;
             /// <summary>Rides alone and is never used up.</summary>
             public bool general;
+            /// <summary>Who comes out right after a general who defends a town, if somebody has learned that; the second ones, if there is a better lesson, instead of the first.</summary>
+            public List<RetinueDef> retinue = new();
             /// <summary>Leads a detachment and is never used up either.</summary>
             public bool commander;
             /// <summary>Slips over walls.</summary>
             public bool sneaks;
+            /// <summary>Two tiles wide or more: the edges of houses are in its way.</summary>
+            public bool wide;
             /// <summary>Slow to run: an Assault Rally makes it faster by less.</summary>
             public bool heavy;
             /// <summary>Rides or drives.</summary>
@@ -533,6 +612,9 @@ namespace Astra.Rules
             public int cargoCount;
             /// <summary>Drops them and flies home.</summary>
             public bool leaves;
+            /// <summary>Others of the army, of so much room altogether, can get down from it, so far away from it at most.</summary>
+            public int brings;
+            public int drops;
             /// <summary>Lets others out again and again: who, how many at once and at most at the same time, how long until the first and from one time to the next, and how near its target has to be.</summary>
             public string lets = "";
             public int wave;
@@ -548,6 +630,18 @@ namespace Astra.Rules
             public bool sighted;
             public bool looks;
             public bool lobs;
+            public bool bombards;
+            public bool cone;
+            public bool rooted;
+            /// <summary>What makes defenders faster does nothing for them.</summary>
+            public bool unhurried;
+            public bool intercepts;
+            public int minRange;
+            public int strip;
+            public int volley;
+            public int volleyWide;
+            public bool twice;
+            public int bombsFrom;
             public string quarry = "";
             public int quarryReach;
             public int gunRange;
@@ -558,6 +652,8 @@ namespace Astra.Rules
             public int strafe;
             /// <summary>How long after its work a plane can be sent again.</summary>
             public int restMs;
+            /// <summary>A building that it has hit works at half its pace for so long.</summary>
+            public int stallMs;
             public List<UnitLevel> levels;
 
             /// <summary>The level of those it lets out.</summary>
@@ -577,6 +673,15 @@ namespace Astra.Rules
                 return now;
             }
 
+            /// <summary>How well a general can do what only he can do in a battle.</summary>
+            public int ArtAt(int level) {
+                int now = 1;
+                for (int n = 1; n <= level; n++) {
+                    now = At(n).art > 0 ? At(n).art : now;
+                }
+                return now;
+            }
+
             public UnitLevel At(int level) {
                 return levels[level - 1];
             }
@@ -590,7 +695,16 @@ namespace Astra.Rules
                 return best;
             }
 
-            /// <summary>What this level needs of the room for troops: levels say only what they change, here and in what follows.</summary>
+            /// <summary>In thousandths of a tile a second: levels say only what they change, here and in what follows.</summary>
+            public int SpeedAt(int level) {
+                int now = speed;
+                for (int n = 1; n <= level; n++) {
+                    now = At(n).speed > 0 ? At(n).speed : now;
+                }
+                return now;
+            }
+
+            /// <summary>What this level needs of the room for troops.</summary>
             public int SpaceAt(int level) {
                 int now = space;
                 for (int n = 1; n <= level; n++) {
@@ -623,6 +737,29 @@ namespace Astra.Rules
                 return now;
             }
 
+            /// <summary>What it fires at that level, or null if it strikes by hand.</summary>
+            public ShotDef ShotAt(int level) {
+                ShotDef now = null;
+                for (int n = 1; n <= level; n++) {
+                    now = At(n).shot != null ? At(n).shot : now;
+                }
+                return now;
+            }
+
+            /// <summary>What its hits do beside the damage at that level, or null.</summary>
+            public PinDef PinsAt(int level) {
+                PinDef now = null;
+                for (int n = 1; n <= level; n++) {
+                    now = At(n).pins != null ? At(n).pins : now;
+                }
+                return now;
+            }
+
+            /// <summary>Whom it reaches at that level.</summary>
+            public string AimsAt(int level) {
+                return hoverFrom > 0 && level >= hoverFrom && aims != "all" ? aims + "+hover" : aims;
+            }
+
             /// <summary>Whom it hits harder or less at that level.</summary>
             public Tally AgainstAt(int level) {
                 Tally now = new();
@@ -641,20 +778,59 @@ namespace Astra.Rules
             public int hp;
             public int damage;
             /// <summary>Only where they are not what they were at the level before: see the functions of UnitDef.</summary>
+            public int speed;
             public int space;
             public int trainSeconds;
             public int periodMs;
             public int range;
             public int letsLevel;
             public int waveFirstMs;
-            /// <summary>What a blow counts against whoever carries that mark, in percent. Null if nothing has changed since the level before.</summary>
+            /// <summary>What a blow counts against whoever carries that mark, in percent. Null if nothing has changed since the level before, and so with the two below.</summary>
             public Tally against;
+            public ShotDef shot;
+            public PinDef pins;
+            /// <summary>Whoever rams: what a blow on a wall is worth from this level on, and how far around it the first one is felt, in thousandths of a tile.</summary>
+            public int charge;
+            public int chargeReach;
+            /// <summary>The shots of defenses hurt so many percent less, whatever else helps against them.</summary>
+            public int spared;
+            /// <summary>A general who defends a town goes at so many percent of his pace; 0 for as ever.</summary>
+            public int homePace;
+            /// <summary>What it has for buildings instead of its usual weapon, and what it fires beside that one when it attacks; null for nothing.</summary>
+            public WeaponDef rockets;
+            public WeaponDef cannon;
+            /// <summary>From here on a general can do what only he can do in a battle this well; 0 for as before.</summary>
+            public int art;
             public Bag cost = new();
             public Bag researchCost = new();
             public int researchSeconds;
             public int researchLevel;
             /// <summary>What the finished upgrade adds to the XP of the town.</summary>
             public int xp;
+        }
+
+        /// <summary>A second weapon: the fields with the same names in UnitDef and UnitLevel, and the unit whose shots it fires.</summary>
+        public sealed class WeaponDef {
+            public string like;
+            public int damage;
+            public int periodMs;
+            public int range;
+            public int splash;
+            public ShotDef shot;
+            public Tally against = new();
+        }
+
+        /// <summary>When a shot leaves and when it is there, counted from the beginning of the strike. How far it has to go does not matter.</summary>
+        public sealed class ShotDef {
+            public int leavesMs;
+            public int landsMs;
+        }
+
+        /// <summary>Whoever is hit does so many percent less damage and is so many percent slower for a while.</summary>
+        public sealed class PinDef {
+            public int damage;
+            public int speed;
+            public int ms;
         }
 
         public sealed class TacticDef {
@@ -672,6 +848,8 @@ namespace Astra.Rules
             public string kind;
             /// <summary>Troops only: who comes. Nobody can train these; they are found.</summary>
             public string unit = "";
+            /// <summary>Can be put into the War Base of an ally.</summary>
+            public bool donated;
             public int radius;
             /// <summary>One value for each level, here and below.</summary>
             public List<int> amounts;
@@ -680,9 +858,17 @@ namespace Astra.Rules
             /// <summary>For those who hear a rally better than others; and how much more often everybody strikes.</summary>
             public List<int> ultras = new();
             public List<int> rates = new();
-            /// <summary>Troops only: who else comes, and how many.</summary>
+            /// <summary>Troops only: who else comes, and how many. Or who joins the general who does this.</summary>
             public string also = "";
             public int alsoCount;
+            /// <summary>Only this general can do it, around himself, once this kind has been learned; empty for everybody else's tactics. Its levels are those of his art: see UnitLevel.</summary>
+            public string general = "";
+            public string learned = "";
+            /// <summary>How far it reaches, if that is not the same at every level.</summary>
+            public List<int> radii = new();
+            /// <summary>When he does it by himself if he defends a town, and when he can do it again; 0 for never.</summary>
+            public int aloneMs;
+            public int againMs;
             public List<int> paces = new();
             /// <summary>Milliseconds.</summary>
             public List<int> lasts = new();
@@ -692,6 +878,8 @@ namespace Astra.Rules
             public List<int> unitLevels = new();
             /// <summary>Troops only: who comes along with them.</summary>
             public List<CrewDef> crew = new();
+            /// <summary>Troops only: whoever comes only flies like the others. What a town has learned or hung up for those by name does not help them, only what is there for their whole hall.</summary>
+            public bool apart;
             /// <summary>Percent of the damage that whatever resists tactics feels.</summary>
             public int resisted;
             /// <summary>The wide circle in which the other amount of damage is felt.</summary>
@@ -701,6 +889,8 @@ namespace Astra.Rules
             public int stingMs;
             /// <summary>It begins so much later.</summary>
             public int laterMs;
+            /// <summary>It cannot be used before so much of the battle has gone by.</summary>
+            public int waitMs;
             /// <summary>Defenders so near go for whoever it has put there.</summary>
             public int draws;
             public int pulses;
@@ -715,6 +905,8 @@ namespace Astra.Rules
             public string unit;
             public int count;
             public int level;
+            /// <summary>Whose unique unit it is, or empty.</summary>
+            public string nation = "";
         }
 
         public sealed class NationDef {
@@ -750,7 +942,7 @@ namespace Astra.Rules
             /// <summary>One for each level of the unit it replaces.</summary>
             public List<string> names;
             public string info;
-            /// <summary>What it is at each of them: hitpoints, damage, period and range. The rest is that of the unit it replaces.</summary>
+            /// <summary>What it is at each of them: hitpoints, damage, period and range, and its shot if that is another. The rest is that of the unit it replaces.</summary>
             public List<UnitLevel> levels;
             /// <summary>The same for those who defend a War Base.</summary>
             public List<UnitLevel> post;
@@ -762,6 +954,8 @@ namespace Astra.Rules
             public string campaign;
             public string text;
             public int era;
+            /// <summary>Whose town it is, or empty.</summary>
+            public string nation = "";
             /// <summary>One of these has to be won before.</summary>
             public List<string> requires = new();
             public List<PlacedDef> layout;
@@ -855,9 +1049,18 @@ namespace Astra.Rules
         }
 
         /// <summary>Alliances and world war. The server decides; the client only shows it.</summary>
+        /// <summary>A people of barbarians.</summary>
+        public sealed class BandDef {
+            public string name;
+        }
+
         public sealed class AllianceDef {
             public int era;
+            /// <summary>Who comes to a World War if no other alliance does.</summary>
+            public List<BandDef> bands;
             public Bag foundingCost;
+            /// <summary>For the first alliance that somebody is ever in, joined or founded.</summary>
+            public Bag firstGift;
             public int members;
             /// <summary>Experience needed for each level.</summary>
             public List<long> levels;
@@ -866,6 +1069,8 @@ namespace Astra.Rules
             public int askMinutes;
             /// <summary>So many troops one member can donate for one request.</summary>
             public int donorMost;
+            /// <summary>So long a request for troops is open, however many have been donated for it.</summary>
+            public int callHours;
             public List<int> warSizes;
             public int warAttacks;
             /// <summary>Alliance Medals: how much percent of a member's Medals counts, for the ten strongest, the next ten and so on.</summary>
@@ -987,10 +1192,12 @@ namespace Astra.Rules
         public sealed class RestDef {
             public int attackSeconds;
             public int defenceSeconds;
-            /// <summary>Those who take another time after an attack.</summary>
+            /// <summary>Those who take another time, after an attack and after they have defended the town.</summary>
             public Tally own = new();
-            /// <summary>From the third general who is trained at the same time on, each costs so many times as much.</summary>
+            /// <summary>The first general who is trained for an attack costs nothing, the second the price of the level, and from the third on each costs so many times as much.</summary>
             public int thirdPrice;
+            /// <summary>Whoever does not want to wait pays the Crowns for the time that is left, divided by this.</summary>
+            public int crownsPart;
         }
 
         public sealed class ManualsDef {
@@ -1058,6 +1265,8 @@ namespace Astra.Rules
             /// <summary>How far other subjects must be, or one of them if any is enough.</summary>
             public Tally roots = new();
             public bool any;
+            /// <summary>What some of its later levels ask for besides.</summary>
+            public List<AskDef> later = new();
             /// <summary>It crowns a field.</summary>
             public bool last;
             /// <summary>How many citizens help as long as it is studied.</summary>
@@ -1066,6 +1275,13 @@ namespace Astra.Rules
             public int x;
             public int y;
             public List<GainDef> gives = new();
+        }
+
+        /// <summary>For this level another subject must be known so far.</summary>
+        public sealed class AskDef {
+            public int level;
+            public string subject;
+            public int known;
         }
 
         /// <summary>One level of something that is learned. Many subjects share the same row of them.</summary>
@@ -1083,6 +1299,8 @@ namespace Astra.Rules
             public int amount;
             /// <summary>A wonder gives so much more once somebody has learned how to use it.</summary>
             public int more;
+            /// <summary>It reaches so many tiles around the middle of the wonder; 0 for the whole town.</summary>
+            public int near;
         }
 
         /// <summary>An artifact for the Museum, or a councilor for the Council Chambers.</summary>
@@ -1144,16 +1362,11 @@ namespace Astra.Rules
             public int rerollCrowns;
             /// <summary>What the second star asks for, the third one and so on.</summary>
             public List<UnlockDef> unlocks;
-            /// <summary>What the second level of a benefit costs, the third one and so on; and for each level there is so many Blueprints more.</summary>
+            /// <summary>What the second level of a benefit costs, the third one and so on.</summary>
             public List<PolishDef> levels;
-            public int blueprints;
-            /// <summary>For each star, for the artifact itself, and for each star again; and so many percent of the Blueprints that went into it.</summary>
-            public int sellFragments;
-            public int sellBlueprints;
-            public int sellMore;
-            public int sellBack;
-            /// <summary>For each star of a Legendary or Mythical artifact.</summary>
-            public Bag sellRare;
+            /// <summary>What an artifact is sold for, and what a Legendary or Mythical one brings instead.</summary>
+            public List<SaleDef> sells;
+            public List<RareSaleDef> sellsRare;
             /// <summary>Room in the storage, and more of it: the price, how much it is, and how often it can be had.</summary>
             public int room;
             public int roomCrowns;
@@ -1191,13 +1404,30 @@ namespace Astra.Rules
             /// <summary>What the first level gives in percent, by tier. The last two are those of Legendary and Mythical artifacts. Every level adds one.</summary>
             public List<int> bases;
             public int era;
+            /// <summary>So many who come, and no percent.</summary>
+            public bool counted;
         }
 
-        /// <summary>What a level of a benefit costs: so much food or gold, or instead so much oil. It brings XP.</summary>
+        /// <summary>What a level of a benefit costs: so many Blueprints, and so much food or gold, or instead so much oil.</summary>
         public sealed class PolishDef {
             public long plain;
             public long oil;
-            public int xp;
+            public int blueprints;
+        }
+
+        /// <summary>What an artifact brings: so many tenths for every level of its open benefits, times the number for its stars.</summary>
+        public sealed class SaleDef {
+            public string id;
+            public int level;
+            public List<int> stars;
+        }
+
+        /// <summary>What a Legendary or Mythical one brings: so much, and so many hundredths for every point that its benefits give and for every level of the open ones.</summary>
+        public sealed class RareSaleDef {
+            public string id;
+            public int least;
+            public int point;
+            public int level;
         }
 
         public sealed class UnlockDef {
@@ -1386,6 +1616,8 @@ namespace Astra.Rules
             public int watchSpeed;
             /// <summary>Oil for one flight in an attack, for each level of the Drone Factory.</summary>
             public List<int> fuel;
+            /// <summary>The same for the hitpoints it has there.</summary>
+            public List<int> hp;
             /// <summary>Seconds between two orders to fly, for each level of the Drone Factory.</summary>
             public List<int> pauses;
             public int restSeconds;
@@ -1500,6 +1732,8 @@ namespace Astra.Rules
             /// <summary>The level of the Temple that knows this blessing, and what it asks for; 0 if it comes from elsewhere.</summary>
             public int temple;
             public Bag price = new();
+            /// <summary>What must have been learned, as a kind of growth, before the Temple gives it, or empty.</summary>
+            public string asks = "";
             /// <summary>any, building or study: what is done so many minutes earlier.</summary>
             public string speeds = "";
             public int minutes;
@@ -1507,6 +1741,12 @@ namespace Astra.Rules
             public string manual = "";
             /// <summary>A chest holds one of these.</summary>
             public List<RewardDef> chest = new();
+            /// <summary>A delivery: a chest with always the same in it, which waits for a little room in the stores.</summary>
+            public bool shipment;
+            /// <summary>By chance it brings up to so many percent more or less than it says.</summary>
+            public int spread;
+            /// <summary>What it looks like, if that is not a picture of its own.</summary>
+            public string sign = "";
             /// <summary>The building of an event that it becomes.</summary>
             public string builds = "";
             /// <summary>The way of recruiting from which a councilor comes.</summary>
@@ -1582,6 +1822,8 @@ namespace Astra.Rules
             /// <summary>food, gold, oil or crowns, and how much of it in each age; one value if it is the same in all of them.</summary>
             public string pays;
             public List<long> amounts;
+            /// <summary>Every visit pays up to so many percent more or less than that.</summary>
+            public int varies;
             /// <summary>What comes of the ruins themselves with the last visit.</summary>
             public Bag sells = new();
             /// <summary>What has to be paid.</summary>
@@ -1619,7 +1861,6 @@ namespace Astra.Rules
 
         /// <summary>The Storehouse, shipments, the Vault and the Archive.</summary>
         public sealed class DepotDef {
-            public int goodsRoom;
             public List<TradeDef> trades;
             /// <summary>Trade goods that everybody finds, and those that a nation is known for.</summary>
             public List<string> common;
@@ -1631,12 +1872,17 @@ namespace Astra.Rules
             public int interestMost;
             /// <summary>A shipment brings up to so many percent more or less than its building says.</summary>
             public int shipSpread;
+            /// <summary>One from the inventory is opened only if there is room for so much of what it brings.</summary>
+            public int shipRoom;
             /// <summary>What lies in a new Archive.</summary>
             public Tally archiveGift;
             /// <summary>So many manuals raise a piece of a wall, by its level.</summary>
             public List<int> wallManuals;
             /// <summary>Trade goods that troops may bring home from a battle they win against another town.</summary>
             public List<WinDef> wins;
+            /// <summary>From the campaign they bring so many common ones, if they win so many stars or more.</summary>
+            public int missionGoods;
+            public int missionStars;
         }
 
         public sealed class TradeDef {
@@ -1664,8 +1910,12 @@ namespace Astra.Rules
             public Book<List<RateDef>> buys;
             /// <summary>For one trade good.</summary>
             public Bag goods;
+            /// <summary>For one of what does not cost whole Crowns, in tenths.</summary>
+            public Bag tenths;
             /// <summary>A second place for lessons in one house.</summary>
             public long desk;
+            /// <summary>From this age on those who fell last can be trained again together.</summary>
+            public int retrainEra;
             public List<TreatyDef> treaties;
         }
 
@@ -1685,7 +1935,7 @@ namespace Astra.Rules
 
         /// <summary>What an expedition, an event, a trade or a season brings.</summary>
         public sealed class RewardDef {
-            /// <summary>Percent of the bounty of one's own age.</summary>
+            /// <summary>Percent of what a goal of the day pays in one's own age.</summary>
             public int share;
             public Bag loot = new();
             /// <summary>So many trade goods, drawn by chance: common ones, and such as a nation is known for.</summary>
@@ -1769,6 +2019,8 @@ namespace Astra.Rules
 
         public sealed class DailyDef {
             public List<DailyGoalDef> goals;
+            /// <summary>At this hour, UTC, they are replaced by new ones.</summary>
+            public int goalHour;
             /// <summary>For all goals of a day: one of these.</summary>
             public List<RewardDef> chests;
             /// <summary>How long after the last one the next league boat arrives.</summary>
@@ -1847,7 +2099,7 @@ namespace Astra.Rules
             public int days;
             public int hours;
             public RewardDef brings;
-            /// <summary>It holds so many percent of the bounty of one's age in this resource, or in gold if the age does not know it yet.</summary>
+            /// <summary>It holds so many percent of what a goal of the day pays in one's age in this resource, or in gold if the age does not know it yet.</summary>
             public string fills = "";
             public int share;
             /// <summary>For each age the army that comes, until the town has so many of it.</summary>
@@ -2063,11 +2315,11 @@ namespace Astra.Rules
             return unitById.Get(id);
         }
 
-        /// <summary>Whether a wonder lends it to every battle: nobody trains it, and it is never used up.</summary>
+        /// <summary>Whether a wonder lends it to every battle, or a general brings it along: nobody trains it, and it is never used up.</summary>
         public bool Lent(string tactic) {
             TacticDef t = Tactic(tactic);
             BuildingDef house = t == null ? null : Building(t.facility);
-            return house != null && house.power == tactic;
+            return house != null && (house.power == tactic || t.general != "");
         }
 
         public TacticDef Tactic(string id) {
@@ -2088,6 +2340,11 @@ namespace Astra.Rules
         public SpecialDef Special(string nation, string unit) {
             NationDef n = Nation(nation);
             return n != null && n.special.replaces == unit ? n.special : null;
+        }
+
+        /// <summary>Null for everything that players build as well.</summary>
+        public OutpostDef Outpost(string id) {
+            return outpostById.Get(id);
         }
 
         public MissionDef Mission(string id) {
@@ -2142,6 +2399,9 @@ namespace Astra.Rules
             }
             foreach (NationDef n in nations) {
                 nationById[n.id] = n;
+            }
+            foreach (OutpostDef o in outposts) {
+                outpostById[o.id] = o;
             }
             foreach (MissionDef m in missions) {
                 missionById[m.id] = m;

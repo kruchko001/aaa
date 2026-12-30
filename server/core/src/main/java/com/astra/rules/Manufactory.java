@@ -29,6 +29,8 @@ public final class Manufactory {
     private static final String MATERIALS_MADE = "got:materials";
 
     private static final long MINUTE_MS = 60_000L;
+    /** From this level on some have learned to make more of a munition. */
+    private static final int HIGH_LEVEL = 10;
     /** How far a slot has come is kept in so many parts of a batch while the pace changes. */
     private static final long FINE = 1_000_000_000L;
 
@@ -437,6 +439,15 @@ public final class Manufactory {
         return null;
     }
 
+    /** How many of the munitions somebody carries are of level 10 or higher. */
+    public static int best(Village v, String who) {
+        int n = 0;
+        for (Village.Piece p : v.pieces) {
+            n += p.on.equals(who) && p.level >= HIGH_LEVEL ? 1 : 0;
+        }
+        return n;
+    }
+
     /** Whether both places are taken. */
     public static boolean laden(Village v, String who) {
         return carried(v, who, 0) != null && carried(v, who, 1) != null;
@@ -488,26 +499,26 @@ public final class Manufactory {
         if (k == null || k.worn.isEmpty()) {
             return 0;
         }
-        WearerDef w = content.wearer(k.worn);
-        int plain = 0;
-        int special = 0;
+        int total = 0;
         for (Village.Piece p : v.pieces) {
-            if (!p.on.equals(k.worn)) {
+            total += p.on.equals(k.worn) ? gives(v, p, k) : 0;
+        }
+        return total;
+    }
+
+    /** What this one gives of a kind to whoever carries it, in tenths. */
+    int gives(Village v, Village.Piece p, KindDef k) {
+        WearerDef w = content.wearer(k.worn);
+        int more = 10 * rules.laws.sum(v, "munitions"); // a point for each of their steps that is about hitpoints, damage or speed
+        int total = 0;
+        for (GainDef g : content.munition(p.kind).gives) {
+            VerbDef verb = content.verb(g.kind);
+            if (g.level > p.level || !Content.wordOf(verb, w).equals(k.word)) {
                 continue;
             }
-            for (GainDef g : content.munition(p.kind).gives) {
-                VerbDef verb = content.verb(g.kind);
-                if (g.level > p.level || !Content.wordOf(verb, w).equals(k.word)) {
-                    continue;
-                }
-                if (verb.plain) {
-                    plain += g.tenths;
-                } else {
-                    special += g.tenths;
-                }
-            }
+            total += g.tenths + (verb.plain ? more : 0);
         }
-        return special + (plain == 0 ? 0 : (int) VillageRules.portion(plain, 100 + rules.laws.sum(v, "munitions")));
+        return total;
     }
 
     // ------------------------------------------------------------------ what attackers take

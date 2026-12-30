@@ -12,7 +12,7 @@ import java.util.TreeSet;
  * capacity, citizens) are never stored, always worked out from the buildings.
  */
 public final class Village {
-    public static final int SCHEMA = 10;
+    public static final int SCHEMA = 11;
 
     public int schema = SCHEMA;
     public int nextId = 1;
@@ -24,6 +24,7 @@ public final class Village {
     public boolean victorious;
     /** Trained troops and prepared tactics, by id. */
     public TreeMap<String, Integer> stock = new TreeMap<>();
+    /** Troops and coalitions that have been upgraded. Whoever is not among them has the first level, or none at all: see VillageRules.troopLevel. */
     public TreeMap<String, Integer> unitLevels = new TreeMap<>();
     /** XP of what cannot be counted from the town any more. */
     public int keptXp;
@@ -32,6 +33,8 @@ public final class Village {
     /** One queue per facility. */
     public TreeMap<String, Queue> queues = new TreeMap<>();
     public Study study;
+    /** What is done at the second place of the Blacksmith, for whoever has bought it. It is only there while the first place is taken: when that one is free, it moves on to there. */
+    public Study secondStudy;
     /** Plots that can be built on, by number: row by row over the ground inside the margin. */
     public TreeSet<Integer> land = new TreeSet<>();
     /** The plot being cleared, if any. It takes a builder. */
@@ -142,6 +145,8 @@ public final class Village {
     public boolean guestsRest;
     /** Generals stay in the Castle when the town is attacked. In a world war and in Strikes they fight all the same. */
     public boolean generalsRest;
+    /** The general who defends the town from the Pentagon and not from the Castle, or empty. */
+    public String stationed = "";
     /** When the next league boat arrives. */
     public long boatAt;
     /** The league, counted from the lowest, as the server last told; 0 before it did. */
@@ -177,10 +182,16 @@ public final class Village {
     public TreeSet<String> desks = new TreeSet<>();
     /** Troops that did not come back and have not been trained again. */
     public TreeMap<String, Integer> lost = new TreeMap<>();
+    /** So many animals have come one after the other since the player last did anything: see Land.herd. */
+    public int herd;
     /** When the next Peace Treaty can be had for Crowns. */
     public long treatyAt;
-    /** What was missing for a price that could not be paid: only while an action is worked on. */
+    /** When the Eiffel Tower started the last one; 0 if it never did, and it can at once. */
+    public long towerAt;
+    /** What was missing for a price that could not be paid, or how many citizens: only while an action is worked on. */
     public TreeMap<String, Long> lacking;
+    /** What things have really got as their number, by the one a device has given them: only while a row of its steps is worked on. */
+    public TreeMap<Integer, Integer> numbered;
     /** Where chance comes from. Stays on the server; 0 on a device. */
     public long luck;
 
@@ -208,8 +219,8 @@ public final class Village {
     public static final class Errand {
         public long startedAt;
         public long endsAt;
-        /** The trade good they will find, or empty. A device learns it from the server. */
-        public String good = "";
+        /** What it cost to clear something. */
+        public TreeMap<String, Long> paid = new TreeMap<>();
     }
 
     /** See Content.ThingDef. It stands on a single tile, and in nobody's way. */
@@ -232,6 +243,8 @@ public final class Village {
         public long endsAt;
         /** The price paid travels with the job, so a refund never depends on today's price. */
         public TreeMap<String, Long> paid = new TreeMap<>();
+        /** What waited in the building when the work began and found no room in the stores, without what bonuses add to it. It is there again afterwards. */
+        public long rest;
     }
 
     public static final class Queue {
@@ -367,6 +380,8 @@ public final class Village {
         public int level;
         public int count;
         public String from = "";
+        /** That of whoever has sent them, on the day they came: they look and fight like the troops there. Empty for those who came before this was written down. */
+        public String nation = "";
     }
 
     /** For so long the fields of a new town have been growing already. */
@@ -475,6 +490,7 @@ public final class Village {
             if (b.job != null) {
                 s.append(',').append(b.job.startedAt).append(',').append(b.job.endsAt).append(',');
                 numbers(s, b.job.paid);
+                s.append(b.job.rest > 0 ? "+" + b.job.rest : "");
             }
             s.append(';');
         }
@@ -503,7 +519,7 @@ public final class Village {
         }
         s.append('|');
         for (Guest g : guests) {
-            s.append(g.unit).append(',').append(g.level).append(',').append(g.count).append(',').append(g.from).append(';');
+            s.append(g.unit).append(',').append(g.level).append(',').append(g.count).append(',').append(g.from).append(g.nation.isEmpty() ? "" : "," + g.nation).append(';');
         }
         numbers(s, warLoot);
         s.append('|');
@@ -598,6 +614,7 @@ public final class Village {
             s.append(';');
         }
         numbers(s, comesAt);
+        s.append(herd > 0 ? "h" + herd : "");
         numbers(s, droppedAt);
         s.append(envoys).append(',').append(envoyAt).append(',').append(wildSeed).append(',').append(paved).append(',').append(toll).append(',').append(tollSince);
         if (paving != null) {
@@ -606,17 +623,24 @@ public final class Village {
         }
         s.append('|').append(deposit).append(',').append(deposited).append(',').append(depositAt).append('|').append(String.join(",", desks)).append('|');
         numbers(s, lost);
-        s.append(treatyAt).append('|').append(luck).append('|').append(keptXp);
+        s.append(treatyAt).append(towerAt > 0 ? "t" + towerAt : "").append('|').append(luck).append('|').append(keptXp);
         if (!bestXp.isEmpty()) {
             s.append('|');
             numbers(s, bestXp);
+        }
+        if (secondStudy != null) {
+            s.append('|').append(secondStudy.unit).append(',').append(secondStudy.startedAt).append(',').append(secondStudy.endsAt).append(',');
+            numbers(s, secondStudy.paid);
+        }
+        if (!stationed.isEmpty()) {
+            s.append("|p").append(stationed);
         }
         return s.toString();
     }
 
     private static void under(StringBuilder s, Errand e) {
         if (e != null) {
-            s.append('@').append(e.startedAt).append(',').append(e.endsAt).append(',').append(e.good);
+            s.append('@').append(e.startedAt).append(',').append(e.endsAt);
         }
     }
 

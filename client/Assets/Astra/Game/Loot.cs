@@ -24,6 +24,7 @@ namespace Astra.Game
             Content.ItemDef i = c.Item(id);
             if (i != null && i.builds.Length > 0) return Icons.Of("building/" + i.builds, 1, c.Building(i.builds).size);
             if (i != null && i.directive.Length > 0) return Icons.Of("sign/" + i.directive);
+            if (i != null && i.sign.Length > 0) return Icons.Of("sign/" + i.sign);
             return t == null ? Icons.Of("sign/" + (id == National ? Goods : id)) : Tactic(t);
         }
 
@@ -31,7 +32,7 @@ namespace Astra.Game
         public static string Given(Content c, int era, string building)
         {
             Content.EventBuildingDef d = c.EventBuilding(building);
-            return d.armies.Count > 0 ? "army" : d.fills.Length > 0 ? c.eras[era - 1].bounty.ContainsKey(d.fills) ? d.fills : "gold" : d.brings.items.Count > 0 ? d.brings.items.Keys.First() : Goods;
+            return d.armies.Count > 0 ? "army" : d.fills.Length > 0 ? c.eras[era - 1].wage.ContainsKey(d.fills) ? d.fills : "gold" : d.brings.items.Count > 0 ? d.brings.items.Keys.First() : Goods;
         }
 
         /// <summary>The sign for what a wonder gives every day.</summary>
@@ -75,16 +76,25 @@ namespace Astra.Game
             return all;
         }
 
+        /// <summary>The number beside a picture; for shipments it is what is in them, like "2 × 5,250".</summary>
+        private static string Count(Content c, string id, long n, Func<long, string> written)
+        {
+            Content.ItemDef i = c.Item(id);
+            Content.RewardDef holds = i != null && i.shipment ? i.chest[0] : null;
+            long each = holds == null ? 0 : holds.loot.Values.Sum() + holds.goods + holds.national;
+            return each == 0 ? written(n) : (n == 1 ? "" : n + " × ") + written(each);
+        }
+
         /// <summary>A row of pictures with their numbers, short ones where the room is not enough. Returns how wide it is.</summary>
         public static float Row(Transform parent, Content c, Bag bag, float size = 34, Color? ink = null, float room = float.MaxValue)
         {
             RectTransform row = Kit.Row(parent, 8);
             float width = 0;
             float Wide(string number) => 8 + number.Length * size * 0.31f;
-            bool less = Of(c, bag).Sum(x => size + Wide(Texts.Number(x.n)) + 16) > room;
+            bool less = Of(c, bag).Sum(x => size + Wide(Count(c, x.id, x.n, Texts.Number)) + 16) > room;
             foreach ((string id, long n) in Of(c, bag))
             {
-                string text = less ? Texts.Short(n) : Texts.Number(n);
+                string text = Count(c, id, n, m => less ? Texts.Short(m) : Texts.Number(m));
                 float w = Wide(text);
                 Kit.Size(Kit.Picture(row, Picture(c, id)), size, size);
                 Kit.Size(Kit.Label(row, text, Mathf.RoundToInt(size * 0.52f), TextAnchor.MiddleLeft, ink), w, size);
@@ -104,7 +114,7 @@ namespace Astra.Game
                 if (k++ % beside == 0) row = Kit.Size(Kit.Row(column, 8), -1, 50);
                 Kit.Size(Kit.Picture(row, Picture(c, id)), 44, 44);
                 bool piece = c.Item(id) != null || c.Tactic(id) != null; // written as in the inventory
-                Kit.Size(Kit.Unbroken(Kit.Label(row, piece ? Name(c, id) + "  x" + n : Texts.Number(n) + "  " + Name(c, id), 18), width - 60), width - 60, 48);
+                Kit.Size(Kit.OneLine(Kit.Unbroken(Kit.Label(row, piece ? Name(c, id) + "  x" + n : Texts.Number(n) + "  " + Name(c, id), 18), width - 60)), width - 60, 48); // the longest names need three lines
             }
         }
 
@@ -134,7 +144,7 @@ namespace Astra.Game
             {
                 if (k++ % beside == 0) row = Kit.Size(Kit.Row(parent, 6), beside * width, size);
                 Kit.Size(Kit.Picture(row, Picture(c, id)), size, size);
-                Kit.Size(Kit.Label(row, Texts.Short(n, width < 90), size < 28 ? 14 : 15), width - size - 12, size).horizontalOverflow = HorizontalWrapMode.Overflow;
+                Kit.Size(Kit.Label(row, Count(c, id, n, m => Texts.Short(m, width < 90)), size < 28 ? 14 : 15), width - size - 12, size).horizontalOverflow = HorizontalWrapMode.Overflow;
             }
         }
     }

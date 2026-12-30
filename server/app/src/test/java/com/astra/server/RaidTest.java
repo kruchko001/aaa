@@ -74,6 +74,58 @@ class RaidTest extends OnServer {
         return r.status() == 200 ? "OK" : r.code();
     }
 
+    // ------------------------------------------------------------------ what a search costs
+
+    /** Crowns can make up for the gold that is missing for a search, if the player has said yes to them. Both are taken in one step, or nothing. */
+    /** Whoever looks for an opponent has nothing to do with what others are looking at, not even for a moment. */
+    @Test
+    void aSearchDoesNotWaitForTheOffersOfOthers() {
+        Player[] some = new Player[4];
+        for (int i = 0; i < some.length; i++) {
+            some[i] = rivals(1_000 + 500 * i)[0];
+            some[i].offer("");
+        }
+        Player me = some[0];
+        List<Long> others = db.sql("SELECT id FROM battle WHERE state = 'offered' AND attacker_id <> ?").param(me.id).query(Long.class).list();
+        assertTrue(others.size() >= 3);
+        try {
+            attackersIndexes("INVISIBLE"); // which way MySQL takes depends on its statistics: here it is always the one along the states
+            tx.executeWithoutResult(t -> {
+                db.sql("SELECT id FROM battle WHERE id IN (:ids) FOR UPDATE").param("ids", others).query(Long.class).list();
+                java.util.concurrent.CompletableFuture.supplyAsync(() -> Battles.dropOffers(db, me.id, 0)).orTimeout(4, java.util.concurrent.TimeUnit.SECONDS).join();
+            });
+        } finally {
+            attackersIndexes("VISIBLE");
+        }
+    }
+
+    private void attackersIndexes(String seen) {
+        db.sql("ALTER TABLE battle ALTER INDEX ix_battle_attacker " + seen + ", ALTER INDEX uq_battle_request " + seen).update();
+    }
+
+    @Test
+    void crownsMakeUpForTheGoldOfASearch() {
+        Player p = duel()[0];
+        long fee = content.rules.searchCost.get(rules.era(p.village()) - 1);
+        p.edit(h -> {
+            h.village.resources.put("gold", fee - 40);
+            h.village.resources.put("crowns", 0L);
+        });
+        long price = rules.haste.worth(p.village(), Map.of("gold", 40L));
+        assertEquals("NOT_ENOUGH", ask(p, "crowns", price).code(), "there are none");
+        p.edit(h -> {
+            h.village.resources.put("crowns", 50L);
+            h.shieldUntil = clock.now + HOUR;
+        });
+        assertEquals("NOT_ENOUGH", ask(p, "breakTreaty", true).code(), "nobody has said yes to it");
+        assertEquals("TREATY_RUNS", ask(p, "crowns", price).code());
+        assertEquals(List.of(fee - 40, 50L), List.of(p.village().amount("gold"), p.village().amount("crowns")));
+        ok(ask(p, "crowns", price, "breakTreaty", true));
+        assertEquals(List.of(0L, 50 - price), List.of(p.village().amount("gold"), p.village().amount("crowns")));
+        assertEquals(List.of("top-up {\"gold\": 40, \"crowns\": " + -price + "}", "search {\"gold\": " + -fee + "}"),
+                db.sql("SELECT CONCAT(reason, ' ', amounts) FROM ledger WHERE account_id = ? ORDER BY id").param(p.id).query(String.class).list());
+    }
+
     // ------------------------------------------------------------------ treaties
 
     /** Whoever attacks gives up the own peace, but is asked first, and strikes harder for what was left of it. */
@@ -122,6 +174,30 @@ class RaidTest extends OnServer {
         assertEquals("TREATY_RUNS", p.act(p.action("use", "p-short", 0, 0, 0, 1)));
         assertEquals(1, p.village().bag.get("p-short"));
         assertEquals(crowns, p.village().amount("crowns"));
+    }
+
+    /** The Eiffel Tower starts one as well, for nothing. Not while there is peace that the town knows of, but a hidden one gives way to it. When it did so stays with the town. */
+    @Test
+    void theEiffelTowerBringsPeace() {
+        Player p = new Player();
+        p.raider();
+        p.edit(h -> {
+            h.village.nation = "japan";
+            house(h.village, "eiffeltower", 5);
+            h.shieldUntil = clock.now + HOUR;
+        });
+        int tower = p.village().buildings.stream().filter(b -> b.type.equals("eiffeltower")).findFirst().orElseThrow().id;
+        assertEquals("TREATY_RUNS", p.act(p.action("treaty", "", tower, 0, 0, 1)));
+        p.edit(h -> h.quiet = true);
+        assertEquals("OK", p.act(p.action("treaty", "", tower, 0, 0, 1)));
+        assertEquals(clock.now + 15 * HOUR, p.town().get("shieldUntil").asLong(), "twelve hours, and a quarter more for a nation of long treaties");
+        assertEquals(0, hidden(p, "quiet"));
+        assertEquals(clock.now, p.village().towerAt);
+        clock.forward(7 * 24 * HOUR - 1);
+        assertEquals(0, Math.max(0, p.town().get("shieldUntil").asLong() - clock.now));
+        assertEquals("NOT_DONE", p.act(p.action("treaty", "", tower, 0, 0, 1)));
+        clock.forward(1);
+        assertEquals("OK", p.act(p.action("treaty", "", tower, 0, 0, 1)));
     }
 
     /** Who has suffered, but not enough for a real peace, is left alone for a while and is not told of it. */
@@ -203,7 +279,15 @@ class RaidTest extends OnServer {
             house(h.village, "storehouse", 1);
             h.village.resources.put(good, 20L);
         });
-        r[0].edit(h -> house(h.village, "mill", 3)); // room for what is won
+        Village.Boost blessing = new Village.Boost();
+        blessing.item = "b-loot";
+        blessing.uses = 1;
+        r[0].edit(h -> {
+            house(h.village, "mill", 10); // room for what is won
+            h.village.nation = "england";
+            h.village.learned.put("tech-exaltedbenefactions", 2); // a better blessing: 10.4 percent
+            h.village.boosts.add(blessing);
+        });
         Village before = d.village();
         clock.forward(600_000);
         r[0].greatArmy();
@@ -222,6 +306,9 @@ class RaidTest extends OnServer {
         assertEquals(20 * content.rules.raid.goods / 100, done.get("stolen").get(good).asInt());
         assertEquals(done.get("stolen").get(good).asInt(), done.get("result").get("wares").asInt());
         assertEquals(done.get("stolen").get(good), done.get("banked").get(good));
+        long carried = done.get("stolen").get("food").asLong();
+        assertTrue(carried * 4 / 1000 > 0, "the test needs more than " + carried);
+        assertEquals(offer.get("bonus").get("food").asLong() + carried * (150 + 104) / 1000, done.get("bonus").get("food").asLong(), "every tenth of a percent counts");
 
         Village after = d.village();
         assertEquals(before.amount("food") - share, after.amount("food"));
@@ -376,9 +463,8 @@ class RaidTest extends OnServer {
             h.shieldUntil = 0;
             h.quiet = false;
             h.village.resources.put("food", 10_000L);
-            h.village.bag.put("b-storage", 1);
         });
-        assertEquals("OK", d.act(d.action("use", "b-storage", 0, 0, 0, 1)), "the first one has served in the attack before");
+        assertEquals(1, d.village().boosts.size(), "an attack that destroys next to nothing does not use it up");
         clock.forward(13 * HOUR);
         offer = offered(r[0]);
         assertEquals("raid", offer.get("kind").asText());
@@ -411,8 +497,10 @@ class RaidTest extends OnServer {
             assertEquals(i == 0 ? 200 : 404, d.get("/v1/battles/" + id + "/replay").status());
             assertEquals(i == 0 ? "OK" : "NOTHING_THERE", claim(d, id));
         }
+        db.sql("UPDATE battle SET outcome = JSON_SET(outcome, '$.result.loot[0]', 700) WHERE host_id = ?").param(d.id).update(); // as if somebody had got into a Farm of the copy
         JsonNode entry = log(d).get(0);
         assertEquals("strike", entry.get("kind").asText());
+        assertEquals(0, entry.get("loot").size(), "nobody has taken anything from this town");
         assertFalse(entry.get("attacking").asBoolean());
         assertFalse(entry.get("revenge").asBoolean(), "nothing was lost");
         assertEquals(content.daily.strikes.perfect, entry.get("award").get("crowns").asInt());
@@ -435,6 +523,37 @@ class RaidTest extends OnServer {
         r[1].edit(h -> h.village.resources.put("food", 0L));
         assertEquals("OK", claim(r[1], offer.get("battleId").asLong()));
         assertEquals(stolen / 10, r[1].village().amount("food"));
+    }
+
+    /** Whoever tears down all that defends a town brings home who is left, whether that was a victory or not. Those who never went have not come home from anywhere. */
+    @Test
+    void survivorsCountWithoutAVictory() {
+        Player[] r = duel();
+        r[1].edit(h -> {
+            house(h.village, "tower", 1);
+            for (int i = 0; i < 8; i++) {
+                house(h.village, "house", 1);
+            }
+        });
+        JsonNode offer = offered(r[0]);
+        assertEquals("raid", offer.get("kind").asText());
+        BattleRecord record = start(r[0], offer);
+        int stay = 4;
+        List<Order> orders = new java.util.ArrayList<>();
+        com.astra.sim.BattleResult result = null;
+        for (int end = 20; end < 1_000 && (result == null || !result.defencesDown); end += 5) { // called off as soon as the tower has fallen
+            orders.clear();
+            for (int i = 0; i < record.army.get(0).count - stay; i++) {
+                orders.add(new Order(2 + i, Order.DEPLOY, 0, 1000, 10000 + i * 100));
+            }
+            orders.add(new Order(end, Order.RETREAT, 0, 0, 0));
+            result = Battle.run(record, orders);
+        }
+        assertTrue(result.defencesDown && result.stars == 0, "the test needs a town without defences that has not lost: " + result.stars);
+        int home = result.returning[0] - stay;
+        assertTrue(home > 0);
+        assertEquals(0, finish(r[0], offer, orders).get("outcome").get("result").get("stars").asInt());
+        assertEquals((long) home, r[0].village().stats.get("survivors"));
     }
 
     /** A battle that is settled late does not open the gates while somebody else is attacking. */
@@ -469,6 +588,38 @@ class RaidTest extends OnServer {
         assertEquals(4, hidden(p, "era"));
     }
 
+    /** "Next" brings somebody else as long as anybody is left: not the same two in turn. Then come barbarians, and it begins again. After a while everybody may come first again. */
+    @Test
+    void nextBringsSomebodyElse() {
+        Player[] r = duel();
+        Player third = new Player();
+        third.raider();
+        third.edit(h -> h.rating = ratings + 200); // further away than the nearest, and found all the same once they have been seen
+        clock.forward(600_000);
+        Map<Long, String> names = Map.of(r[1].id, r[1].town().get("name").asText(), third.id, third.town().get("name").asText());
+        clock.forward(600_000);
+        JsonNode offer = offered(r[0]);
+        for (int round = 0; round < 3; round++) {
+            assertEquals(names.get(r[1].id), offer.get("opponent").asText(), "the nearest first, round " + round);
+            offer = next(r[0], offer);
+            assertEquals(names.get(third.id), offer.get("opponent").asText(), "then whoever is left");
+            offer = next(r[0], offer);
+            assertEquals("barbarian", offer.get("kind").asText());
+            offer = next(r[0], offer);
+        }
+        assertEquals(names.get(r[1].id), offer.get("opponent").asText());
+        assertEquals(names.get(r[1].id), offered(r[0]).get("opponent").asText(), "a new search begins with everybody");
+        offer = next(r[0], offered(r[0]));
+        assertEquals(names.get(third.id), offer.get("opponent").asText());
+        clock.forward(16 * 60_000);
+        assertEquals(names.get(r[1].id), next(r[0], offer).get("opponent").asText(), "a quarter of an hour later nobody is remembered");
+    }
+
+    /** What the app asks for with Next Match. */
+    private JsonNode next(Player p, JsonNode offer) {
+        return offered(p, "after", offer.get("battleId").asLong());
+    }
+
     // ------------------------------------------------------------------ rating, stars, and nothing at all
 
     @Test
@@ -485,6 +636,22 @@ class RaidTest extends OnServer {
         assertEquals(-4, outcome.get("defenderRatingChange").asInt());
         assertEquals(1_000, r[1].town().get("rating").asInt());
         assertEquals(-4, log(r[1]).get(0).get("ratingChange").asInt());
+    }
+
+    /** Raided by somebody else between the offer and the end of the own battle: no more is told as lost than was left to lose. */
+    @Test
+    void whatIsToldAsLostWasThereToLose() {
+        Player[] r = duel();
+        JsonNode offer = offered(r[0]);
+        assertEquals("raid", offer.get("kind").asText());
+        assertTrue(offer.get("medalsLost").asInt() > 3);
+        start(r[0], offer);
+        r[0].edit(h -> h.rating = 1_003);
+        JsonNode outcome = finish(r[0], offer, List.of(new Order(1, Order.DEPLOY, 0, 500, 500), new Order(3, Order.RETREAT, 0, 0, 0))).get("outcome");
+        assertEquals(0, outcome.get("result").get("stars").asInt());
+        assertEquals(-3, outcome.get("ratingChange").asInt());
+        assertEquals(1_000, r[0].town().get("rating").asInt());
+        assertEquals(-3, log(r[0]).get(0).get("ratingChange").asInt());
     }
 
     /** What achievements look at: a victory counts for the one side, a town that has held for the other, and a row of victories ends with a defeat. */
@@ -612,6 +779,7 @@ class RaidTest extends OnServer {
         assertEquals("CHALLENGE_OVER", ask(host, "challenge", challenge).code(), "not against oneself");
         assertEquals("CHALLENGE_OVER", ask(alliance(1).get(0), "challenge", challenge).code(), "nor from outside");
 
+        me.edit(h -> Alliances.host(h.village.guests, "soldier", 1, 3, "Friend", ""));
         JsonNode mine = me.town();
         JsonNode theirs = host.town();
         me.edit(h -> h.shieldUntil = clock.now + 10 * HOUR);
@@ -625,6 +793,8 @@ class RaidTest extends OnServer {
         assertEquals(0, done.get("outcome").get("ratingChange").asInt());
         assertEquals(0, done.get("outcome").get("bonus").size());
         assertEquals(mine.get("village").get("stock"), done.get("town").get("village").get("stock"), "nobody has fallen");
+        assertEquals(3, mine.get("village").get("guests").get(0).get("count").asInt());
+        assertEquals(mine.get("village").get("guests"), done.get("town").get("village").get("guests"), "donated troops are not used up either");
         assertEquals(mine.get("village").get("resources"), done.get("town").get("village").get("resources"));
         assertTrue(done.get("town").get("shieldUntil").asLong() > clock.now, "and the treaty holds");
         JsonNode now = host.town();
@@ -715,7 +885,7 @@ class RaidTest extends OnServer {
         JsonNode sign = board(us.get(1)).get(0);
         assertEquals("replay", sign.get("kind").asText());
         assertEquals(id, sign.get("n").asLong());
-        assertEquals(content.mission("fertile-crescent").name, sign.get("other").asText());
+        assertEquals(Wars.WILD + content.mission("fertile-crescent").name, sign.get("other").asText(), "every phone says it in its own language");
         assertEquals(0, log(me).size(), "the Battle Log is about other towns, not about the campaign");
         assertEquals(done.get("outcome").get("result").get("hash").asText(), again(us.get(2), id).hash);
         assertFalse(us.get(1).get(path).body().get("ours").asBoolean());
@@ -781,6 +951,7 @@ class RaidTest extends OnServer {
             }
         });
         me.edit(h -> {
+            h.village.buildings.get(0).level = content.haste.retrainEra;
             house(h.village, "barracks", 3);
             h.village.resources.put("food", 100_000L);
             h.village.stock.put("soldier", 10);

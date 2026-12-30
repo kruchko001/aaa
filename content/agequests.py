@@ -564,7 +564,7 @@ TABLE = """
 
 TEXT = dict(build="Build: {0}", repair="Repair: {0}", have="Own {1} \u00d7 {0}", level="Upgrade to level {2}: {0}", levels="Upgrade to level {2}: {1} \u00d7 {0}",
             army="In your army: {1} \u00d7 {0}", tech="Research completely: {0}", some="Research up to level {2}: {0}", skills="Reach {1} levels in the University",
-            commander="Upgrade a commander to level {2}", general="Upgrade a General to level {2}", wonders="Own {1} wonders", directives="Choose {1} directives for your drone",
+            commander="Bring a commander to level {2}", general="Upgrade a General to level {2}", wonders="Own {1} wonders", directives="Choose {1} directives for your drone",
             attacked="Attack {0} in the campaign", stars="Win {1} stars in the campaign: {0}", room="Have troops that take {1} troop space", researched="Finish your first troop upgrade",
             hunt="Hunt: {0}", gather="Send a citizen here: {0}", battle="Fight a battle against another town", fought="Fight {1} battles against other towns")
 GAME = dict(deer="Deer", bunny="Bunny")
@@ -650,10 +650,8 @@ def reward(all, era):
     pays, items = {}, {}
     for x in all:
         what, n = x["what"], x["amount"]
-        if "COALITION" in x.get("contents", {}):  # goods that a nation sends; which ones is Astra's own
-            pays["tea" if era < 9 else "timber"] = x["contents"]["COALITION"]
-        elif "contents" in x:
-            pays.update(x["contents"])
+        if "contents" in x:
+            items[research.delivery(what)[0]] = n
         elif what in SPEEDS:
             items[f"s-{SPEEDS[what]}-{x['minutes']}"] = n
         elif what.startswith("mystery_box"):

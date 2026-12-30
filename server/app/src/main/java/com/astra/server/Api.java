@@ -40,7 +40,8 @@ public final class Api {
     }
 
     /**
-     * What the town has to know of its alliance; null without one. {@code war} is empty, searching, planning, battle or tally;
+     * What the town has to know of its alliance; null without one. {@code calls} are the requests for troops for which this player has not
+     * donated all they may, {@code war} is empty, searching, planning, battle or tally;
      * {@code helps} are the requests of others this player has not helped with yet, {@code stars} the rewards for stars of the
      * Tournament of Glory that wait.
      */
@@ -54,17 +55,20 @@ public final class Api {
      * What is not said is: the town, no war, no news. */
     public record Look(Boolean town, boolean war, Long news) {}
 
-    public record ActionAnswer(String id, String code) {}
+    /** {@code made}: the number of the first thing it has made, if that is another one than the device has said; the device renames its later steps then. */
+    public record ActionAnswer(String id, String code, @JsonInclude(JsonInclude.Include.NON_NULL) Integer made) {}
 
-    /** An app that names its town (see {@link Slim}) hears only of actions that were refused. What was not asked for is null, and so are {@code war} and {@code news} without an alliance. */
+    /** An app that names its town (see {@link Slim}) hears only of actions that were refused, or have such a number. What was not asked for is null, and so are {@code war} and {@code news} without an alliance. */
     public record BatchAnswer(List<ActionAnswer> answers, Town town, WarSign war, List<News> news) {}
 
     /**
      * {@code mission} is empty for a raid; {@code warPlace} is the place of a town in the war, 0 outside of one; {@code revenge} is
      * the raid to be answered, {@code challenge} the Friendly Challenge that is taken up. {@code breakTreaty}: the own Peace Treaty may end for it.
      * {@code after}: the offer that is still on the screen, or 0. What has stayed the same since then, above all the own army, is not sent again.
+     * {@code crowns}: so many the player has said yes to for what is missing of the gold that a search costs, or 0. {@code unseen}: the offer of a search whose
+     * time was over before the answer came, or 0.
      */
-    public record BattleRequest(String requestId, String mission, int warPlace, long revenge, boolean strike, long challenge, boolean breakTreaty, long after) {}
+    public record BattleRequest(String requestId, String mission, int warPlace, long revenge, boolean strike, long challenge, boolean breakTreaty, long after, long crowns, long unseen) {}
 
     /**
      * {@code record} is what scouts see: without the seed, without what lies hidden, and without anybody who waits inside. The battle begins
@@ -129,14 +133,20 @@ public final class Api {
      * {@code goals} how many goals of events the battle completed. {@code stolen} is what another player has lost, trade goods among it.
      */
     public record Outcome(BattleResult result, Map<String, Long> banked, Map<String, Long> firstClear, int ratingChange, int defenderRatingChange,
-                          Map<String, Long> bonus, Map<String, Long> warLoot, int triumph, int goals, Map<String, Long> stolen) {}
+                          Map<String, Long> bonus, Map<String, Long> warLoot, int triumph, int goals, Map<String, Long> stolen,
+                          @JsonInclude(JsonInclude.Include.NON_DEFAULT) int defenderTriumph) {}
 
     /** {@code outcome} is null if nobody was sent into battle: then nothing has happened. */
     public record Settled(long battleId, Outcome outcome, Town town) {}
 
-    /** {@code award} is what a defender gets for it, null if there is nothing; {@code rival} is whoever was on the other side, 0 if it was no player. */
+    /**
+     * {@code award} is what a defender gets for it, null if there is nothing; {@code rival} is whoever was on the other side, 0 if it was no player. The other stars
+     * follow from {@code percent}. Who was sent into battle only the record tells: it is read if somebody asks for the replay.
+     */
     public record LogEntry(long battleId, String kind, boolean attacking, String opponent, long rival, int stars, int percent, long at,
-                           Map<String, Long> loot, int ratingChange, boolean isNew, boolean revenge, Map<String, Long> award, boolean claimed) {}
+                           Map<String, Long> loot, int ratingChange, boolean isNew, boolean revenge, Map<String, Long> award, boolean claimed,
+                           @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean quick, @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean coreFelled,
+                           @JsonInclude(JsonInclude.Include.NON_DEFAULT) int triumph) {}
 
     /** Somebody else's town, as a visitor sees it. {@code deeds}: see Achievements.deeds. */
     public record Home(String name, String nation, int era, int rating, boolean placed, String alliance, List<Content.PlacedDef> layout, Map<String, Integer> generals,
@@ -152,9 +162,9 @@ public final class Api {
 
     // ------------------------------------------------------------------ alliances and world war
 
-    /** One request for everything a member does. {@code id} makes a repeat harmless, like that of an action. */
+    /** One request for everything a member does. {@code id} makes a repeat harmless, like that of an action. {@code crowns}: as with a search, for what is missing for an alliance, a donation or a law. */
     public record AllianceRequest(String id, long target, String name, int emblem, String doors, int minRating,
-                              String unit, int count, String motto, String language) {}
+                              String unit, int count, String motto, String language, long crowns) {}
 
     public record AllianceRow(long id, String name, int emblem, String doors, int minRating, int level, int members,
                               int glory, int wins, int medals, String motto, String language) {}
@@ -192,21 +202,25 @@ public final class Api {
 
     public record LawGiver(String name, String law, int points, int times) {}
 
-    /** {@code state} is planning, battle, tally or over; {@code chest} is the War Chest that whoever asks has got for it, or empty. */
+    /**
+     * {@code state} is planning, battle, tally or over; {@code chest} is the War Chest that whoever asks has got for it, or empty. {@code win} and {@code loss} is what the glory of
+     * the asker's alliance will change by; nothing once the war is over.
+     */
     public record War(long id, String state, long until, int side, int place, int attacksLeft, List<WarSide> sides,
-                      List<WarAttack> attacks, String chest) {}
+                      List<WarAttack> attacks, String chest, int win, int loss) {}
 
     /** The same in a few numbers, for the sign in the town. {@code state} may be empty or searching as well. */
     public record WarSign(String state, long until, int attacksLeft, int stars, int theirs) {}
 
-    public record WarSide(String name, int emblem, int level, int stars, int percent, String result, int gloryChange, int xpGain,
-                          List<WarSpot> spots) {}
+    /** {@code percent}: the average of the bases that were attacked at all, {@code tenths} the same in tenths of a percent, {@code seconds} how long the best attacks on them took together. */
+    public record WarSide(String name, int emblem, int level, int stars, int percent, int tenths, String result, int gloryChange, int xpGain,
+                          List<WarSpot> spots, int seconds) {}
 
     /** {@code given} is the room that donated troops take; it is told of one's own side only. {@code strength} counts from 0: what the base is worth in the end. */
     public record WarSpot(int place, String name, int era, String nation, int stars, int percent, String by, int attacksLeft,
                           int starsWon, boolean busy, int given, int strength) {}
 
-    public record WarAttack(long battleId, int side, int place, int target, int stars, int percent, long at) {}
+    public record WarAttack(long battleId, int side, int place, int target, int stars, int percent, long at, int seconds) {}
 
     /** What scouts bring back: the War Base as it stands and the generals in its Castle by level. {@code spied} is null if no Spy has a report on it. */
     public record Scouted(String name, String nation, List<Content.PlacedDef> layout, Map<String, Integer> generals, Spied spied) {}

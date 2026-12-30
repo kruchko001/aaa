@@ -5,6 +5,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.function.ToIntFunction;
 import java.util.stream.IntStream;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /** Remembers one thing for each account, as long as there is room: whoever was needed longest ago goes first. In parts, so that few have to wait for each other. */
 final class Memory<T> {
@@ -53,6 +55,16 @@ final class Memory<T> {
 
     void put(long account, T what) {
         shelf(account).put(account, what);
+    }
+
+    /** Once the transaction that is running has been carried out. One that is taken back leaves nothing. */
+    void putAfterwards(long account, T what) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                put(account, what);
+            }
+        });
     }
 
     void forget(long account) {

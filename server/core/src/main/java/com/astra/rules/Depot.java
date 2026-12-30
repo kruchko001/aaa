@@ -1,6 +1,7 @@
 package com.astra.rules;
 
 import com.astra.content.Content;
+import com.astra.content.Content.BuildingLevel;
 import com.astra.content.Content.CurrencyDef;
 import com.astra.content.Content.DepotDef;
 import com.astra.content.Content.ItemDef;
@@ -32,6 +33,11 @@ public final class Depot {
 
     // ------------------------------------------------------------------ the Temple
 
+    /** Whether the town has learned what this blessing asks for. */
+    public boolean known(Village v, ItemDef d) {
+        return d.asks.isEmpty() || rules.growth.sum(v, d.asks, false) > 0;
+    }
+
     /** {@code target} is the blessing. It works at once, and has to be over before it can be asked for again. */
     String bless(Village v, Action a, long now) {
         ItemDef item = content.item(a.target);
@@ -41,8 +47,14 @@ public final class Depot {
         if (rules.best(v, TEMPLE) < item.temple) {
             return VillageRules.FACILITY_REQUIRED;
         }
+        if (!known(v, item)) {
+            return VillageRules.LESSON_REQUIRED;
+        }
         if (rules.goods.working(v, item) != null) {
             return VillageRules.ALREADY_DONE;
+        }
+        if (rules.shut(v, TEMPLE)) {
+            return VillageRules.BUSY;
         }
         String gate = rules.pay(v, item.price, 1);
         if (gate.equals(VillageRules.OK)) {
@@ -62,13 +74,25 @@ public final class Depot {
         return (int) Math.min(all, Integer.MAX_VALUE);
     }
 
-    /** What is given or found is kept beyond that; only trading needs room. */
+    /** For so many of each kind, even without a Storehouse: the Town Center keeps some. What is given or found is kept beyond that; what troops bring home is not, and trading needs room. */
     public int goodsRoom(Village v) {
-        int room = def.goodsRoom;
+        int room = 0;
         for (Village.Building b : v.buildings) {
             room += b.level > 0 ? content.building(b.type).at(b.level).goodsRoom : 0;
         }
         return (int) VillageRules.portion(room, 100 + rules.growth.sum(v, "room:goods", false)) + rules.growth.sum(v, "more:goods", false);
+    }
+
+    /** Whether as many goods as that find room in the town. Nobody knows before which ones will come. */
+    public boolean sells(Village v, TradeDef t) {
+        long common = 0;
+        long national = 0;
+        for (CurrencyDef c : content.currencies) {
+            long free = c.good ? Math.max(0, goodsRoom(v) - v.amount(c.id)) : 0;
+            common += def.common.contains(c.id) ? free : 0;
+            national += def.common.contains(c.id) ? 0 : free;
+        }
+        return common >= t.goods && national >= t.national;
     }
 
     /** {@code x} says which of the offers at the counter. */
@@ -80,7 +104,7 @@ public final class Depot {
             return VillageRules.FACILITY_REQUIRED;
         }
         TradeDef t = def.trades.get(a.x);
-        if (goodsHeld(v) + t.goods + t.national > goodsRoom(v)) {
+        if (!sells(v, t)) {
             return VillageRules.CAPACITY;
         }
         String gate = rules.pay(v, Haste.crowns(t.crowns), 1);
@@ -92,6 +116,11 @@ public final class Depot {
             rules.goods.give(v, goods, v.cargo);
         }
         return gate;
+    }
+
+    /** Which level counts for its shipments: that of the best of its kind, whichever one was asked. */
+    public BuildingLevel ships(Village v, Village.Building b) {
+        return content.building(b.type).at(rules.best(v, b.type));
     }
 
     /** What the shipments of this building bring: whatever it stores. */
@@ -118,14 +147,13 @@ public final class Depot {
         if (v.amount(what) >= rules.storage(v, what)) {
             return VillageRules.STORAGE_FULL;
         }
-        String gate = rules.pay(v, content.building(b.type).at(b.level).shipsFor, 1);
+        String gate = rules.pay(v, ships(v, b).shipsFor, 1);
         if (gate.equals(VillageRules.OK)) {
             int spread = def.shipSpread;
             // A device cannot know the chance: it counts on the least until the answer comes.
             int percent = 100 - spread + (v.luck == 0 ? 0 : rules.growth.roll(v, 2 * spread + 1));
-            long ships = VillageRules.portion(content.building(b.type).at(b.level).ships, percent);
-            rules.stock(v, what, ships);
-            v.count("got:" + what, ships);
+            long brings = VillageRules.portion(ships(v, b).ships, percent);
+            v.count("got:" + what, rules.grant(v, what, brings));
             v.count("shipped", 1);
         }
         return gate;
@@ -136,11 +164,13 @@ public final class Depot {
     /** The largest deposit of this resource. */
     public long vaultRoom(Village v, String resource) {
         int best = rules.best(v, VAULT);
-        if (best == 0) {
-            return 0;
-        }
+        return best == 0 ? 0 : vaultAt(v, resource, best);
+    }
+
+    /** The same if the Vault has that level. */
+    public long vaultAt(Village v, String resource, int level) {
         boolean oil = resource.equals("oil");
-        long room = oil ? content.building(VAULT).at(best).vaultOil : content.building(VAULT).at(best).vault;
+        long room = oil ? content.building(VAULT).at(level).vaultOil : content.building(VAULT).at(level).vault;
         return VillageRules.portion(room + rules.growth.sum(v, oil ? "more:vault:oil" : "more:vault", false), 100 + rules.growth.sum(v, oil ? "vault:oil" : "vault", false));
     }
 
@@ -167,7 +197,7 @@ public final class Depot {
         if (!rules.standing(v, VAULT)) {
             return VillageRules.FACILITY_REQUIRED;
         }
-        if (v.deposited > 0) {
+        if (v.deposited > 0 || rules.shut(v, VAULT)) {
             return VillageRules.BUSY;
         }
         long amount = Math.min(v.amount(a.target), VillageRules.portion(vaultRoom(v, a.target), a.count));
@@ -186,6 +216,9 @@ public final class Depot {
     String withdraw(Village v, long now) {
         if (v.deposited == 0) {
             return VillageRules.NOTHING_THERE;
+        }
+        if (rules.shut(v, VAULT)) {
+            return VillageRules.BUSY;
         }
         if (outAt(v) == 0) {
             v.deposited = vaultHolds(v, now);

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Astra.Rules;
 using UnityEngine;
 
 namespace Astra.Game
@@ -94,31 +95,29 @@ namespace Astra.Game
             return o;
         }
 
-        /// <summary>The number of the building a finger points at, 0 for none. Tall buildings cover the ground behind them, so the line of sight is followed from the top down.</summary>
-        public static int Under(CameraRig rig, Vector2 screen, IEnumerable<(int id, int x, int y, int size, float height)> all)
+        /// <summary>The number of the building a finger points at, 0 for none: the foremost one of which something is seen there. Between the pictures it is the one on whose ground the finger lies.</summary>
+        public static int Under(CameraRig rig, Vector2 screen, IEnumerable<(int id, int x, int y, int turn, Content.BuildingDef def, Body body)> all)
         {
-            List<(int id, int x, int y, int size, float height)> standing = new(all);
-            for (float h = 4.6f; h >= 0; h -= 0.2f)
+            Vector3 p = rig.Ground(screen);
+            int tx = Mathf.FloorToInt(p.x), ty = Mathf.FloorToInt(p.z), seen = 0, stands = 0, front = int.MinValue;
+            foreach ((int id, int x, int y, int turn, Content.BuildingDef def, Body body) in all)
             {
-                Vector3 p = rig.Ground(screen, h);
-                foreach ((int id, int x, int y, int size, float height) in standing)
-                {
-                    float inset = h > 0.2f ? size * 0.12f : 0;
-                    if (p.x >= x + inset && p.z >= y + inset && p.x < x + size - inset && p.z < y + size - inset && height >= h - 0.01f) return id;
-                }
+                if (tx >= x && ty >= y && tx < x + def.size && ty < y + def.size && def.Covers(turn, tx - x, ty - y)) stands = id;
+                int order = body.Front(rig.Beside(body.transform.position, screen));
+                if (order > front) (seen, front) = (id, order);
             }
-            return 0;
+            return seen != 0 ? seen : stands;
         }
 
-        /// <summary>The nearest free place around a spot, so that a new building never starts out in the wrong place.</summary>
-        public static (int x, int y) Nearest(int size, Vector3 near, Func<int, int, bool> free)
+        /// <summary>The nearest free place around a spot, so that a new building never starts out in the wrong place. If there is none, the spot itself, and found is false.</summary>
+        public static (int x, int y, bool found) Nearest(int size, Vector3 near, Func<int, int, bool> free)
         {
             int cx = Mathf.RoundToInt(near.x - size / 2f), cy = Mathf.RoundToInt(near.z - size / 2f);
             for (int r = 0; r < Size; r++)
                 for (int x = cx - r; x <= cx + r; x++)
                     for (int y = cy - r; y <= cy + r; y++)
-                        if ((Math.Abs(x - cx) == r || Math.Abs(y - cy) == r) && free(x, y)) return (x, y);
-            return (cx, cy);
+                        if ((Math.Abs(x - cx) == r || Math.Abs(y - cy) == r) && free(x, y)) return (x, y, true);
+            return (cx, cy, false);
         }
 
         public static float Noise(int a, int b)

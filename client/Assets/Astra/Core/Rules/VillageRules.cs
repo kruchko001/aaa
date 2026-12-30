@@ -13,7 +13,7 @@ namespace Astra.Rules
     public sealed class VillageRules {
         /// <summary>What only nations give. Percent of the price of a building that comes back when it stands.</summary>
         public const string BACK = "back:building";
-        /// <summary>The last minutes of every building are free: so many, if that is more than usual.</summary>
+        /// <summary>So many last minutes are free, if that is more than usual, for whatever has free ones: see Haste#freeMs.</summary>
         public const string FREE = "free:building";
         /// <summary>Percent more damage from a battle that was won until one is lost.</summary>
         public const string VICTORY = "victory";
@@ -24,6 +24,8 @@ namespace Astra.Rules
         public const string STAYS = "rally:stays";
         /// <summary>The Town Center shoots like a Tower of its age, with so many percent of the damage.</summary>
         public const string CANNON = "towncenter:cannon";
+        /// <summary>What walls can be paid in as well as in gold.</summary>
+        public const string FOOD = "food";
 
         public const string OK = "OK";
         public const string BAD_REQUEST = "BAD_REQUEST";
@@ -31,6 +33,8 @@ namespace Astra.Rules
         public const string LIMIT_REACHED = "LIMIT_REACHED";
         public const string NO_ROOM = "NO_ROOM";
         public const string NO_CITIZEN = "NO_CITIZEN";
+        /// <summary>In what an action lacked: so many citizens.</summary>
+        public const string CITIZENS = "citizens";
         public const string NOT_ENOUGH = "NOT_ENOUGH";
         public const string BUSY = "BUSY";
         public const string MAX_LEVEL = "MAX_LEVEL";
@@ -44,7 +48,7 @@ namespace Astra.Rules
         public const string NO_LEAGUE = "NO_LEAGUE";
         public const string TREATY_RUNS = "TREATY_RUNS";
         /// <summary>Nobody is trained in less than so many percent of the time.</summary>
-        private const int LEAST_TRAINING = 5;
+        internal const int LEAST_TRAINING = 5;
         public const string BLACKSMITH = "blacksmith";
         public const string LEVEL_REQUIRED = "LEVEL_REQUIRED";
         public const string LESSON_REQUIRED = "LESSON_REQUIRED";
@@ -57,7 +61,15 @@ namespace Astra.Rules
         public const string INCOMPLETE = "INCOMPLETE";
 
         private const long HOUR_MS = 3_600_000L;
-        private const int MAX_BATCHES = 12;
+        /// <summary>No device is so many numbers ahead of the server.</summary>
+        private const int FAR = 1000;
+        /// <summary>No step makes more things than this.</summary>
+        private const int MANY = 100;
+        /// <summary>A number that nothing ever has.</summary>
+        public const int NOBODY = int.MaxValue;
+        internal const int MAX_BATCHES = 12;
+        /// <summary>So often what one store has no room for is shared among the others.</summary>
+        private const int ROUNDS = 5;
         private const string BARRACKS = "barracks";
         private const long BOUNDLESS = 1_000_000_000_000L;
 
@@ -182,19 +194,31 @@ namespace Astra.Rules
             return (value * (1000 + tenths) + 500) / 1000;
         }
 
+        /// <summary>From how far away a building notices somebody for whom others come out of it, in thousandths of a tile from its middle. It is counted from the walls, so half of its size, rounded up, is added.
+        /// Whoever hears the alarm notices him from so many tenths of a percent farther away, up to whole tiles.</summary>
+        public static int Notices(BuildingDef def, int near, int alarm) {
+            int all = near + 1000 * ((def.size + 1) / 2);
+            return alarm == 0 ? all : (int)(More(all, alarm) + 999) / 1000 * 1000;
+        }
+
         /// <summary>Of the nation and of everything the town has grown into, in one plain sum.</summary>
         public long With(Village v, string kind, long value) {
             return Portion(value, 100 + Bonus(v.nation, kind) + growth.Sum(v, kind, false));
         }
 
-        /// <summary>The same where less is better: time, and what raiders find.</summary>
-        internal long Faster(Village v, string kind, long value) {
-            return Portion(value, Math.Max(100 - Growth.MOST_OFF, 100 + Bonus(v.nation, kind) - growth.Sum(v, kind, false)));
+        /// <summary>The same where less is better: time. off: so many percent less for this one; all of it is one sum, and the limit comes last.</summary>
+        internal long Faster(Village v, string kind, int off, long value) {
+            return Portion(value, Math.Max(100 - Growth.MOST_OFF, 100 + Bonus(v.nation, kind) - growth.Sum(v, kind, false) - off));
         }
 
-        /// <summary>What of so much raiders find: something can be learned about all resources, or about this one.</summary>
-        internal long Hidden(Village v, string resource, long value) {
-            return Portion(value, Math.Max(100 - Growth.MOST_OFF, 100 + Bonus(v.nation, "raided") - growth.Sum(v, "raided", false) - growth.Sum(v, "raided:" + resource, false)));
+        /// <summary>What of so much raiders find.</summary>
+        internal long Hidden(Village v, long value) {
+            return Portion(value, Math.Max(100 - Growth.MOST_OFF, 100 + Bonus(v.nation, "raided") - growth.Sum(v, "raided", false)));
+        }
+
+        /// <summary>More than this of a kind no raider takes from this town, and less where somebody watches over it.</summary>
+        internal long Limit(Village v, string resource) {
+            return Portion(content.rules.raid.MostOf(resource, Era(v)), Math.Max(100 - Growth.MOST_OFF, 100 - growth.Sum(v, "raided:" + resource, false)));
         }
 
         /// <summary>The words under which growth speaks of a building: its own, and those of the groups it belongs to.</summary>
@@ -203,17 +227,25 @@ namespace Astra.Rules
             words.Add(def.id);
             if (def.Is("wall")) {
                 words.Add("walls");
-            }
-            if (def.Is("trap")) {
-                words.Add("trap");
+            } else {
+                words.Add(def.Is("trap") ? "trap" : "built");
             }
             if (def.group > 0) {
                 words.Add("wonder");
+                words.Add("wonder" + def.group); // those of its age
             }
-            if (def.Is("defence")) {
-                words.Add(def.At(1).guard == "" ? "shooting" : "guards");
+            if (def.Is("defence") && def.At(1).guard != "") {
+                words.Add("guards");
+            }
+            if (Shoots(def)) {
+                words.Add("shooting");
             }
             return words;
+        }
+
+        /// <summary>Whether it has a gun. The Town Center and the Parliament count as well, though a nation or a law has to give them theirs.</summary>
+        internal static bool Shoots(BuildingDef def) {
+            return !def.Is("trap") && def.At(def.levels.Count).damage > 0;
         }
 
         /// <summary>What the town has grown into for this building: "price:tower" and "price:shooting" together.</summary>
@@ -221,48 +253,35 @@ namespace Astra.Rules
             return growth.Total(v, verb, WordsFor(def), false) / 10;
         }
 
-        /// <summary>Whatever the change does to the income: what waits in the producers and in the Manufactory, and what travelers have left, stays as much as it was.</summary>
+        /// <summary>Whatever the change does to the income: what waits in the Manufactory and what travelers have left stays as much as it was, and what is ripe stays ripe.
+        /// Not so what waits in Farms and the like: whatever helps when it is fetched counts for all the time since the last visit, and what has ended by then for none of it.</summary>
         public void Keeping(Village v, long now, Action change) {
             land.Book(v, now);
-            List<Village.Building> producers = new();
-            List<long> ready = new();
-            foreach (Village.Building b in v.buildings) {
-                long waits = Waiting(v, b, now);
-                if (waits > 0) {
-                    producers.Add(b);
-                    ready.Add(waits);
-                }
-            }
             List<long> made = manufactory.Progress(v, now);
+            List<Village.Building> ripe = land.Ripe(v, now);
             change();
-            for (int i = 0; i < producers.Count; i++) {
-                Leave(v, producers[i], ready[i], now);
-            }
+            land.Stay(v, ripe, now);
             manufactory.Resume(v, made, now);
         }
 
-        /// <summary>Fragments come at their own pace, whatever helps food, gold and oil along.</summary>
-        private long Output(Village v, BuildingLevel lv, string kind, long value) {
+        /// <summary>What this town makes of a producer, in percent. Fragments come at their own pace, whatever helps food, gold and oil along.</summary>
+        private int Output(Village v, BuildingLevel lv, string kind, Village.Building b) {
             int common = content.Common(lv.produces) ? Bonus(v.nation, "gathering") + growth.Sum(v, "gathering", false) : 0;
-            return Portion(value, 100 + common + growth.Sum(v, kind + lv.produces, false));
+            return 100 + common + growth.Sum(v, kind + lv.produces, false) + growth.Around(v, kind + lv.produces, b) + land.Placed(v, b);
         }
 
         public long Rate(Village v, BuildingLevel lv) {
-            return Output(v, lv, "rate:", lv.ratePerHour);
+            return Rate(v, lv, null);
         }
 
+        /// <summary>The same for one that has its place: some wonders help what stands close to them, and some stores and roads do. What is less than a whole piece in an hour is cut off.</summary>
+        public long Rate(Village v, BuildingLevel lv, Village.Building b) {
+            return lv.ratePerHour * Output(v, lv, "rate:", b) / 100;
+        }
+
+        /// <summary>Whoever makes more does not keep more.</summary>
         public long Holds(Village v, BuildingDef def, int level) {
-            BuildingLevel lv = def.At(level);
-            return Output(v, lv, "holds:", Portion(lv.holds, 100 + growth.Sum(v, "holds:" + def.id, false)));
-        }
-
-        /// <summary>How many buildings of this kind are finished.</summary>
-        private static int HowMany(Village v, string type) {
-            int count = 0;
-            foreach (Village.Building b in v.buildings) {
-                count += b.type == type && b.level > 0 ? 1 : 0;
-            }
-            return count;
+            return Portion(def.At(level).holds, 100 + growth.Sum(v, "holds:" + def.id, false));
         }
 
         /// <summary>How long it takes without anybody's help. The first of some buildings are quicker than the others.</summary>
@@ -280,35 +299,47 @@ namespace Astra.Rules
         public long BuildMs(Village v, BuildingDef def, int level) {
             long ms = Math.Max(0, Seconds(v, def, level) - (def.Is("trap") ? growth.Sum(v, "off:time:trap", false) : 0)) * 1000L;
             int each = growth.Sum(v, "perhouse:time", false);
-            int off = Grown(v, "time:", def) + (each == 0 ? 0 : each * HowMany(v, "house"));
-            return Faster(v, "building", Portion(ms, 100 - Math.Min(Growth.MOST_OFF, off)));
+            int off = Grown(v, "time:", def);
+            foreach (Village.Building b in v.buildings) {
+                off += b.type == "house" && b.level > 0 ? each + growth.Around(v, "perhouse:time", b) : 0;
+            }
+            return Faster(v, "building", off, ms);
         }
 
         /// <summary>At the Blacksmith. off: so many percent less for this one.</summary>
         private long StudyTime(Village v, long seconds, int off) {
-            return Faster(v, "study", Portion(seconds * 1000L, 100 - Math.Min(Growth.MOST_OFF, growth.Sum(v, "blacksmith:time", false) + off)));
+            return Faster(v, "study", growth.Sum(v, "blacksmith:time", false) + off, seconds * 1000L);
         }
 
         public long StudyMs(Village v, UnitDef u, int level) {
-            return StudyTime(v, u.At(level).researchSeconds, growth.Sum(v, "study:time:" + u.id, false));
+            return StudyTime(v, u.At(level).researchSeconds, growth.Sum(v, "study:time:troops", false) + growth.Sum(v, "study:time:" + u.id, false));
         }
 
+        /// <summary>What makes training shorter is for troops. War tactics have only what is said of the Academy itself.</summary>
         public long TrainMs(Village v, string item) {
             UnitDef u = content.Unit(item);
             long ms = (u != null ? u.TrainSecondsAt(v.UnitLevel(item)) : content.Tactic(item).trainSeconds) * 1000L;
             if (ms == 0) {
                 return 0;
             }
-            int off = growth.Sum(v, "training", false) + (u == null ? 0 : growth.Sum(v, "training:" + u.facility, false)) - Bonus(v.nation, "training");
+            int off = u == null ? growth.Sum(v, "training:" + content.Tactic(item).facility, false)
+                    : growth.Sum(v, "training", false) + growth.Sum(v, "training:" + u.facility, false) - Bonus(v.nation, "training");
             return Portion(ms, Math.Max(LEAST_TRAINING, 100 - off));
         }
 
-        /// <summary>Crowns, supplies and goods need no store. Sapphires have a limit.</summary>
+        /// <summary>Crowns and supplies need no store. Sapphires have a limit, trade goods have one for each kind, and Rubies are kept in the Alliance Gate: before one stands, as many as in its first level.</summary>
         public long Storage(Village v, string resource) {
             if (resource == Growth.SAPPHIRES) {
                 return content.daily.strikes.sapphireMost;
             }
-            if (content.Currency(resource) != null || resource == Museum.FRAGMENTS) { // only what waits in the Museum itself has an end
+            if (resource == Goods.RUBIES) {
+                return content.Building(Museum.ALLIES).At(Math.Max(1, Best(v, Museum.ALLIES))).stores.Get(resource);
+            }
+            Content.CurrencyDef other = content.Currency(resource);
+            if (other != null && other.good) {
+                return depot.GoodsRoom(v);
+            }
+            if (other != null || resource == Museum.FRAGMENTS) { // only what waits in the Museum itself has an end
                 return BOUNDLESS;
             }
             long total = 0;
@@ -317,13 +348,61 @@ namespace Astra.Rules
                     total += LevelOf(b).stores.Or(resource, 0);
                 }
             }
-            return Stocked(v, resource, total);
+            long more = content.Common(resource) && resource != OIL ? growth.Sum(v, "more:stores", false) : 0; // once for the town, not in each of its stores
+            return Stocked(v, resource, total) + more;
         }
 
         /// <summary>What stores of this size keep in this town.</summary>
         public long Stocked(Village v, string resource, long size) {
-            long more = content.Common(resource) && resource != OIL ? growth.Sum(v, "more:stores", false) : 0;
-            return Portion(size, 100 + Bonus(v.nation, "stores") + growth.Sum(v, "stores", false) + growth.Sum(v, "stores:" + resource, false)) + more;
+            return Portion(size, 100 + Bonus(v.nation, "stores") + growth.Sum(v, "stores", false) + growth.Sum(v, "stores:" + resource, false));
+        }
+
+        /// <summary>What lies in each building of this town, in their order.</summary>
+        public long[] Lying(Village v, string resource) {
+            long[] rooms = new long[v.buildings.Count];
+            for (int i = 0; i < rooms.Length; i++) {
+                Village.Building b = v.buildings[i];
+                rooms[i] = Stands(b) ? Stocked(v, resource, LevelOf(b).stores.Or(resource, 0)) : 0;
+            }
+            return Spread(v.Amount(resource), rooms);
+        }
+
+        /// <summary>Puts an amount into stores with so much room: every one gets the same share, and what it has no room for is shared among the others; what cannot be divided goes to
+        /// the smallest that has room. If all of them together have no room for it, it goes by their size.</summary>
+        public static long[] Spread(long amount, long[] rooms) {
+            long all = 0;
+            for (int i = 0; i < rooms.Length; i++) {
+                all += rooms[i];
+            }
+            long[] lies = new long[rooms.Length];
+            long left = amount;
+            for (int i = 0; i < rooms.Length && amount >= all && all > 0; i++) {
+                lies[i] = amount * rooms[i] / all;
+                left -= lies[i];
+            }
+            for (int round = 0; round < ROUNDS && left > 0 && amount < all; round++) {
+                int open = 0;
+                for (int i = 0; i < rooms.Length; i++) {
+                    open += lies[i] < rooms[i] ? 1 : 0;
+                }
+                long share = left / open;
+                for (int i = 0; i < rooms.Length; i++) {
+                    long more = Math.Min(share, rooms[i] - lies[i]);
+                    lies[i] += more;
+                    left -= more;
+                }
+            }
+            while (left > 0 && all > 0) { // the rest goes to the smallest
+                int least = -1;
+                for (int i = 0; i < rooms.Length; i++) {
+                    bool room = amount < all ? lies[i] < rooms[i] : rooms[i] > 0;
+                    least = room && (least < 0 || rooms[i] < rooms[least]) ? i : least;
+                }
+                long rest = amount < all ? Math.Min(left, rooms[least] - lies[least]) : left;
+                lies[least] += rest;
+                left -= rest;
+            }
+            return lies;
         }
 
         /// <summary>How many citizens the work on this level takes: one at least.</summary>
@@ -363,6 +442,16 @@ namespace Astra.Rules
             return busy;
         }
 
+        /// <summary>Whether so many citizens are free. If they are not, it is noted how many are missing, as it is for a price.</summary>
+        internal bool Hands(Village v, int crew) {
+            long lack = crew == 0 ? 0 : BusyCitizens(v) + crew - Citizens(v);
+            if (lack > 0) {
+                v.lacking = new();
+                v.lacking[CITIZENS] = lack;
+            }
+            return lack <= 0;
+        }
+
         /// <summary>The troops of the Factory live in the Barracks with all others; planes, tactics and hired armies have room of their own.</summary>
         public static string Quarters(string facility) {
             return facility == "factory" ? BARRACKS : facility;
@@ -386,20 +475,25 @@ namespace Astra.Rules
         /// <summary>How much room halls of this size have in this town.</summary>
         public int Manned(Village v, string facility, int size) {
             if (Quarters(facility) == BARRACKS) {
-                return (int)With(v, "capacity", size + growth.Sum(v, "room:barracks", false)) + growth.Sum(v, "over:barracks", false);
+                return Places(v, "capacity", size + growth.Sum(v, "room:barracks", false)) + growth.Sum(v, "over:barracks", false);
             }
-            return (int)With(v, facility == "waracademy" ? facility : "capacity:" + facility, size) + growth.Sum(v, "room:" + facility, false);
+            return Places(v, facility == "waracademy" ? facility : "capacity:" + facility, size) + growth.Sum(v, "room:" + facility, false);
         }
 
-        /// <summary>So much can wait in the queue of these halls. Where the research names no queue of its own, as many as the hall has room for.</summary>
+        /// <summary>So many places with everything that adds to them in percent. A place that is not there as a whole is none.</summary>
+        public int Places(Village v, string kind, int size) {
+            return size * (100 + Bonus(v.nation, kind) + growth.Sum(v, kind, false)) / 100;
+        }
+
+        /// <summary>So much can wait in the queue of these halls. Where the research names no queue of its own, as many as there is room for.</summary>
         public int QueueRoom(Village v, string facility) {
             int total = 0;
             foreach (Village.Building b in v.buildings) {
                 if (Stands(b) && LevelOf(b).facility == facility) {
-                    total += LevelOf(b).queue > 0 ? LevelOf(b).queue : LevelOf(b).capacity;
+                    total += LevelOf(b).queue;
                 }
             }
-            return total;
+            return total == 0 ? Capacity(v, facility) : total;
         }
 
         /// <summary>What waits in the queue of these halls, counted like the room it will need.</summary>
@@ -412,6 +506,26 @@ namespace Astra.Rules
                 }
             }
             return waiting;
+        }
+
+        /// <summary>Whether a house has to finish something before it can be raised. Everywhere but in these two, what has been begun goes on beside it.</summary>
+        public bool Occupied(Village v, BuildingDef def, long now) {
+            return def.id == BLACKSMITH && Studying(v, now) || def.id == Voyages.DOCK && voyages.Busy(v);
+        }
+
+        /// <summary>Whether a hall trains nobody because it is being raised. Barracks, Factory and Airstrip go on all the same.</summary>
+        public bool Resting(Village v, string facility) {
+            return Quarters(facility) != BARRACKS && facility != "airstrip" && Shut(v, facility);
+        }
+
+        /// <summary>Whether a house is shut because it is being raised: nothing can be begun in it, but what has been begun comes to its end. Not all houses shut, so only some rules ask.</summary>
+        public bool Shut(Village v, string house) {
+            foreach (Village.Building b in v.buildings) {
+                if (b.type == house && b.level > 0 && b.job != null) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>Highest level of any standing building that runs this facility; 0 if there is none.</summary>
@@ -442,9 +556,25 @@ namespace Astra.Rules
             return house != null && house.At(house.levels.Count).teaches.ContainsKey(u.id) ? u.facility : BLACKSMITH;
         }
 
-        /// <summary>Whether the town can have these troops: its age has them, and the building that teaches them has come so far.</summary>
-        public bool Knows(Village v, UnitDef u) {
+        /// <summary>Whether the age of the town has these troops, and the building that teaches them has come so far.</summary>
+        public bool Allows(Village v, UnitDef u) {
             return u.era <= Era(v) && u.At(1).researchLevel <= ResearchLevel(v, TeacherOf(u));
+        }
+
+        /// <summary>Whether the town can have these troops now: the Blacksmith has to study them as well, not only to have the level for it.</summary>
+        public bool Knows(Village v, UnitDef u) {
+            return Allows(v, u) && TroopLevel(v, u) > 0;
+        }
+
+        /// <summary>How far the town has brought these troops: 0 if their first level is studied like every other one, and has not been yet.</summary>
+        public int TroopLevel(Village v, UnitDef u) {
+            return u.At(1).researchSeconds > 0 ? v.unitLevels.Or(u.id, 0) : v.UnitLevel(u.id);
+        }
+
+        /// <summary>The level that the next upgrade at the Blacksmith brings to these troops or to a coalition.</summary>
+        public int NextLevel(Village v, string what) {
+            UnitDef u = content.Unit(what);
+            return (u == null ? v.UnitLevel(what) : TroopLevel(v, u)) + 1;
         }
 
         /// <summary>What a town has gained by building, by research and by new land. Battles bring none, nor do walls, trees and mines.</summary>
@@ -464,7 +594,7 @@ namespace Astra.Rules
                 total += best;
             }
             foreach (KeyValuePair<string, int> e in v.unitLevels) {
-                for (int n = 2; n <= e.Value; n++) {
+                for (int n = 1; n <= e.Value; n++) {
                     total += StudyXp(e.Key, n);
                 }
             }
@@ -474,7 +604,8 @@ namespace Astra.Rules
             return total;
         }
 
-        private static string Age(int group) {
+        /// <summary>Under this name the best XP of a wonder of that age is kept.</summary>
+        public static string Age(int group) {
             return "g" + group;
         }
 
@@ -501,6 +632,14 @@ namespace Astra.Rules
                 total += def.At(n).xp;
             }
             return total;
+        }
+
+        /// <summary>What the next level of this one brings. A wonder brings only what goes beyond the best one of its age that has been there before.</summary>
+        public int NextXp(Village v, Village.Building b) {
+            BuildingDef def = content.Building(b.type);
+            int has = BuildingXp(b);
+            int had = def.group == 0 ? 0 : v.bestXp.Or(Age(def.group), 0);
+            return Math.Max(0, has + def.At(b.level + 1).xp - had) - Math.Max(0, has - had);
         }
 
         /// <summary>For troops and for a coalition.</summary>
@@ -552,11 +691,17 @@ namespace Astra.Rules
             long total = 0;
             foreach (Village.Building b in v.buildings) {
                 if (Stands(b)) {
-                    total += what == OIL ? LevelOf(b).warOil : what == Goods.RUBIES ? LevelOf(b).warRubies : LevelOf(b).warLoot;
+                    total += WarLootRoom(v, what, LevelOf(b));
                 }
             }
+            return total;
+        }
+
+        /// <summary>The same for one of this level.</summary>
+        public long WarLootRoom(Village v, string what, BuildingLevel lv) {
+            long size = what == OIL ? lv.warOil : what == Goods.RUBIES ? lv.warRubies : lv.warLoot;
             int perk = what == Goods.RUBIES ? content.alliances.Perk(v.allianceLevel, "rubies") : 0; // who may win more has room for more
-            return Portion(total, 100 + growth.Sum(v, "warRoom", false) + growth.Sum(v, "warRoom:" + what, false) + perk);
+            return Portion(size, 100 + growth.Sum(v, "warRoom:" + what, false) + perk);
         }
 
         // ------------------------------------------------------------------ land
@@ -586,7 +731,7 @@ namespace Astra.Rules
 
         public long LandMs(Village v) {
             long ms = content.rules.landSeconds[LandAdded(v) + v.clearings.Count] * 1000L;
-            return Faster(v, "building", Portion(ms, 100 - Math.Min(Growth.MOST_OFF, growth.Sum(v, "time:land", false))));
+            return Faster(v, "building", growth.Sum(v, "time:land", false), ms);
         }
 
         /// <summary>Free land that touches what is owned already.</summary>
@@ -611,7 +756,7 @@ namespace Astra.Rules
             if (price == null) {
                 return LandAdded(v) + v.clearings.Count >= content.rules.landCost.Count ? LIMIT_REACHED : ERA_REQUIRED;
             }
-            if (BusyCitizens(v) + land.Clearers(v) > Citizens(v)) {
+            if (!Hands(v, land.Clearers(v))) {
                 return NO_CITIZEN;
             }
             string gate = Pay(v, price, 1);
@@ -701,12 +846,12 @@ namespace Astra.Rules
                 return 0;
             }
             BuildingLevel lv = LevelOf(b);
-            return Math.Min(Holds(v, content.Building(b.type), b.level), Math.Max(0, now - b.since) * Rate(v, lv) / HOUR_MS);
+            return Math.Min(Holds(v, content.Building(b.type), b.level), Math.Max(0, now - b.since) * Rate(v, lv, b) / HOUR_MS);
         }
 
         /// <summary>Sets a producer's start time so that this much waits in it now.</summary>
         internal void Leave(Village v, Village.Building b, long amount, long now) {
-            long rate = Rate(v, LevelOf(b));
+            long rate = Rate(v, LevelOf(b), b);
             b.since = amount == 0 ? now : now - (amount * HOUR_MS + rate - 1) / rate;
         }
 
@@ -738,26 +883,48 @@ namespace Astra.Rules
             return CheaperBuilding(v, def, def.At(level).cost);
         }
 
+        /// <summary>The same level paid in food instead of gold. Null if nobody takes that for it.</summary>
+        public Bag OtherPrice(Village v, BuildingDef def, int level) {
+            Bag other = def.At(level).otherCost;
+            return other.Count == 0 ? null : CheaperBuilding(v, def, other);
+        }
+
         /// <summary>What this town pays for a building with such a price: what is taken off as a whole goes first, then the percentages.</summary>
         internal Bag CheaperBuilding(Village v, BuildingDef def, Bag whole) {
-            Bag listed = def.Is("wall") || def.Is(Land.YARD) || def.group > 0 ? whole : Less(v, whole, def.category);
+            if (def.Is(Land.YARD) && !def.Is(Land.ROAD)) { // nothing makes trees and mines cheaper
+                return whole;
+            }
+            Bag listed = def.Is("wall") || def.Is(Land.ROAD) || def.group > 0 ? whole : Less(v, whole, def.category);
             int off = growth.Sum(v, "cost:building", false);
             off += Grown(v, "price:", def);
             Bag less = new();
             foreach (KeyValuePair<string, long> e in listed) {
                 less[e.Key] = Portion(e.Value, 100 - Math.Min(Growth.MOST_OFF, off + growth.Sum(v, "building:" + e.Key, false)));
             }
-            return less;
+            return Made(v, whole, less, "building:materials");
+        }
+
+        /// <summary>In such a price, what the Manufactory makes: only this kind of growth makes do with fewer materials, and nothing with fewer components.</summary>
+        internal Bag Made(Village v, Bag whole, Bag less, string kind) {
+            Bag price = new Bag().With(less);
+            foreach (KeyValuePair<string, long> e in whole) {
+                if (!content.Common(e.Key)) {
+                    price[e.Key] = Portion(e.Value, content.Material(e.Key) == null ? 100 : 100 - growth.Sum(v, kind, false));
+                }
+            }
+            return price;
         }
 
         /// <summary>What the next level of a unit costs at the Blacksmith.</summary>
         public Bag StudyPrice(Village v, UnitDef u, int level) {
-            return Cheaper(Less(v, u.At(level).researchCost, u.facility), growth.Sum(v, "blacksmith:cost", false) + growth.Sum(v, "study:" + u.facility, false) + growth.Sum(v, "study:" + u.id, false));
+            Bag whole = u.At(level).researchCost;
+            int off = growth.Sum(v, "blacksmith:cost", false) + growth.Sum(v, "study:troops", false) + growth.Sum(v, "study:" + u.facility, false) + growth.Sum(v, "study:" + u.id, false);
+            return Made(v, whole, Cheaper(Less(v, whole, u.facility), off), "study:materials");
         }
 
         /// <summary>The Blacksmith also makes coalitions stronger.</summary>
         public Bag CoalitionStudyPrice(Village v, CoalitionDef c, int level) {
-            return Cheaper(Less(v, c.levels[level - 1].cost, Goods.EMBASSY), growth.Sum(v, "blacksmith:cost", false));
+            return Cheaper(Less(v, c.levels[level - 1].cost, Goods.EMBASSY), growth.Sum(v, "blacksmith:cost", false) + growth.Sum(v, "study:embassy", false));
         }
 
         public long CoalitionStudyMs(Village v, CoalitionDef c, int level) {
@@ -776,14 +943,14 @@ namespace Astra.Rules
             return Cheaper(prices[(int)Math.Min(v.stats.Or("nationChanges", 0), prices.Count - 1)], growth.Sum(v, "cost:nation", false));
         }
 
-        /// <summary>Null when the item is unknown or not yet available.</summary>
+        /// <summary>Null when the item is unknown or not yet available, or not any more.</summary>
         public Bag TrainPrice(Village v, string item) {
             UnitDef u = content.Unit(item);
             if (u != null) {
                 return Cheaper(u.At(v.UnitLevel(item)).cost, growth.Sum(v, "cost:training", false) + growth.Sum(v, "cost:training:" + u.facility, false));
             }
             TacticDef i = content.Tactic(item);
-            int level = i == null || i.costs.Count == 0 || FacilityLevel(v, i.facility) == 0 ? 0 : command.TacticLevel(v, i);
+            int level = i == null || i.costs.Count == 0 || FacilityLevel(v, i.facility) == 0 || Outgrown(v, item) ? 0 : command.TacticLevel(v, i);
             return level == 0 ? null : Cheaper(i.costs[Math.Min(level, i.costs.Count) - 1], i.facility == "waracademy" ? growth.Sum(v, "cost:tactics", false) : 0);
         }
 
@@ -933,14 +1100,25 @@ namespace Astra.Rules
             }
         }
 
-        /// <summary>The chest of the Drone Factory is ready as soon as that stands, and no work on it makes anybody wait longer.</summary>
+        /// <summary>The first chest of the Drone Factory is ready as soon as somebody has learned where to get it, and no work on the factory makes anybody wait longer.</summary>
         private bool Weekly(Village.Building b) {
             return content.Building(b.type).daily.ContainsKey(Wonders.DIRECTIVE);
+        }
+
+        /// <summary>Whatever became of the work: what had found no room when it began waits again. Whatever helps the works is added to all that waits, and so it is not in this number yet.</summary>
+        private void Reopen(Village v, Village.Building b, long at) {
+            long rest = b.job.rest;
+            b.job = null;
+            if (rest > 0) {
+                long usual = LevelOf(b).ratePerHour;
+                b.since = at - (rest * HOUR_MS + usual - 1) / usual;
+            }
         }
 
         private void FinishJob(Village v, Village.Building b) {
             long at = b.job.endsAt;
             int before = Era(v);
+            List<Village.Building> ripe = land.Ripe(v, at);
             if (b.type == Voyages.DOCK) {
                 voyages.Settle(v, at); // what ran out before the new level came is drawn for the old one, whether or not somebody looked
             }
@@ -949,9 +1127,10 @@ namespace Astra.Rules
             } else {
                 b.level++;
             }
+            land.Stay(v, ripe, at); // from the next age on they rest longer
             GiveBack(v, b.job.paid);
-            b.since = !Weekly(b) ? at : b.level == 1 ? 0 : b.since;
-            b.job = null;
+            b.since = !Weekly(b) ? at : b.level == 1 ? Wonders.NO_CHEST : b.since;
+            Reopen(v, b, at);
             b.sprung = false;
             if (b.level == 1) {
                 b.level = b.type == Land.ROAD ? v.paved : 1; // a new piece is as good as all the others
@@ -969,19 +1148,25 @@ namespace Astra.Rules
             if (before < raid.era && Era(v) >= raid.era) { // from now on somebody could attack: not at once
                 v.truceMs += raid.newcomerHours * HOUR_MS;
             }
+            if (b.type == Growth.CASTLE) {
+                growth.Welcome(v);
+            }
+            foreach (string item in new List<string>(v.lost.Keys)) { // a camp that has outgrown its mercenaries hires none of them any more
+                haste.Replaced(v, item, 0);
+            }
             string key = "level:" + b.type;
             v.stats[key] = Math.Max(b.level, v.stats.Or(key, 0));
+            for (int age = before + 1; age <= Era(v); age++) {
+                Stock(v, Goods.CROWNS, content.rules.eraCrowns[age - 1]);
+            }
             emissary.Greet(v, before, at);
         }
 
-        /// <summary>Some nations get back a part of what a building has cost when it stands.</summary>
+        /// <summary>Some nations get back a part of what a building has cost when it stands, as far as there is room for it.</summary>
         private void GiveBack(Village v, Bag paid) {
             int back = Bonus(v.nation, BACK);
             foreach (Content.NamedDef r in content.resources) {
-                long part = paid.Or(r.id, 0) * back / 100;
-                if (part > 0) {
-                    v.resources[r.id] = v.Amount(r.id) + part;
-                }
+                Grant(v, r.id, paid.Or(r.id, 0) * back / 100);
             }
         }
 
@@ -990,10 +1175,24 @@ namespace Astra.Rules
         /// <summary>Settles, then applies the action. Anything but OK leaves the settled state untouched.</summary>
         public string Apply(Village v, PlayerAction a, long now) {
             Settle(v, now);
+            int building = a.building; // as the device has said it, and so it stays
+            int x = a.x;
+            int y = a.y;
+            if (Names(a)) {
+                a.building = Real(v, building);
+            }
+            if (NamesThree(a)) {
+                a.x = Real(v, x);
+                a.y = Real(v, y);
+            }
+            bool gone = building < 0 && a.building == NOBODY || x < 0 && a.x == NOBODY || y < 0 && a.y == NOBODY;
+            int free = v.nextId;
+            List<Village.Thing> behind = MakeWay(v, a.made);
+            int first = v.nextId;
             v.lacking = null;
-            string code = Act(v, a, now);
+            string code = gone ? NOTHING_THERE : Act(v, a, now);
             Bag lacks = v.lacking;
-            if (a.crowns && code == NOT_ENOUGH && haste.TopUp(v, lacks)) {
+            if (a.crowns && code == NOT_ENOUGH && haste.TopUp(v, lacks, a.agreed, a.type == "train")) {
                 code = Act(v, a, now);
                 if (code != OK) {
                     haste.GiveBack(v, lacks);
@@ -1001,18 +1200,91 @@ namespace Astra.Rules
             }
             v.lacking = null;
             if (code == OK) {
+                emissary.Settle(v, now); // somebody may have been waiting for just that
+            }
+            if (behind != null) {
+                v.nextId = Math.Max(v.nextId, a.made + 1 + Math.Min(MANY, a.more)); // if it has been refused, its numbers stay empty
+                foreach (Village.Thing t in behind) {
+                    t.id = v.nextId++;
+                }
+                v.nextId = Math.Max(v.nextId, free);
+            }
+            if (code == OK) {
                 daily.Settle(v, now);
+                v.herd = 0; // somebody looks after the animals again
                 land.Wake(v, now); // it may have made room for something new
             }
+            a.building = building;
+            a.x = x;
+            a.y = y;
+            Number(v, a, code == OK ? first : 0);
             return code;
         }
 
-        /// <summary>What an action lacked that has just been refused for it: it is tried once more, and changes nothing.</summary>
+        /// <summary>Does building say which thing is meant? With some steps it says something else, and below zero it is wrong there.</summary>
+        public static bool Names(PlayerAction a) {
+            return a.type != null && a.target != null && a.type != "detach" && a.type != "appoint" && a.target != Haste.CLEARING && a.target != Haste.VOYAGE;
+        }
+
+        /// <summary>Do x and y say it as well?</summary>
+        public static bool NamesThree(PlayerAction a) {
+            return a.type != null && (a.type == "work" || a.type == "fuse");
+        }
+
+        /// <summary>What a step names below zero has been made on the device in a step before it. Here it may have got another number, or none.</summary>
+        private static int Real(Village v, int said) {
+            return said >= 0 ? said : v.numbered == null ? -said : v.numbered.Or(-said, -said);
+        }
+
+        /// <summary>Remembers for the steps that follow which numbers the things have got that this one has made: first and those after it, or none (0).</summary>
+        public void Number(Village v, PlayerAction a, int first) {
+            for (int i = 0; v.numbered != null && a.made > 0 && i <= Math.Min(MANY, a.more); i++) {
+                v.numbered[a.made + i] = first == 0 ? NOBODY : first + i;
+            }
+        }
+
+        /// <summary>A device numbers what the player makes long before the server hears of it, and an animal may come to the town on the way. The number of the device counts, and what has
+        /// come by itself since then moves on to a later one, just as the device has numbered it. Null if the device has said nothing, or if the number belongs to anything else.</summary>
+        private List<Village.Thing> MakeWay(Village v, int made) {
+            if (made <= 0 || made - v.nextId > FAR) {
+                return null;
+            }
+            foreach (Village.Building b in v.buildings) {
+                if (b.id >= made) {
+                    return null;
+                }
+            }
+            foreach (Village.Find f in v.finds) {
+                if (f.id >= made) {
+                    return null;
+                }
+            }
+            foreach (Village.Piece p in v.pieces) {
+                if (p.id >= made) {
+                    return null;
+                }
+            }
+            foreach (Village.Assembly o in v.assemblies) {
+                if (o.id >= made) {
+                    return null;
+                }
+            }
+            List<Village.Thing> behind = new();
+            foreach (Village.Thing t in v.things) {
+                if (t.id >= made) {
+                    behind.Add(t);
+                }
+            }
+            v.nextId = made;
+            return behind;
+        }
+
+        /// <summary>What an action lacked that has just been refused for it, goods or citizens: it is tried once more, and changes nothing.</summary>
         public Bag Lacks(Village v, PlayerAction a, long now) {
             string code = Act(v, a, now);
             Bag lacks = v.lacking;
             v.lacking = null;
-            return code == NOT_ENOUGH ? lacks : null;
+            return code == NOT_ENOUGH || code == NO_CITIZEN ? lacks : null;
         }
 
         private string Act(Village v, PlayerAction a, long now) {
@@ -1039,7 +1311,7 @@ namespace Astra.Rules
                 case "study":
                     return Study(v, a, now);
                 case "cancelStudy":
-                    return CancelStudy(v, now);
+                    return CancelStudy(v, a, now);
                 case "claimStudy":
                     return ClaimStudy(v, now);
                 case "claim":
@@ -1065,7 +1337,7 @@ namespace Astra.Rules
                 case "lead":
                     return growth.Lead(v, a);
                 case "craft":
-                    return museum.Craft(v, a);
+                    return museum.Craft(v, a, now);
                 case "display":
                     return museum.Display(v, a, now);
                 case "pick":
@@ -1138,6 +1410,8 @@ namespace Astra.Rules
                     return daily.VictoryChest(v, now);
                 case "guests":
                     return Guests(v, a);
+                case "station":
+                    return Station(v, a);
                 case "boat":
                     return daily.Boat(v, a, now);
                 case "use":
@@ -1164,6 +1438,8 @@ namespace Astra.Rules
                     return command.Direct(v, a);
                 case "work":
                     return land.Work(v, a, now);
+                case "cancelWork":
+                    return land.CancelWork(v, a);
                 case "toll":
                     return land.Collect(v, now);
                 case "bless":
@@ -1183,7 +1459,7 @@ namespace Astra.Rules
                 case "desk":
                     return haste.Desk(v, a);
                 case "treaty":
-                    return haste.Treaty(v, a, now);
+                    return a.building == 0 ? haste.Treaty(v, a, now) : wonders.Treaty(v, v.At(a.building), now);
                 case "retrain":
                     return haste.Retrain(v, now);
                 default:
@@ -1231,7 +1507,7 @@ namespace Astra.Rules
                 return gate;
             }
             land.Book(v, now);
-            StartJob(v, Erect(v, def, a, now), def, 1, price, now);
+            StartJob(v, Erect(v, def, a, now), def, 1, price, 0, now);
             land.MakeRoom(v);
             emissary.Notice(v, now);
             return OK;
@@ -1251,18 +1527,16 @@ namespace Astra.Rules
         }
 
         private string PayForJob(Village v, BuildingDef def, int level, Bag price) {
-            if (Seconds(v, def, level) > 0 && BusyCitizens(v) + Workers(v, def, level) > Citizens(v)) {
-                return NO_CITIZEN;
-            }
-            return Pay(v, price, 1);
+            return Hands(v, Workers(v, def, level)) ? Pay(v, price, 1) : NO_CITIZEN; // also for what is done at once
         }
 
-        private void StartJob(Village v, Village.Building b, BuildingDef def, int level, Bag price, long now) {
+        private void StartJob(Village v, Village.Building b, BuildingDef def, int level, Bag price, long rest, long now) {
             long ms = BuildMs(v, def, level);
             b.job = new Village.Job();
             b.job.startedAt = now;
             b.job.endsAt = now + ms;
             b.job.paid.PutAll(price);
+            b.job.rest = rest;
             if (b.job.endsAt <= now) {
                 FinishJob(v, b);
             }
@@ -1318,12 +1592,21 @@ namespace Astra.Rules
             if (!Free(v, content.Building(b.type), a.turn, a.x, a.y, b.id)) {
                 return NO_ROOM;
             }
-            land.Book(v, now);
-            b.x = a.x;
-            b.y = a.y;
-            b.turn = a.turn;
-            land.MakeRoom(v);
+            Moving(v, now, () => {
+                b.x = a.x;
+                b.y = a.y;
+                b.turn = a.turn;
+            });
             return OK;
+        }
+
+        /// <summary>Buildings change their places. Some are close to a wonder that helps them now, and others are not any more.</summary>
+        internal void Moving(Village v, long now, Action change) {
+            land.Book(v, now);
+            List<Village.Building> ripe = land.Ripe(v, now);
+            change();
+            land.Stay(v, ripe, now);
+            land.MakeRoom(v);
         }
 
         /// <summary>A wonder can be taken down, to make place for another one of its age; and roads, trees, mines and what an event gave.</summary>
@@ -1350,6 +1633,7 @@ namespace Astra.Rules
             return OK;
         }
 
+        /// <summary>target is food if that shall be paid. With several walls item says which others, or nothing if any of that level will do.</summary>
         private string Upgrade(Village v, PlayerAction a, long now) {
             Village.Building b = v.At(a.building);
             if (b == null) {
@@ -1359,11 +1643,8 @@ namespace Astra.Rules
             if (def.Is(Land.ROAD)) {
                 return land.Pave(v, now);
             }
-            if (b.job != null || def.id == Voyages.DOCK && voyages.Busy(v) || def.id == Growth.LIBRARY && laws.Lesson(v, Growth.LIBRARY) != null) {
+            if (b.job != null || Occupied(v, def, now)) {
                 return BUSY;
-            }
-            if (def.id == Growth.CASTLE && voyages.Anybody(v)) {
-                return GENERAL_AWAY;
             }
             if (b.level >= def.levels.Count) {
                 return MAX_LEVEL;
@@ -1374,39 +1655,67 @@ namespace Astra.Rules
             if (def.At(b.level + 1).playerLevel > PlayerLevel(v)) {
                 return LEVEL_REQUIRED;
             }
-            if (def.Is("wall") && a.count > 1) {
-                return UpgradeAlike(v, b, def, a.count, now);
+            Bag price = a.target == FOOD ? OtherPrice(v, def, b.level + 1) : BuildPrice(v, def, b.level + 1);
+            if (price == null) {
+                return BAD_REQUEST;
             }
-            long ready = Waiting(v, b, now);
-            Bag price = BuildPrice(v, def, b.level + 1);
+            if (def.Is("wall") && a.count > 1) {
+                return UpgradeAlike(v, b, def, a, price, now);
+            }
+            long rest = Waiting(v, b, now);
             string gate = PayForJob(v, def, b.level + 1, price);
             if (gate != OK) {
                 return gate;
             }
-            if (ready > 0) { // bring in what is ready, as far as there is room; the works are closed from now on
-                Gather(v, LevelOf(b).produces, ready);
+            if (rest > 0) { // bring in what is ready, as far as there is room; the rest is kept until the works open again
+                rest -= Gather(v, LevelOf(b).produces, rest);
+                rest = rest * LevelOf(b).ratePerHour / Rate(v, LevelOf(b), b); // without what helps now: otherwise it would help once more every time that work begins
             }
-            StartJob(v, b, def, b.level + 1, price, now);
+            StartJob(v, b, def, b.level + 1, price, rest, now);
             return OK;
         }
 
-        /// <summary>Many walls of one level at once, this one first: all that were asked for, or none.</summary>
-        private string UpgradeAlike(Village v, Village.Building first, BuildingDef def, int count, long now) {
+        /// <summary>Whether such a list of numbers names this thing. Without a list everything will do.</summary>
+        private static bool Among(Village v, string list, int id) {
+            if (list == null || list == "") {
+                return true;
+            }
+            string all = "," + list + ",";
+            if (all.Contains("," + id + ",")) {
+                return true;
+            }
+            if (v.numbered != null) { // below zero there it is the number the device has given, as in all other steps
+                foreach (KeyValuePair<int, int> e in v.numbered) {
+                    if (e.Value == id && all.Contains("," + -e.Key + ",")) {
+                        return true;
+                    }
+                }
+            }
+            return (v.numbered == null || !v.numbered.ContainsKey(id)) && all.Contains("," + -id + ",");
+        }
+
+        /// <summary>This piece of wall, and with it as many others of its level as count says: those that item names, or any.</summary>
+        internal List<Village.Building> Alike(Village v, Village.Building first, PlayerAction a) {
             List<Village.Building> alike = new();
             alike.Add(first);
             foreach (Village.Building b in v.buildings) {
-                if (alike.Count < count && b != first && b.type == first.type && b.level == first.level && b.job == null) {
+                if (alike.Count < a.count && b != first && b.type == first.type && b.level == first.level && b.job == null && Among(v, a.item, b.id)) {
                     alike.Add(b);
                 }
             }
+            return alike;
+        }
+
+        /// <summary>Many walls of one level at once: all that were asked for, or none.</summary>
+        private string UpgradeAlike(Village v, Village.Building first, BuildingDef def, PlayerAction a, Bag price, long now) {
+            List<Village.Building> alike = Alike(v, first, a);
             int next = first.level + 1;
-            Bag price = BuildPrice(v, def, next);
-            string gate = def.At(next).seconds > 0 ? BAD_REQUEST : Pay(v, price, alike.Count);
+            string gate = def.At(next).seconds > 0 ? BAD_REQUEST : Hands(v, Workers(v, def, next)) ? Pay(v, price, alike.Count) : NO_CITIZEN;
             if (gate != OK) {
                 return gate;
             }
             foreach (Village.Building b in alike) {
-                StartJob(v, b, def, next, price, now);
+                StartJob(v, b, def, next, price, 0, now);
             }
             return OK;
         }
@@ -1428,8 +1737,8 @@ namespace Astra.Rules
                 v.buildings.Remove(b);
                 warBase.Forget(v, b.id);
             } else {
-                b.job = null;
                 b.since = Weekly(b) ? b.since : now;
+                Reopen(v, b, now);
             }
             return OK;
         }
@@ -1521,11 +1830,17 @@ namespace Astra.Rules
             if (FacilityLevel(v, facility) == 0) {
                 return FACILITY_REQUIRED;
             }
-            if (u != null ? !Knows(v, u) : i.house > FacilityLevel(v, facility)) {
+            if (u != null ? !Allows(v, u) : i.house > FacilityLevel(v, facility)) {
                 return FACILITY_REQUIRED;
             }
-            if (i != null && i.houseTo > 0 && i.houseTo < FacilityLevel(v, facility)) { // the Camp has others for this one now
+            if (u != null && !Knows(v, u)) {
+                return LESSON_REQUIRED;
+            }
+            if (Outgrown(v, a.target)) {
                 return NOTHING_THERE;
+            }
+            if (Resting(v, facility)) {
+                return BUSY;
             }
             if (UsedCapacity(v, facility) + SpaceOf(v, a.target) * a.count > Capacity(v, facility)) {
                 return CAPACITY;
@@ -1533,19 +1848,37 @@ namespace Astra.Rules
             if (Queued(v, facility) + SpaceOf(v, a.target) * a.count > QueueRoom(v, facility)) {
                 return LIMIT_REACHED;
             }
-            Village.Queue q = v.queues.OrNew(facility, () => new Village.Queue());
-            if (q.batches.Count >= MAX_BATCHES && !Joins(v, q, a.target)) {
+            Village.Queue q = v.queues.Get(facility);
+            if (q != null && q.batches.Count >= MAX_BATCHES && !Joins(v, q, a.target)) {
                 return LIMIT_REACHED;
             }
             string gate = Pay(v, TrainPrice(v, a.target), a.count);
             if (gate == OK) {
                 Enqueue(v, a.target, a.count, now);
+                haste.Replaced(v, a.target, a.count);
             }
             return gate;
         }
 
+        /// <summary>Whether the Mercenary Camp has others for this army now.</summary>
+        private bool Outgrown(Village v, string item) {
+            TacticDef i = content.Tactic(item);
+            return i != null && i.houseTo > 0 && i.houseTo < FacilityLevel(v, i.facility);
+        }
+
+        /// <summary>So many more of these can be ordered now: the quarters and the queue must have room for them, and only so many different orders can wait.</summary>
+        public int Orderable(Village v, string item) {
+            string facility = FacilityOf(item);
+            Village.Queue q = v.queues.Get(facility);
+            if (q != null && q.batches.Count >= MAX_BATCHES && !Joins(v, q, item)) {
+                return 0;
+            }
+            int free = Math.Min(Capacity(v, facility) - UsedCapacity(v, facility), QueueRoom(v, facility) - Queued(v, facility));
+            return Math.Max(0, free) / SpaceOf(v, item);
+        }
+
         /// <summary>Whether the last ones in the queue are the same, made in the same time for the same price: more of them join those, so that one tap for each does not fill the queue.</summary>
-        private bool Joins(Village v, Village.Queue q, string item) {
+        internal bool Joins(Village v, Village.Queue q, string item) {
             if (q.batches.Count == 0) {
                 return false;
             }
@@ -1614,10 +1947,10 @@ namespace Astra.Rules
             if (u == null || !u.trainable) {
                 return BAD_REQUEST;
             }
-            if (v.study != null) {
+            if (!StudyPlace(v, u.id) || Shut(v, BLACKSMITH)) {
                 return BUSY;
             }
-            int next = v.UnitLevel(u.id) + 1;
+            int next = NextLevel(v, u.id);
             if (next > u.levels.Count) {
                 return MAX_LEVEL;
             }
@@ -1631,25 +1964,35 @@ namespace Astra.Rules
             return Begin(v, u.id, StudyPrice(v, u, next), StudyMs(v, u, next), now);
         }
 
+        /// <summary>Whether the Blacksmith has a place for this upgrade. There is a second one for Crowns, but not for the same troops at the same time.</summary>
+        public bool StudyPlace(Village v, string what) {
+            return v.study == null || v.secondStudy == null && v.desks.Contains(BLACKSMITH) && v.study.unit != what;
+        }
+
         private string Begin(Village v, string what, Bag price, long ms, long now) {
             string gate = Pay(v, price, 1);
             if (gate != OK) {
                 return gate;
             }
-            v.study = new Village.Study();
-            v.study.unit = what;
-            v.study.startedAt = now;
-            v.study.endsAt = now + ms;
-            v.study.paid.PutAll(price);
+            Village.Study s = new Village.Study();
+            s.unit = what;
+            s.startedAt = now;
+            s.endsAt = now + ms;
+            s.paid.PutAll(price);
+            if (v.study == null) {
+                v.study = s;
+            } else {
+                v.secondStudy = s;
+            }
             return OK;
         }
 
         /// <summary>A coalition that has been made stronger sends more troops, in this war and in every other.</summary>
         private string Strengthen(Village v, CoalitionDef c, long now) {
-            if (v.study != null) {
+            if (!StudyPlace(v, c.id) || Shut(v, BLACKSMITH)) {
                 return BUSY;
             }
-            int next = v.UnitLevel(c.id) + 1;
+            int next = NextLevel(v, c.id);
             if (next > c.levels.Count) {
                 return MAX_LEVEL;
             }
@@ -1662,29 +2005,56 @@ namespace Astra.Rules
             return Begin(v, c.id, CoalitionStudyPrice(v, c, next), CoalitionStudyMs(v, c, next), now);
         }
 
-        private string CancelStudy(Village v, long now) {
-            if (v.study == null || Studied(v, now)) {
+        /// <summary>target is what is being upgraded. An app that knows only one place says nothing and means the first one.</summary>
+        private string CancelStudy(Village v, PlayerAction a, long now) {
+            bool second = v.secondStudy != null && v.secondStudy.unit == a.target;
+            Village.Study s = second ? v.secondStudy : v.study;
+            if (s == null || a.target != "" && s.unit != a.target || s.endsAt <= now) {
                 return NOTHING_THERE;
             }
-            Regret(v, v.study.paid, v.study.startedAt, now);
-            v.study = null;
+            Regret(v, s.paid, s.startedAt, now);
+            if (!second) {
+                v.study = v.secondStudy;
+            }
+            v.secondStudy = null;
             return OK;
         }
 
-        /// <summary>The Blacksmith is done, and the new level waits to be claimed. Until then nothing else can be begun there.</summary>
-        public bool Studied(Village v, long now) {
-            return v.study != null && v.study.endsAt <= now;
+        /// <summary>So many upgrades are done at the Blacksmith and wait to be claimed. Until then nothing else can be begun at their places.</summary>
+        public int StudiesDone(Village v, long now) {
+            return (v.study != null && v.study.endsAt <= now ? 1 : 0) + (v.secondStudy != null && v.secondStudy.endsAt <= now ? 1 : 0);
         }
 
-        /// <summary>From now on everybody of this kind is better, also those who are in the camp already.</summary>
+        /// <summary>The Blacksmith is done with something, and the new level waits to be claimed.</summary>
+        public bool Studied(Village v, long now) {
+            return StudiesDone(v, now) > 0;
+        }
+
+        /// <summary>Whether the Blacksmith still works on an upgrade.</summary>
+        private bool Studying(Village v, long now) {
+            return v.study != null && v.study.endsAt > now || v.secondStudy != null && v.secondStudy.endsAt > now;
+        }
+
+        /// <summary>From now on everybody of this kind is better, also those who are in the camp already. Whatever is done is claimed together.</summary>
         internal string ClaimStudy(Village v, long now) {
             if (!Studied(v, now)) {
                 return NOTHING_THERE;
             }
-            v.unitLevels[v.study.unit] = v.UnitLevel(v.study.unit) + 1;
-            v.Count("researched", 1);
-            v.study = null;
+            if (v.secondStudy != null && v.secondStudy.endsAt <= now) {
+                Improve(v, v.secondStudy.unit);
+                v.secondStudy = null;
+            }
+            if (v.study.endsAt <= now) {
+                Improve(v, v.study.unit);
+                v.study = v.secondStudy;
+                v.secondStudy = null;
+            }
             return OK;
+        }
+
+        private void Improve(Village v, string what) {
+            v.unitLevels[what] = NextLevel(v, what);
+            v.Count("researched", 1);
         }
 
         /// <summary>What is under way keeps the time it was given, and what waits in the producers stays as much as it was.</summary>
@@ -1698,6 +2068,9 @@ namespace Astra.Rules
             Bag price = NationPrice(v);
             if (Era(v) < content.rules.nationEra || price == null) {
                 return ERA_REQUIRED;
+            }
+            if (v.nation != "" && !Hands(v, Citizens(v))) { // everybody takes part in that, but it takes no time
+                return NO_CITIZEN;
             }
             string gate = Pay(v, price, 1);
             if (gate != OK) {
@@ -1742,13 +2115,17 @@ namespace Astra.Rules
             }
         }
 
-        /// <summary>Food, gold and oil beyond what the stores hold are lost; there is room for everything else.</summary>
-        internal void Stock(Village v, string what, long amount) {
-            if (content.Common(what)) {
-                Grant(v, what, amount);
-            } else {
-                v.resources[what] = v.Amount(what) + amount;
+        /// <summary>Whether it is lost if the town has no room for it: food, gold and oil, and Rubies. There is room for everything else.</summary>
+        internal bool Spills(string what) {
+            return content.Common(what) || what == Goods.RUBIES;
+        }
+
+        internal long Stock(Village v, string what, long amount) {
+            if (Spills(what)) {
+                return Grant(v, what, amount);
             }
+            v.resources[what] = v.Amount(what) + amount;
+            return amount;
         }
 
         /// <summary>Adds as much as there is room for and returns it.</summary>
@@ -1772,14 +2149,14 @@ namespace Astra.Rules
             return older[Math.Min(Math.Max(0, attacker - era), older.Count - 1)];
         }
 
-        /// <summary>What an attacker of that age could take from the stores: a share of everything, up to so much of a kind, less what the nation and what was learned keep safe.</summary>
+        /// <summary>What an attacker of that age could take from the stores: a share of everything, less what the nation and what was learned keep safe, up to so much of a kind.</summary>
         public Bag Raidable(Village v, int attacker) {
             Bag loot = new();
             Content.RaidDef raid = content.rules.raid;
             int era = Era(v);
             foreach (Content.NamedDef r in content.resources) {
                 long share = v.Amount(r.id) * raid.ShareOf(r.id, era) / 100 * Prey(era, attacker) / 100;
-                loot[r.id] = Hidden(v, r.id, Math.Min(raid.MostOf(r.id, era), share));
+                loot[r.id] = Math.Min(Limit(v, r.id), Hidden(v, share));
             }
             return loot;
         }
@@ -1792,6 +2169,33 @@ namespace Astra.Rules
             }
             v.guestsRest = a.count == 0;
             return OK;
+        }
+
+        /// <summary>Which general defends the town from the Pentagon; an empty name for none.</summary>
+        private string Station(Village v, PlayerAction a) {
+            if (a.target != "" && !v.generals.ContainsKey(a.target)) {
+                return BAD_REQUEST;
+            }
+            if (a.target != "" && !Posting(v)) {
+                return FACILITY_REQUIRED;
+            }
+            v.stationed = a.target;
+            return OK;
+        }
+
+        /// <summary>Whether a general can wait in the Pentagon: it has to be finished, and he needs a Castle all the same.</summary>
+        public bool Posting(Village v) {
+            return Complete(v, Growth.PENTAGON) && Best(v, Growth.CASTLE) > 0;
+        }
+
+        /// <summary>Whether a general is in the Castle and well: as long as one is, it hits harder. That their owner does not let them out changes nothing.</summary>
+        public bool Led(Village v) {
+            foreach (KeyValuePair<string, Village.General> e in v.generals) {
+                if (e.Value.restUntil == 0 && (e.Key != v.stationed || !Posting(v))) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 }

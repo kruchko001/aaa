@@ -96,6 +96,27 @@ class GameDataTest extends OnServer {
     @Autowired Live live;
     @Autowired GameData running;
 
+    /** The database refuses a name that is longer than its column, and the player is told that something went wrong. */
+    @Test
+    void everyNameOfTheGameHasRoomInTheDatabase() {
+        List<String> laws = content.laws.laws.stream().map(l -> l.id).toList();
+        List<String> nations = content.nations.stream().map(n -> n.id).toList();
+        List<String> lessons = content.growth.subjects.stream().map(s -> s.id).toList();
+        Map<String, List<List<String>>> into = Map.of(
+                "help.what", List.of(content.buildings.stream().map(b -> b.id).toList(), lessons),
+                "alliance_law.law", List.of(laws), "alliance_law_day.law", List.of(laws), "alliance.law_mark", List.of(laws),
+                "village.nation", List.of(nations), "war_member.nation", List.of(nations),
+                "live_event.event", List.of(content.events.list.stream().map(e -> e.id).toList()),
+                "battle.source", List.of(content.missions.stream().map(m -> m.id).toList(), content.bots.stream().map(b -> b.id).toList()),
+                "content_known.id", List.of(lessons, laws, content.units.stream().map(u -> u.id).toList(), content.tactics.stream().map(t -> t.id).toList(), content.items.stream().map(i -> i.id).toList(),
+                        content.growth.finds.stream().map(f -> f.id).toList(), content.quests.stream().map(q -> q.id).toList()));
+        into.forEach((column, names) -> {
+            String[] at = column.split("\\.");
+            int room = db.sql("SELECT character_maximum_length FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?").params(at[0], at[1]).query(Integer.class).single();
+            assertEquals(List.of(), names.stream().flatMap(List::stream).filter(n -> n.length() > room).toList(), column + " has room for " + room);
+        });
+    }
+
     @Test
     void aDeviceFetchesNewerDataAndPlaysOn() {
         String old = Content.loadBundled().version;

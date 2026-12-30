@@ -59,7 +59,7 @@ public class GoldenTests
     [Fact]
     public void ANewBattleVersionComesWithANewProtocol()
     {
-        Assert.Equal((10, 17), (Astra.Sim.BattleRecord.SIM_VERSION, Astra.Net.GameClient.Protocol));
+        Assert.Equal((11, 18), (Astra.Sim.BattleRecord.SIM_VERSION, Astra.Net.GameClient.Protocol));
         Assert.Contains("min-protocol: " + Astra.Net.GameClient.Protocol + "\n", File.ReadAllText(Path.Combine(Root, "server/app/src/main/resources/application.yml")));
     }
 
@@ -137,7 +137,7 @@ public class GoldenTests
         Assert.All(older, g => Assert.Equal(BattleRecord.OLDEST, g.record.simVersion));
         List<GoldenBattle> later = JsonConvert.DeserializeObject<List<GoldenBattle>>(File.ReadAllText(Path.Combine(Root, "golden/battles-7.json")))!;
         Assert.All(later, g => Assert.Equal(7, g.record.simVersion));
-        foreach (int version in new[] { 8, 9 })
+        foreach (int version in new[] { 8, 9, 10 })
         {
             List<GoldenBattle> last = JsonConvert.DeserializeObject<List<GoldenBattle>>(File.ReadAllText(Path.Combine(Root, $"golden/battles-{version}.json")))!;
             Assert.All(last, g => Assert.Equal(version, g.record.simVersion));
@@ -177,7 +177,7 @@ public class GoldenTests
     public void TheTrialsCrowdStaysOnItsFeet(int people)
     {
         var battles = JsonConvert.DeserializeObject<List<Trial.GoldenBattle>>(File.ReadAllText(Path.Combine(Root, "golden/battles.json")))!;
-        (BattleRecord record, List<Order> orders) = Trial.Crowd.Make(battles.OrderByDescending(b => b.record.structures.Count).First(), people, 60);
+        (BattleRecord record, List<Order> orders) = Trial.Crowd.Make(Trial.GoldenBattle.Largest(battles), people, 60);
         BattleRunner r = new(record, orders);
         for (int i = 0; i < 590; i++) r.Advance(0.1);
         Assert.False(r.battle.Ended());
@@ -236,6 +236,7 @@ public class GoldenTests
         Assert.Equal(Village.Create(Content, 1_800_000_000_000).Digest(), runs[0].start.Digest());
         foreach ((Village v, List<Step> run) in runs.Select(r => (r.start, r.steps)))
         {
+            v.numbered = new Spots();
             for (int i = 0; i < run.Count; i++)
             {
                 string code = rules.Apply(v, run[i].action, run[i].now);
@@ -300,13 +301,14 @@ public class GoldenTests
             };
             return heard;
         }
+        const int ready = 350; // frames, for no missile is ready in the first ten seconds
         BattleRunner live = new(g.record);
         List<(int, int)> seen = Heard(live);
         for (int i = 0; i < 6; i++) live.Give(Order.DEPLOY, 0, 700, 20_000);
         for (int i = 0; !live.battle.Ended(); i++)
         {
-            if (i == 50) live.Send(Order.INVOKE, slot, 20_000, 20_000);
-            Assert.Equal(i >= 50 && live.orders.All(o => o.kind != Order.INVOKE) ? 1 : 0, live.OnTheWay(slot));
+            if (i == ready) live.Send(Order.INVOKE, slot, 20_000, 20_000);
+            Assert.Equal(i >= ready && live.orders.All(o => o.kind != Order.INVOKE) ? 1 : 0, live.OnTheWay(slot));
             live.Advance(1 / 30.0);
         }
         Order blow = live.orders.Single(o => o.kind == Order.INVOKE);
@@ -320,11 +322,37 @@ public class GoldenTests
 
         BattleRunner late = new(g.record); // the battle is over before it comes down
         late.Give(Order.DEPLOY, 0, 700, 20_000);
-        late.Advance(1);
+        for (int i = 0; i < 12; i++) late.Advance(1);
         late.Send(Order.INVOKE, slot, 20_000, 20_000);
         late.Give(Order.RETREAT, 0, 0, 0);
         late.RunToEnd();
         Assert.DoesNotContain(late.orders, o => o.kind == Order.INVOKE);
+    }
+
+    /// <summary>One tap brings everybody whom allies have donated. The rules know only orders for one of them each, so the server and a replay come to the same battle.</summary>
+    [Fact]
+    public void DonatedTroopsComeWithOneTap()
+    {
+        BattleRecord record = JsonConvert.DeserializeObject<BattleRecord>(JsonConvert.SerializeObject(Battles[4].record))!;
+        int own = record.army.Count;
+        record.army.Add(new BattleRecord.ArmySlot { stat = record.army[0].stat, count = 30, guest = true, from = "Friend" });
+        record.army.Add(new BattleRecord.ArmySlot { stat = record.army[0].stat, count = 4, guest = true }); // a coalition has sent these: they are no gift
+        record.army.Add(new BattleRecord.ArmySlot { stat = record.army[1].stat, count = 12, guest = true, from = "Neighbor" });
+        BattleRunner live = new(record);
+        Assert.Equal(new[] { own, own + 2 }, live.guests);
+        BattleRecord.StructureStat center = record.structures.Find(s => s.kind == "core")!;
+        Assert.False(live.Give(BattleRunner.GUESTS, 0, center.x * 1000 + 1000, center.y * 1000 + 1000)); // nobody lands on a house
+        Assert.Empty(live.orders);
+        Assert.True(live.Give(BattleRunner.GUESTS, 0, 700, 20_000));
+        Assert.Equal(new[] { 0, 4, 0 }, live.battle.armyLeft.Skip(own));
+        Assert.Equal(record.army.Take(own).Select(a => a.count), live.battle.armyLeft.Take(own));
+        Assert.Equal(42, live.orders.Count(o => o.kind == Order.DEPLOY && o.tick == 0));
+        Assert.True(live.orders.Select(o => (o.x, o.y)).Distinct().Count() > 20); // side by side, not in one spot
+        Assert.All(live.orders, o => Assert.InRange(Math.Sqrt(Math.Pow(o.x - 700, 2) + Math.Pow(o.y - 20_000, 2)), 0, 2_500));
+        Assert.False(live.Give(BattleRunner.GUESTS, 0, 700, 20_000)); // there is nobody left
+        live.RunToEnd();
+        Assert.Equal(live.battle.Result().hash, Battle.Run(record, live.orders).hash);
+        Assert.False(new BattleRunner(record, live.orders).Give(BattleRunner.GUESTS, 0, 700, 20_000));
     }
 
     /// <summary>V-3 on this side too.</summary>

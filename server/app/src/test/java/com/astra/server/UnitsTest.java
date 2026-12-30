@@ -282,7 +282,8 @@ class UnitsTest extends OnServer {
 
         in(1);
         Village now = p.village();
-        rules.keeping(was, clock.now, () -> was.allianceLevel = 1); // what a member's town is told; whatever waits in it stays
+        rules.keeping(was, clock.now, () -> was.allianceLevel = 1); // what a member's town is told
+        rules.gift(was, content.alliances.firstGift); // it is its first alliance
         assertEquals(was.digest(), now.digest().replace("joined=1,", ""), "nothing is lost and nothing comes along twice");
         assertEquals(rating, p.town().get("rating").asLong());
         assertEquals("joined", board(leader).get(0).get("kind").asText());
