@@ -516,7 +516,7 @@ public class AssetTests
         All("facility", facilities.Append("wonders").ToArray());
         All("facility.missing", facilities);
         All("fact.aims", "all", "ground", "air");
-        All("troop.target", "any", "defence", "storage", "wall", "ally");
+        All("troop.target", Data.units.Select(u => u.prefer.Length > 0 ? u.prefer : "any").Distinct().ToArray());
         All("membership.tab", "board", "members", "troops", "war", "glory", "laws", "help", "perks");
         All("quests.tab", "daily", "ages", "life");
         All("advisor", "advice", "discounts", "speedups");

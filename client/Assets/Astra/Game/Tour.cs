@@ -160,7 +160,7 @@ namespace Astra.Game
             Application.Quit();
         }
 
-        /// <summary>Tells which texts run out of their place, are cut off, break inside a word, have become tiny or lie on another text.</summary>
+        /// <summary>Tells which texts run out of their place, are cut off, break inside a word, have become tiny, lie on another text or are missing altogether.</summary>
         private static void Fits(string picture)
         {
             List<(Text text, Rect at)> seen = new();
@@ -168,6 +168,7 @@ namespace Astra.Game
             {
                 if (!t.isActiveAndEnabled || string.IsNullOrWhiteSpace(t.text) || t.canvasRenderer.cull || t.canvas == null) continue;
                 void Say(string what) => Debug.LogWarning("FITS " + picture + " | " + what + " | " + t.transform.parent.name + " | " + t.text.Replace('\n', '/'));
+                if (System.Text.RegularExpressions.Regex.IsMatch(t.text, @"#[a-zA-Z]+\.[a-zA-Z]")) Say("no such text");
                 TextGenerator g = t.cachedTextGenerator;
                 if (g.characterCountVisible < t.text.TrimEnd().Length) Say("cut off");
                 if (t.resizeTextForBestFit && g.fontSizeUsedForBestFit < 12 * t.pixelsPerUnit) Say("tiny");

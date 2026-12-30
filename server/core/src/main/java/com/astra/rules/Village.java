@@ -28,7 +28,7 @@ public final class Village {
     /** XP of what cannot be counted from the town any more. */
     public int keptXp;
     /** The most XP that has been had from a wonder of each age, and from all roads together, before one of them was taken away. */
-    public Map<String, Integer> bestXp = new TreeMap<>();
+    public TreeMap<String, Integer> bestXp = new TreeMap<>();
     /** One queue per facility. */
     public TreeMap<String, Queue> queues = new TreeMap<>();
     public Study study;

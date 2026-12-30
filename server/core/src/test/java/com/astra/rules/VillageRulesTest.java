@@ -69,6 +69,19 @@ public class VillageRulesTest {
         return v.buildings.stream().filter(b -> b.type.equals(type)).findFirst().orElseThrow();
     }
 
+    /** Read from the database, a plain Map keeps the order it was written in; the app sorts. Then their sums of the town differ, and it travels whole every time. */
+    @Test
+    void everyMapOfATownIsSorted() {
+        List<Class<?>> kinds = new ArrayList<>(List.of(Village.class.getDeclaredClasses()));
+        kinds.add(Village.class);
+        for (Class<?> kind : kinds) {
+            for (java.lang.reflect.Field f : kind.getDeclaredFields()) {
+                assertFalse(Map.class.isAssignableFrom(f.getType()) && f.getType() != java.util.TreeMap.class, kind.getSimpleName() + "." + f.getName());
+                assertFalse(java.util.Set.class.isAssignableFrom(f.getType()) && f.getType() != java.util.TreeSet.class, kind.getSimpleName() + "." + f.getName());
+            }
+        }
+    }
+
     @Test
     void buildingTakesPriceAndBuilderAtOnceAndEndsByItself() {
         long gold = v.amount("gold");
