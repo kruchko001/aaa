@@ -647,7 +647,7 @@ namespace Astra.Game
             if (carry == null)
             {
                 Village.Building b = SelectedBuilding;
-                if (b == null || (x == b.x && y == b.y)) return;
+                if (b == null || !nodes.ContainsKey(b.id) || (x == b.x && y == b.y)) return;
                 Take(Client.Content.Building(b.type), b.id, b.x, b.y, b.turn);
             }
             if (x != carry.x || y != carry.y) Shift(x, y);
@@ -681,6 +681,7 @@ namespace Astra.Game
             if (thing != 0)
             {
                 Village.Thing t = Client.Shown.Lying(thing);
+                if (t == null) return; // taken by the finger before this one: its picture goes with the next frame
                 if (t.brings.Length == 0) App.Sound.Play(Land.Hunted(Client.Content.Thing(t.kind)) ? "animal" : Pictures.Book.Tap("thing/" + ArtBook.Kind(t.kind)));
                 if (Thing == thing || t.brings.Length > 0) country.Work(thing); // a chest is opened at once: it takes nobody and no time
                 else SelectThing(thing);
@@ -702,6 +703,7 @@ namespace Astra.Game
         /// <summary>Sends a citizen to a Fruit Tree or a Gold Mine.</summary>
         public void Gather(int id)
         {
+            if (Client.Shown.At(id) == null) return; // gone since the button was drawn
             string sound = Client.Content.Thing(Client.Shown.At(id).type).pays == "gold" ? "dig" : "gather";
             app.Try(new PlayerAction { type = "work", building = id }, () => App.Sound.Play(sound));
         }
@@ -715,7 +717,8 @@ namespace Astra.Game
         /// <summary>The gift of a wonder. Whether there is peace only counts for what is shown at once: the server looks for itself.</summary>
         public void Unwrap(int id)
         {
-            string wonder = Client.Shown.At(id).type;
+            string wonder = Client.Shown.At(id)?.type;
+            if (wonder == null) return;
             app.Bring(new PlayerAction { type = "gift", building = id, count = Client.Peace ? 2 : 1 }, null, () =>
             {
                 if (Client.Shown.cargo.Count > 0) app.Received(Client.Shown.cargo);

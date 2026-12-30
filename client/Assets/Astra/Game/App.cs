@@ -444,6 +444,11 @@ namespace Astra.Game
 
         // ---------------------------------------------------------------- scenes
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        /// <summary>The town and another world are never shown together.</summary>
+        internal bool Doubled => !changing && Town != null && Town.gameObject.activeSelf == (away != null);
+#endif
+
         /// <summary>On the way from one world to another.</summary>
         public bool Changing => changing;
 
@@ -518,6 +523,13 @@ namespace Astra.Game
                 ShowCovers();
                 if (!again) await Store.Tidy();
                 if (this == null) return;
+                if (Town.gameObject.activeSelf) // the line came back meanwhile, and that leads home
+                {
+                    Windows.Forget();
+                    Town.gameObject.SetActive(false);
+                    hud.Show(false);
+                    wayBack = back;
+                }
                 T scene = make();
                 away = scene;
                 pointer.User = scene;
@@ -806,7 +818,7 @@ namespace Astra.Game
         private bool Raided => (away == null || away is PlanView) && Client.RaidedUntil > Client.Now;
 
         /// <summary>The back button of a phone: one step out, never out of a running battle.</summary>
-        private void Back()
+        internal void Back()
         {
             if (Windows.IsOpen) Windows.Close();
             else if (away != null && !Fighting) Leave();

@@ -262,6 +262,7 @@ namespace Astra.Game
         /// <summary>Turns the chosen building to the next side for which there is room.</summary>
         private void Rotate()
         {
+            if (!Laid(chosen)) return;
             Piece p = pieces[chosen];
             for (int i = 1; i < 4; i++)
             {
@@ -276,11 +277,14 @@ namespace Astra.Game
 
         // ---------------------------------------------------------------- fingers
 
-        private int At(Vector2 screen) => Stage.Under(app.Rig, screen, pieces.Select(p => (p.Key, Rules.TileX(Plan[p.Key]), Rules.TileY(Plan[p.Key]), p.Value.def.size, p.Value.body.Height)));
+        /// <summary>Whether it is in the layout as well as on the screen: what was taken out stays to be seen until the next picture.</summary>
+        private bool Laid(int id) => pieces.ContainsKey(id) && Plan.ContainsKey(id) && Village.At(id) != null;
+
+        private int At(Vector2 screen) => Stage.Under(app.Rig, screen, pieces.Where(p => Laid(p.Key)).Select(p => (p.Key, Rules.TileX(Plan[p.Key]), Rules.TileY(Plan[p.Key]), p.Value.def.size, p.Value.body.Height)));
 
         private void Choose(int id)
         {
-            chosen = id;
+            chosen = Laid(id) ? id : 0;
             Mark();
             Lay();
         }

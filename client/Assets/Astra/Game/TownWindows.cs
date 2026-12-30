@@ -486,6 +486,7 @@ namespace Astra.Game
         internal void Show(Village.Building which)
         {
             app.Windows.Close();
+            if (which == null) return; // gone since the button was drawn
             Choose(b => b.id == which.id, b => Building(b.id));
         }
 
@@ -507,7 +508,8 @@ namespace Astra.Game
 
         public void Building(int id)
         {
-            string type = Village.At(id).type;
+            string type = Village.At(id)?.type;
+            if (type == null) return; // gone since the button was drawn
             if (type == Land.ROAD) app.Depot.Roads();
             else app.Windows.Open("", column => Building(column, id));
         }

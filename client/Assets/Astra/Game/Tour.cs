@@ -14,7 +14,7 @@ namespace Astra.Game
     /// <summary>
     /// Plays a script of touches and takes pictures: a test of the whole game on a real screen.
     /// Astra.x86_64 -astra-tour steps.txt -astra-shots folder. Steps, one per line:
-    /// wait 2 | shot name | pace 0.1 | film name 12 | click Text | until Text 30 | tile 8 8 | hold 5 5 2 | drag 8 8 12 8 | zoom 8 | look 27 27 16 | meet talk 4 | scroll 0 | write words | store | goals | guide 300 | crawl 100 7 | fight name | break | quit
+    /// wait 2 | shot name | pace 0.1 | film name 12 | click Text | until Text 30 | tile 8 8 | hold 5 5 2 | drag 8 8 12 8 | zoom 8 | look 27 27 16 | meet talk 4 | scroll 0 | write words | store | goals | guide 300 | crawl 100 7 | wild 100 7 | fight name | break | quit
     /// "break" makes a real error, to see the game stop and reload; the script goes on after that.
     /// Buttons are pressed through the event system, so a covered button is an error, as it is for a player.
     /// Every picture also tells which texts do not fit ("FITS" in the log): most languages need more room than English.
@@ -141,6 +141,7 @@ namespace Astra.Game
                     case "goals": yield return Goals(); break;
                     case "guide": yield return Guide(N(1)); break; // so many seconds at the most
                     case "crawl": yield return Crawl(N(1), (int)N(2)); break; // seconds, where chance begins
+                    case "wild": yield return Wild(N(1), (int)N(2)); break; // seconds, where chance begins: whatever nobody should do
                     case "fight": yield return Fight(rest); break;
                     case "nation": yield return As(rest); break;
                     case "photo": yield return Photo(rest); break;

@@ -337,13 +337,14 @@ What moves is best seen as a film: `pace 0.1` lets a tenth of a second pass from
 Set the pace before the tap whose effect you want to see. `meet talk 4` waits until two citizens talk and looks at them. `store` writes into the log
 which bundles of pictures are open and how much memory these take.
 
-Three steps find their own way (`Crawl.cs`), and tell in the log what went wrong:
+Four steps find their own way (`Crawl.cs`, `Wild.cs`), and tell in the log what went wrong:
 
 | Step | Does | Look in the log for |
 |---|---|---|
 | `goals` | follows "Show me" of every open quest and daily goal | `NOWHERE`: it leads to no place |
 | `guide 520` | plays the guide of a new town to its end, in at most so many seconds. It takes about 10 minutes | `GUIDE STUCK`, `GUIDE is done` |
 | `crawl 170 7` | presses whatever it has pressed least, for so many seconds; the second number decides about chance | `CRAWL ERROR`, `STUCK`, `NOTHING`, `COVERED`, and `SAID !` for what was refused |
+| `wild 100 7` | does what nobody should do: presses anything several times at once and with two fingers, goes back in the middle, drags, writes odd words, throws troops anywhere. Now and then it stops and checks that the app came to rest | `Exception`, `WILD STUCK`, `WILD LEFT`, `WILD BELOW`, and `WILD SAID !` for what was refused |
 | `nation rome` | shows the town as that nation would have it, only on this device and until the server answers again; `troop` opens its own unit, `nations` the window for choosing | |
 | `parade 300 -300 special` | puts the unique units of all nations on every level beside the map, or `soldier`, `folk`, `market` and so on; `replay file.json` plays a recorded battle; `photo name` keeps a picture | `CRAWL PHOTO` |
 
