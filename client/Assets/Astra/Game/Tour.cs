@@ -141,7 +141,7 @@ namespace Astra.Game
                     case "goals": yield return Goals(); break;
                     case "guide": yield return Guide(N(1)); break; // so many seconds at the most
                     case "crawl": yield return Crawl(N(1), (int)N(2)); break; // seconds, where chance begins
-                    case "wild": yield return Wild(N(1), (int)N(2)); break; // seconds, where chance begins: whatever nobody should do
+                    case "wild": yield return Wild(N(1), (int)N(2), rest.EndsWith("rooms")); break; // seconds, where chance begins: whatever nobody should do
                     case "fight": yield return Fight(rest); break;
                     case "nation": yield return As(rest); break;
                     case "photo": yield return Photo(rest); break;

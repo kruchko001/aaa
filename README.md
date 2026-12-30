@@ -344,7 +344,7 @@ Four steps find their own way (`Crawl.cs`, `Wild.cs`), and tell in the log what 
 | `goals` | follows "Show me" of every open quest and daily goal | `NOWHERE`: it leads to no place |
 | `guide 520` | plays the guide of a new town to its end, in at most so many seconds. It takes about 10 minutes | `GUIDE STUCK`, `GUIDE is done` |
 | `crawl 170 7` | presses whatever it has pressed least, for so many seconds; the second number decides about chance | `CRAWL ERROR`, `STUCK`, `NOTHING`, `COVERED`, and `SAID !` for what was refused |
-| `wild 100 7` | does what nobody should do: presses anything several times at once and with two fingers, goes back in the middle, drags, writes odd words, throws troops anywhere. Now and then it stops and checks that the app came to rest | `Exception`, `WILD STUCK`, `WILD LEFT`, `WILD BELOW`, and `WILD SAID !` for what was refused |
+| `wild 100 7` | does what nobody should do: presses anything several times at once and with two fingers, goes back in the middle, drags, writes odd words, throws troops anywhere. Now and then it stops and checks that the app came to rest. `wild 100 7 rooms` keeps opening what lies deeper: the rooms of houses, the tabs of the alliance, old battles, new buildings | `Exception`, `WILD STUCK`, `WILD LEFT`, `WILD BELOW`, and `WILD SAID !` for what was refused |
 | `nation rome` | shows the town as that nation would have it, only on this device and until the server answers again; `troop` opens its own unit, `nations` the window for choosing | |
 | `parade 300 -300 special` | puts the unique units of all nations on every level beside the map, or `soldier`, `folk`, `market` and so on; `replay file.json` plays a recorded battle; `photo name` keeps a picture | `CRAWL PHOTO` |
 

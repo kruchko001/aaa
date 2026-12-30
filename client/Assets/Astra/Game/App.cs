@@ -445,6 +445,9 @@ namespace Astra.Game
         // ---------------------------------------------------------------- scenes
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
+        /// <summary>Which other world is shown: a battle, a visit, a replay or the Layout Editor.</summary>
+        internal string World => away != null ? away.GetType().Name : "";
+
         /// <summary>The town and another world are never shown together.</summary>
         internal bool Doubled => !changing && Town != null && Town.gameObject.activeSelf == (away != null);
 #endif

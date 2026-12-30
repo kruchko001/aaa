@@ -209,8 +209,8 @@ namespace Astra.Game
             {
                 Ui.Countdown(words, Village.paving.startedAt, Village.paving.endsAt);
                 app.Haste.Button(top, Haste.PAVING);
-                int any = Village.buildings.Find(b => b.type == Land.ROAD).id;
-                Kit.Size(Kit.Button(top, Texts.Get("cancel"), () => Ui.Stop(Texts.Get("roads"), new PlayerAction { type = "cancel", building = any }), Kit.Warn), 110, 58);
+                int any = Village.buildings.Find(b => b.type == Land.ROAD)?.id ?? 0; // every road may have been taken away meanwhile
+                if (any > 0) Kit.Size(Kit.Button(top, Texts.Get("cancel"), () => Ui.Stop(Texts.Get("roads"), new PlayerAction { type = "cancel", building = any }), Kit.Warn), 110, 58);
             }
             long rate = Rules.land.TollRate(Village, paths, level), will = level >= road.levels.Count ? 0 : Rules.land.TollRate(Village, paths, level + 1);
             void Line(string name, string was, string then = null)

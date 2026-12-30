@@ -19,9 +19,11 @@ namespace Astra.Game
     {
         private static readonly string[] Odd = { "", " ", "-1", "0", "999999999999", "<b><size=90>x", "{0} {1}", "\\n\\s", "'; --", "😀😀😀😀", "مرحبا", "ÄÖÜß ñ é", new string('W', 400) };
         private static int rests;
+        private bool rooms;
 
-        private IEnumerator Wild(float seconds, int seed)
+        private IEnumerator Wild(float seconds, int seed, bool deep)
         {
+            rooms = deep;
             Listen();
             chance ??= new System.Random(seed);
             if (until == 0) until = Time.realtimeSinceStartup + seconds;
@@ -61,10 +63,10 @@ namespace Astra.Game
             Debug.Log("WILD did " + done + " things, the last start");
         }
 
-        private static void Do(string what)
+        private void Do(string what)
         {
             last = what;
-            Debug.Log("WILD > " + what);
+            Debug.Log("WILD > " + (app.World.Length > 0 ? "[" + app.World + "] " : "") + what);
         }
 
         private Vector2 Somewhere() => new(Screen.width * (float)chance.NextDouble(), Screen.height * (float)chance.NextDouble());
@@ -79,6 +81,11 @@ namespace Astra.Game
         private void Something()
         {
             string place = Place;
+            if (rooms && app.World.Length == 0 && app.Town != null && app.Client.Shown != null && !app.Busy && !app.Changing && chance.Next(place == "town" ? 3 : 14) == 0) // also out of an open window
+            {
+                Room();
+                return;
+            }
             if (place == "town" && chance.Next(7) == 0) // the houses with rooms of their own are small under a finger that taps anywhere
             {
                 List<Village.Building> all = app.Client.Shown.buildings;
@@ -128,6 +135,70 @@ namespace Astra.Game
                     user.Drop();
                 }
                 else user.Tap(at);
+            }
+        }
+
+        /// <summary>
+        /// Straight into what lies deeper: "wild 100 7 rooms". Into the rooms of a house as its own buttons lead there, to a tab of the alliance, to the battles of the past,
+        /// to a troop, to work under way, or with a new building in hand.
+        /// </summary>
+        private void Room()
+        {
+            Village v = app.Client.Shown;
+            Content content = app.Client.Content;
+            int what = chance.Next(12);
+            if (what < 6)
+            {
+                List<Village.Building> all = v.buildings.Where(b => b.level > 0).GroupBy(b => b.type).Select(g => g.First()).ToList();
+                List<(string name, System.Action open)> doors = new();
+                foreach (Village.Building b in all)
+                {
+                    Content.BuildingLevel level = content.Building(b.type).At(b.level);
+                    if (GrowthWindows.IsHouse(b.type) || DepotWindows.IsHouse(b.type)) doors.Add((b.type, () =>
+                    {
+                        if (GrowthWindows.IsHouse(b.type)) app.Growth.House(b.type);
+                        else app.Depot.House(b.type);
+                    }));
+                    if (level.ships > 0) doors.Add(("ship", () => app.Depot.Ship(b.id)));
+                    if (level.facility.Length > 0) doors.Add((level.facility, () => app.TownWindows.Army(level.facility)));
+                    if (b.type == Voyages.DOCK) doors.Add((b.type, app.Trade.Dock));
+                    if (b.type == Goods.EMBASSY) doors.Add((b.type, app.Trade.Embassy));
+                    if (b.type == WarBase.POST) doors.Add(("war base", () => app.EditBase(true)));
+                }
+                if (doors.Count == 0) return;
+                (string name, System.Action open) = doors[chance.Next(doors.Count)];
+                Do("town | room " + name);
+                open();
+            }
+            else if (what < 8)
+            {
+                string tab = new[] { "board", "members", "troops", "war", "glory", "laws", "help", "perks" }[chance.Next(8)];
+                Do("town | room alliance " + tab);
+                app.Alliance.Open(tab);
+            }
+            else if (what == 8)
+            {
+                Do("town | room log");
+                app.Reports.Open();
+            }
+            else if (what == 9)
+            {
+                string unit = content.units.Where(u => u.trainable).ElementAt(chance.Next(content.units.Count(u => u.trainable))).id; // the others have no such window
+                Do("town | room troop " + unit);
+                app.Troops.Open(unit);
+            }
+            else if (what == 10)
+            {
+                Do("town | room roads");
+                app.Depot.Roads();
+            }
+            else
+            {
+                List<Content.BuildingDef> can = content.buildings.Where(d => v.buildings.Count(b => b.type == d.id) < app.Client.Rules.Allowed(v, d)).ToList();
+                if (can.Count == 0) return;
+                string type = can[chance.Next(can.Count)].id;
+                Do("town | in hand " + type);
+                app.Town.BeginPlacing(type);
             }
         }
 
