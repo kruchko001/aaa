@@ -7,7 +7,7 @@ namespace Astra.Sim
     /// <summary>Every input of a battle, frozen when the battle is offered. A battle or replay reads
     /// nothing else: no live content, no live village, no clock (research C10 rule 6).</summary>
     public sealed class BattleRecord {
-        /// <summary>Raise when any simulation rule changes. Records of a version that is not known are refused, never guessed at.</summary>
+        /// <summary>Raise when any simulation rule changes. Records of a version that is not known are refused, never guessed at: raise the protocol too.</summary>
         public const int SIM_VERSION = 10;
         /// <summary>Whoever walks stays on the way that was found, even if a wall falls somewhere else. Before, everybody looked for a new one.</summary>
         public const int KEEPS_WAY = 6;

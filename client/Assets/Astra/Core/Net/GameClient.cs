@@ -56,7 +56,7 @@ namespace Astra.Net
     /// </summary>
     public sealed class GameClient
     {
-        public const int Protocol = 16;
+        public const int Protocol = 17;
         /// <summary>Under this name the store keeps the key to the town. It must never get lost.</summary>
         public const string AccountKey = "account";
         private const string UnsentKey = "unsent";

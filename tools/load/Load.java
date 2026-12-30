@@ -45,7 +45,7 @@ import java.util.zip.Inflater;
  * What is written says when: "news" is how long it takes until an ally has it.
  */
 public class Load {
-    static final String PROTOCOL = System.getProperty("protocol", "16");
+    static final String PROTOCOL = System.getProperty("protocol", "17");
     /** What usually stands in requests and answers (Wire.java): with it both travel packed, as those of the app do. Without the file they travel as they are. */
     static final byte[] USUAL = usual(Path.of(System.getProperty("wire", "golden/wire.json")));
     static final boolean LINE = Boolean.getBoolean("line");

@@ -8,7 +8,7 @@ import java.util.List;
  * nothing else: no live content, no live village, no clock (research C10 rule 6).
  */
 public final class BattleRecord {
-    /** Raise when any simulation rule changes. Records of a version that is not known are refused, never guessed at. */
+    /** Raise when any simulation rule changes. Records of a version that is not known are refused, never guessed at: raise the protocol too. */
     public static final int SIM_VERSION = 10;
     /** Whoever walks stays on the way that was found, even if a wall falls somewhere else. Before, everybody looked for a new one. */
     public static final int KEEPS_WAY = 6;

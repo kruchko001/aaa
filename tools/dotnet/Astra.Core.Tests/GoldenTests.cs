@@ -52,6 +52,17 @@ public class GoldenTests
 
     public sealed class Changed { public JToken old = null!, now = null!, change = null!; }
 
+    /// <summary>
+    /// An app that does not know the version of a battle cannot show it. So whoever raises SIM_VERSION raises the protocol as well, in the app and in the server:
+    /// then the server asks older apps to update before they get to a battle.
+    /// </summary>
+    [Fact]
+    public void ANewBattleVersionComesWithANewProtocol()
+    {
+        Assert.Equal((10, 17), (Astra.Sim.BattleRecord.SIM_VERSION, Astra.Net.GameClient.Protocol));
+        Assert.Contains("min-protocol: " + Astra.Net.GameClient.Protocol + "\n", File.ReadAllText(Path.Combine(Root, "server/app/src/main/resources/application.yml")));
+    }
+
     /// <summary>What the server says has changed makes the new document out of the old one.</summary>
     [Fact]
     public void ChangesLeadToTheSame()

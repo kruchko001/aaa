@@ -145,7 +145,7 @@ public sealed class FakeServer : ITransport
         if (loseRequest()) return Task.FromResult(new HttpReply(0, ""));
         Assert.Equal(method == "POST", body != null);
         bool open = path is "/v1/accounts" or "/v1/sessions" || path.StartsWith("/v1/content/") || path.StartsWith("/v1/words/");
-        Assert.Equal(open ? "16" : null, headers.GetValueOrDefault("X-Astra-Protocol")); // the session remembers it
+        Assert.Equal(open ? GameClient.Protocol.ToString() : null, headers.GetValueOrDefault("X-Astra-Protocol")); // the session remembers it
         Assert.Equal(!open, headers.ContainsKey("Authorization"));
         lastHeaders = headers;
         asked.Add((clock.Milliseconds, path.Split('?')[0]));
