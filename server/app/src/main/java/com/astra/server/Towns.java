@@ -141,7 +141,7 @@ public class Towns {
         h.alliance = r.alliance();
         h.season = r.season();
         TreeMap<String, Integer> passed = r.laws() == null ? new TreeMap<>() : json.read(r.laws(), LEVELS);
-        // a law counts from the day it was passed, but not before the town was last written down or its owner joined
+        // laws count from the day the last of them was passed, but not before the town was last written down or its owner joined
         long since = r.laws() == null ? now : Math.min(now, Math.max(r.at(), Math.max(r.lawsAt(), r.joinedAt())));
         h.told = tell(h.village, passed, since, h.season.step(), r.allianceStep(), h.alliance == null ? 0 : content.alliances.levelFor(r.allianceXp()), now);
         return h;
@@ -251,7 +251,9 @@ public class Towns {
         List<Live.Event> dropping = live.dropping(h.alliance != null, rules.era(h.village), now);
         Village seen = h.village;
         boolean drops = dropping.stream().anyMatch(e -> rules.emissary.due(seen, e.def().id, e.def().drops, e.endsAt(), now));
-        if (h.told || h.village.truceMs > 0 || drops) { // written down at once, so that it counts from the same moment whoever looks next
+        // others look for the age and the Command Post in columns of their own
+        boolean grown = rules.era(h.village) != h.row.era() || WarBase.ready(h.village) != h.row.post();
+        if (h.told || h.village.truceMs > 0 || drops || grown) { // written down at once, so that it counts from the same moment whoever looks next
             long account = h.id;
             h = together.execute(s -> {
                 Held whole = lock(account);

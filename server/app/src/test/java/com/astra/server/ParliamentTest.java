@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.astra.rules.Action;
+import com.astra.rules.Haste;
 import com.astra.rules.Laws;
 import com.astra.rules.Village;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -273,6 +274,40 @@ class ParliamentTest extends OnServer {
         assertEquals("OK", a.act(a.action("cancel", "", farm, 0, 0, 1)));
         assertEquals(0, us.get(2).get("/v1/alliance").body().get("helps").size(), "nobody is asked to help with what has been called off");
         assertEquals("NOTHING_THERE", membership(us.get(2), "help", "target", build).code());
+    }
+
+    /** The second place of a house is helped as well, and whoever helps may have finished their Parliament this very moment. */
+    @Test
+    void helpForTheSecondPlaceFromANewParliament() {
+        List<Player> us = parliament(2);
+        Player a = us.get(0);
+        Player b = us.get(1);
+        pass(a, "{\"l-helplibrary\":5}");
+        String second = Laws.LIBRARY + Haste.SECOND;
+        a.edit(h -> {
+            house(h.village, "library", 1);
+            h.village.desks.add(Laws.LIBRARY);
+            Village.Lesson l = new Village.Lesson();
+            l.subject = "tech-croprotation";
+            l.startedAt = clock.now;
+            l.endsAt = clock.now + 10 * HOUR;
+            h.village.lessons.put(second, l);
+        });
+        long ends = a.village().lessons.get(second).endsAt;
+        ok(membership(a, "askHelp", "unit", "library", "target", 0));
+        long id = b.get("/v1/alliance").body().get("helps").get(0).get("id").asLong();
+        assertEquals("FACILITY_REQUIRED", membership(b, "help", "target", id).code());
+        b.edit(h -> {
+            house(h.village, "parliament", 1);
+            Village.Building p = h.village.buildings.stream().filter(x -> x.type.equals("parliament")).findFirst().orElseThrow();
+            p.level = 0;
+            p.job = new Village.Job();
+            p.job.startedAt = clock.now;
+            p.job.endsAt = clock.now + 1_000;
+        });
+        clock.forward(2_000);
+        ok(membership(b, "help", "target", id));
+        assertEquals(ends - 45 * 60_000L, a.village().lessons.get(second).endsAt);
     }
 
     @Test

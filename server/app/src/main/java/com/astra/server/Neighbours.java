@@ -55,7 +55,7 @@ public class Neighbours {
 
     /** Everybody in the alliance may attack this town, or its War Base: nobody loses anything. A new challenge takes the place of the last one. */
     void open(long account, long alliance, String name, boolean war, long now) {
-        long last = db.sql("SELECT COALESCE(MAX(at), 0) FROM challenge WHERE account_id = ?").param(account).query(Long.class).single();
+        long last = db.sql("SELECT COALESCE(MAX(ABS(at)), 0) FROM challenge WHERE account_id = ?").param(account).query(Long.class).single();
         if (now - last < PAUSE_MS) {
             throw ApiException.conflict("TOO_FAST");
         }
@@ -65,8 +65,9 @@ public class Neighbours {
         wars.news(alliance, now, "challenge", name, war ? "war" : "home", id);
     }
 
+    /** It stands no longer. When it was posted is kept, as a time below zero, because the pause before the next one still counts from there. */
     void close(long account) {
-        db.sql("UPDATE challenge SET at = LEAST(at, ?) WHERE account_id = ?").params(clock.millis() - OPEN_MS, account).update();
+        db.sql("UPDATE challenge SET at = -at WHERE account_id = ? AND at > 0").param(account).update();
     }
 
     /** All that stand in this alliance, the newest first. */

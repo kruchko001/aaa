@@ -41,6 +41,7 @@ BUILDINGS.update(WORN, **{
     "wider": "{1}: +{0} tiles of blast radius", "first": "{1}: the first defender comes out {0}% sooner", "sees": "{1}: notices attackers {0} tiles farther away",
     "lures": "{1}: draws defenders {0} tiles farther away", "safe": "{1}: defenders are protected in their first {0} seconds", "gunners": "{1}: one Machine Gun Infantry comes along with up to three defenders",
     "decoys": "{1}: one Decoy Soldier comes along with up to five defenders", "loyal": "{1}: nobody makes its defenders change sides", "steady": "{1}: nothing slows its defenders",
+    "slows": "{1}: whoever it hits is {0}% slower for four seconds",
     "sooner": "{1}: defenders come out {0} s sooner", "heal": "{1}: +{0}% from whatever mends them", "blasts": "{1}: every shot also hits whoever stands close by",
     "flares": "{1}: call for a Signal Flare when they fall", "might": "{1}: +{0}% hitpoints and damage", "foe:strength": "Enemy {1}: -{0}% hitpoints", "foe:guns": "Enemy {1}: -{0}% damage", "foe:quick": "Enemy {1}: -{0}% attack speed"})
 OTHERS = {"guard:hp": "{1} in defense: +{0}% hitpoints", "guard:damage": "{1} in defense: +{0}% damage", "guard:speed": "{1} in defense: +{0}% speed", "guard:quick": "{1} in defense: +{0}% attack speed", "foe:quick": "Invading {1}: -{0}% attack speed",
@@ -148,7 +149,7 @@ SINGLE = {
     "explodes:shooting": ("Enemy defenses explode when they fall", "a"), "flares:walls": ("The first wall that falls calls out all defenders nearby", "d"),
     "opens:rocketarsenal": ("The Rocket Arsenal can be built", "d"),
     "help:university": ("Allies can shorten research in your University: level {0}", "e"), "parliament:cannon": ("A cannon defends your Parliament", "d"),
-    "parliament:guards": ("Defenders come out of your Parliament", "d"), "manuals:wall": ("Raising a wall takes {0} fewer Upgrade Manuals", "e"),
+    "gunners:castle": ("The defenders who come out for your Generals are Machine Gun Infantry", "d"), "parliament:guards": ("Defenders come out of your Parliament", "d"), "manuals:wall": ("Raising a wall takes {0} fewer Upgrade Manuals", "e"),
     # so much less, after everything that is counted in percent
     "off:economy": ("Economic buildings cost {0} less food or gold", "e"), "off:army": ("Army buildings cost {0} less food or gold", "e"), "off:army:oil": ("Army buildings cost {0} less oil", "e"),
     "off:defence": ("Defensive buildings cost {0} less food or gold", "e"), "off:defence:oil": ("Defensive buildings cost {0} less oil", "e"), "off:core": ("The Town Center costs {0} less food and gold", "e"),

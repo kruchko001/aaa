@@ -241,6 +241,7 @@ class EventsTest extends OnServer {
         assertEquals(List.of("f0", "f1"), names(e.get("ready")));
         assertEquals(1, e.get("place").asInt());
         assertEquals(0, event(c, "front").get("ready").size(), "who has done nothing for it gets nothing");
+        assertEquals(10, event(c, "front").get("counters").get("stars").asInt(), "but sees how far the others have come");
         ok(prize(a, "claim", id, "f0"));
         ok(prize(b, "claim", id, "f0"));
 
@@ -257,6 +258,38 @@ class EventsTest extends OnServer {
         assertEquals(List.of(), names(event(b, "front").get("ready")), "everything that waits, in one go");
         assertEquals("NOTHING_THERE", prize(b, "claim", id, "all").code());
         assertTrue(names(event(a, "front").get("ready")).contains("f1"), "and only one's own");
+    }
+
+    /** An Event Pass bought in one alliance binds nobody to it: the first contribution does. */
+    @Test
+    void thePassBindsToNoAlliance() {
+        Player a = alliance(1).get(0);
+        Player b = alliance(1).get(0);
+        Player c = lord();
+        ok(membership(c, "join", "target", a.town().get("membership").get("id").asLong()));
+        List.of(a, b, c).forEach(this::strong);
+        live.turn();
+        clock.forward(content.events.countdownHours * HOUR);
+        c.edit(h -> h.village.resources.put("crowns", 1_000L));
+        ok(prize(c, "pass", event(c, "front").get("id").asLong(), ""));
+        ok(membership(c, "leave"));
+        clock.forward(48 * HOUR);
+        ok(membership(c, "join", "target", b.town().get("membership").get("id").asLong()));
+        assertEquals(5, raid(c).get("result").get("stars").asInt());
+        assertEquals(5, event(b, "front").get("counters").path("stars").asInt());
+        assertEquals(0, event(a, "front").get("counters").path("stars").asInt());
+    }
+
+    /** What the nation adds to the loot counts in the campaign too, and where a raid wins no star. */
+    @Test
+    void theNationAddsToAllLoot() {
+        Player me = new Player();
+        strong(me);
+        me.edit(h -> h.village.nation = "england");
+        JsonNode outcome = fight(me, me.offer("fertile-crescent")).get("outcome");
+        long loot = outcome.get("result").get("loot").get(0).asLong();
+        assertTrue(loot > 0);
+        assertEquals(loot * 15 / 100, outcome.get("bonus").path("food").asLong());
     }
 
     /** Nobody has to wait for anybody: allies who win at the same moment all count. */

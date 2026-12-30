@@ -561,7 +561,6 @@ namespace Astra.Rules
             if (f.wing != "") {
                 rules.Keeping(v, now, () => f.wing = "");
             }
-            v.Count("crafted", 1);
             return VillageRules.OK;
         }
 
@@ -570,6 +569,7 @@ namespace Astra.Rules
                 if (l.subject == "" + f.id) {
                     f.rank++;
                     v.Count("unlocked", 1);
+                    v.Count("crafted", 1); // not when it begins: that can still be called off for nothing
                 }
             }
         }

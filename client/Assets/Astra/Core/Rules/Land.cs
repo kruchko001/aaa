@@ -13,6 +13,7 @@ namespace Astra.Rules
         public const string YARD = "yard";
         public const string CAMP = "mercenarycamp";
         public const string GAME = "game";
+        public const string RUINS = "ruins";
         /// <summary>Under the Animal Blessing game comes as often as in this age, however far the town is.</summary>
         private const int BLESSED = 3;
         /// <summary>Great game, which is rare.</summary>
@@ -525,6 +526,7 @@ namespace Astra.Rules
             string what = Hunted(t) ? "hunted" : Cleared(t) ? "cleared" : t.group == "" ? "gathered" : "found";
             v.Count(what, 1);
             v.Count(what + ":" + t.id, Hunted(t) || t.group == "" ? 1 : 0); // some quests ask for one kind of game, or for trees and not for mines
+            v.Count("cleared", t.id.StartsWith(RUINS) ? 1 : 0); // they cost nothing, but they are in the way as well
         }
 
         // ------------------------------------------------------------------ roads

@@ -114,7 +114,7 @@ namespace Astra.Game
         internal string PlaceOf(string what) => Village.lessons.Where(l => l.Value.subject == what).Select(l => l.Key).FirstOrDefault();
 
         /// <summary>There is a free place, and something to learn.</summary>
-        private bool Free(string house) => Place(house) && Lessons(house).Any(l => Growth.LessonGate(Village, l) == VillageRules.OK && !Taught(l));
+        private bool Free(string house) => Place(house) && Lessons(house).Any(l => Growth.LessonGate(Village, l) == VillageRules.OK && !Growth.ByManuals(l, Growth.LevelOf(Village, l) + 1) && !Taught(l));
 
         private IEnumerable<string> Lessons(string house) =>
             house == Growth.CASTLE ? Content.units.Where(u => u.general).Select(u => u.id) : house == Command.LESSON ? Content.growth.commanders.Select(c => c.unit)
@@ -286,7 +286,8 @@ namespace Astra.Game
             (Pic look, string name) = Taught(l);
             RectTransform row = TownWindows.Shelf(column, look, 88);
             Ui.Countdown(TownWindows.Words(row, name, ""), l.startedAt, l.endsAt);
-            app.Alliance.HelpButton(row, place, 0);
+            string first = place.EndsWith(Haste.SECOND) ? place.Substring(0, place.Length - Haste.SECOND.Length) : place;
+            if (place == first || !Village.lessons.ContainsKey(first)) app.Alliance.HelpButton(row, first, 0); // help goes to the first place as long as something is learned there
             app.Haste.Button(row, place);
             Kit.Size(Kit.Button(row, Texts.Get("cancel"), () => Ui.Stop(name, new PlayerAction { type = "cancelLesson", target = place }), Kit.Warn), 110, 54);
         }
@@ -318,6 +319,7 @@ namespace Astra.Game
         internal string Hindrance(string house, string what, string gate)
         {
             int next = Growth.LevelOf(Village, what) + 1;
+            if (gate == VillageRules.OK && Growth.ByManuals(what, next)) return Texts.Get("general.manuals", Rules.haste.Manuals(next));
             if (gate == VillageRules.OK) return Texts.Get("takes", Texts.Time(Growth.LessonMs(Village, what, next))) + Brings(what, next);
             if (gate == VillageRules.LESSON_REQUIRED) return Texts.Get("why.LESSON_REQUIRED");
             string needed = Content.Field(Content.Subject(what)?.field ?? "")?.building ?? "";
@@ -332,7 +334,7 @@ namespace Astra.Game
         {
             Bag price = Growth.LessonPrice(Village, what, level);
             long ms = Growth.LessonMs(Village, what, level);
-            bool able = gate == VillageRules.OK && (ms == 0 || Place(house)) && !Taught(what);
+            bool able = gate == VillageRules.OK && (ms == 0 || Place(house)) && !Taught(what) && !Rules.voyages.Has(Village, what);
             void Begun() => App.Sound.Play("study");
             Ui.Buy(row, word, price, () => app.Try(new PlayerAction { type = "learn", target = what }, Begun), 176, 66, 0, true).interactable = able;
             if (ms > 0) app.Haste.AtOnce(row, new PlayerAction { type = "learn", target = what }, price, ms, able, () => PlaceOf(what), Begun, 126, 66);
@@ -427,7 +429,7 @@ namespace Astra.Game
                         app.Windows.Live(() => rest.text = Absent(id, c));
                     }
                 }
-                if (!last) Learn(row, Growth.CASTLE, u.id, level + 1, gate, Texts.Get(level == 0 ? "general.call" : "general.drill"));
+                if (!last && !Growth.ByManuals(u.id, level + 1)) Learn(row, Growth.CASTLE, u.id, level + 1, gate, Texts.Get(level == 0 ? "general.call" : "general.drill"));
             }
             Note(column, Texts.Get("general.how", Content.growth.rest.attackSeconds / 3600), null, 60);
         }

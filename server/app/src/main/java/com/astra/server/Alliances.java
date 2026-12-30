@@ -49,6 +49,9 @@ public class Alliances {
     /** After these every ally's town has something else to say of the alliance: calls, requests, letters, laws, standing, its name. */
     private static final java.util.Set<String> COUNTED = java.util.Set.of("leave", "mail", "call", "send", "law", "askHelp", "help", "accept", "refuse", "edit", "raise", "lower", "handover", "search", "stopSearch");
 
+    /** The last request for troops, kept with the town while it is in no alliance. */
+    private static final String CALL = "call";
+
     private record Place(long alliance, int standing) {}
 
     private final JdbcClient db;
@@ -221,7 +224,7 @@ public class Alliances {
     }
 
     /**
-     * The leader has not been here for 31 days: the Co-Leader who was here last takes over, and if there is none, whoever else was here last.
+     * The leader has not been here for 31 days: the Co-Leader who was here last takes over, and if none has been here either, whoever else was here last.
      * Looked at whenever a member looks at the alliance, so it costs nothing as long as the leader comes.
      */
     private void replaceLeader(long alliance, long now) {
@@ -234,11 +237,13 @@ public class Alliances {
         if (all.size() < 2 || all.get(0).standing != LEADER || now - all.get(0).at < LEFT_MS) {
             return;
         }
-        Seen next = all.get(1);
-        for (Seen s : all.subList(1, all.size())) {
-            next = next.standing != CO_LEADER && s.at > next.at ? s : next;
+        Seen next = null;
+        for (Seen s : all.subList(1, all.size())) { // whoever has been away as long cannot lead either
+            if (now - s.at < LEFT_MS && (next == null || next.standing != CO_LEADER && s.at > next.at)) {
+                next = s;
+            }
         }
-        if (now - next.at >= LEFT_MS) {
+        if (next == null) {
             return;
         }
         db.sql("UPDATE alliance_member SET standing = ? WHERE account_id = ?").params(ALLY, all.get(0).account).update();
@@ -289,7 +294,11 @@ public class Alliances {
         Towns.Held h = towns.lock(account);
         rules.settle(h.village, now);
         h.village.count("joined", 1);
+        Long called = h.village.helpAt.remove(CALL);
         towns.save(h); // from now on the laws of the alliance count
+        if (called != null) {
+            db.sql("UPDATE alliance_member SET call_at = ? WHERE account_id = ?").params(called, account).update();
+        }
         tournament.joins(account, alliance, now);
         note(db, List.of(alliance));
     }
@@ -341,10 +350,15 @@ public class Alliances {
     }
 
     private void out(long alliance, long account) {
+        long called = db.sql("SELECT call_at FROM alliance_member WHERE account_id = ?").param(account).query(Long.class).optional().orElse(0L);
         db.sql("DELETE FROM alliance_member WHERE account_id = ? AND alliance_id = ?").params(account, alliance).update();
         db.sql("UPDATE alliance SET members = members - 1 WHERE id = ?").param(alliance).update();
         parliament.withdraw(account);
-        towns.touch(account); // its laws no longer count
+        Towns.Held h = towns.lock(account);
+        if (clock.millis() - called < alliances.askMinutes * 60_000L) { // whoever joins the next one, or this one again, still has to wait
+            h.village.helpAt.put(CALL, called);
+        }
+        towns.saveTheirs(h); // its laws no longer count
         note(db, List.of(alliance));
     }
 

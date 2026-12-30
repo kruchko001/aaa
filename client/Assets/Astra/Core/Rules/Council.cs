@@ -283,7 +283,7 @@ namespace Astra.Rules
         /// <summary>target is the way, count one councilor or, for Crowns, as many as come at once.</summary>
         internal string Invite(Village v, PlayerAction a, long now) {
             InviteDef r = Way(a.target);
-            if (r == null || a.count != 1 && a.count != r.many) {
+            if (r == null || a.count < 1 || a.count != 1 && a.count != r.many) {
                 return VillageRules.BAD_REQUEST;
             }
             if (rules.growth.Seats(v, HOUSE) == 0) {

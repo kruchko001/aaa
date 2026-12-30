@@ -21,6 +21,7 @@ public final class Land {
     public static final String YARD = "yard";
     public static final String CAMP = "mercenarycamp";
     public static final String GAME = "game";
+    public static final String RUINS = "ruins";
     /** Under the Animal Blessing game comes as often as in this age, however far the town is. */
     private static final int BLESSED = 3;
     /** Great game, which is rare. */
@@ -533,6 +534,7 @@ public final class Land {
         String what = hunted(t) ? "hunted" : cleared(t) ? "cleared" : t.group.isEmpty() ? "gathered" : "found";
         v.count(what, 1);
         v.count(what + ":" + t.id, hunted(t) || t.group.isEmpty() ? 1 : 0); // some quests ask for one kind of game, or for trees and not for mines
+        v.count("cleared", t.id.startsWith(RUINS) ? 1 : 0); // they cost nothing, but they are in the way as well
     }
 
     // ------------------------------------------------------------------ roads

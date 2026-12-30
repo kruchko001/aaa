@@ -206,7 +206,7 @@ class BattleTest {
         attacker.generals.get("napoleon").trained = true;
         attacker.generals.get("napoleon").level = 5;
         attacker.leader = "napoleon";
-        for (String army : List.of("t-phalanx", "t-raider", "t-greekfire")) {
+        for (String army : List.of("t-phalanx", "t-raider", "t-greekfire", "x-aerial-strike", "x-green-standard")) {
             attacker.stock.put(army, 1);
         }
         for (String kept : List.of("betrayal", "assaultrally")) {
@@ -252,6 +252,9 @@ class BattleTest {
             arm(defender, arms);
         }
         RecordBuilder.Edge edge = RecordBuilder.Edge.of(CONTENT, 25, 25).with(RULES.growth.shieldOf(defender, true));
+        if (arms == MIGHTY) {
+            edge.shield.add("blasts:snipertower", 10);
+        }
         edge.allies = RECORDS.coalitionTroops(attacker, "attack", 14);
         edge.hosts = RECORDS.hosts(defender, 22, List.of(sent), Map.of("t-bowman", 2));
         g.record = RECORDS.build(attacker, RECORDS.warLayoutOf(defender), defender.nation, RULES.raidable(defender, era), seed, edge);
@@ -331,6 +334,12 @@ class BattleTest {
             assertEquals(8, g.record.simVersion);
         }
         same(last);
+        GoldenBattle[] documented = Golden.JSON.readValue(Golden.dir().resolve("battles-9.json").toFile(), GoldenBattle[].class);
+        assertTrue(documented.length >= 41);
+        for (GoldenBattle g : documented) {
+            assertEquals(9, g.record.simVersion);
+        }
+        same(documented);
         for (GoldenBattle g : all) {
             assertEquals(BattleRecord.OLDEST, g.record.simVersion);
         }

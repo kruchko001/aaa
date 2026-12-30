@@ -753,7 +753,8 @@ public final class RecordBuilder {
         s.range = lv.range == 0 ? 0 : more(lv.range, shield.about("reach:", def)) + TENTH * shield.about("farther:", def);
         s.minRange = lv.minRange;
         s.flight = lv.flightMs == 0 ? 0 : ticks(lv.flightMs);
-        s.splash = lv.splash == 0 ? (shield.about("blasts:", def) > 0 ? BLASTS : 0) : more(lv.splash, shield.about("splash:", def)) + TENTH * shield.about("wider:", def);
+        s.near = lv.splash == 0 && lv.damage > 0 && shield.about("blasts:", def) > 0 ? BLASTS : 0;
+        s.splash = lv.splash == 0 ? 0 : more(lv.splash, shield.about("splash:", def)) + TENTH * shield.about("wider:", def);
         s.scatter = lv.scatter;
         s.aims = lv.aims;
         s.pulses = def.pulses;
@@ -790,7 +791,7 @@ public final class RecordBuilder {
             s.guardMost = trap ? 0 : lv.guardCount + extra;
             s.guardFirstMore = trap ? 0 : edge.more;
         } else if (extra > 0 && MILITIA.containsKey(def.id)) {
-            call(r, s, MILITIA.get(def.id), lv.era, extra, edge);
+            call(r, s, shield.about("gunners:", def) > 0 ? GUNNER : MILITIA.get(def.id), lv.era, extra, edge);
         }
         int own = def.id.equals(Laws.PARLIAMENT) ? shield.of("parliament:guards") / 10 : 0;
         if (own > 0) {
@@ -938,22 +939,23 @@ public final class RecordBuilder {
         int second = decoys ? weakened(r, decoy, decoy.top(era), "", equipped(decoy, shield, part, def), foe, frail) : -1;
         BattleRecord.GuardGroup own = s.guards.remove(s.guards.size() - 1);
         for (int i = 1; i <= own.count; i++) {
-            line(s, own.stat);
+            line(s, own.stat, false);
             if (gunners && (i % PER_GUNNER == 0 || i == own.count)) {
-                line(s, first);
+                line(s, first, !def.is("trap"));
             }
             if (decoys && (i % PER_DECOY == 0 || i == own.count)) {
-                line(s, second);
+                line(s, second, !def.is("trap"));
             }
         }
     }
 
     /** One more at the end of the line. */
-    private static void line(BattleRecord.StructureStat s, int stat) {
+    private static void line(BattleRecord.StructureStat s, int stat, boolean along) {
         BattleRecord.GuardGroup last = s.guards.isEmpty() ? null : s.guards.get(s.guards.size() - 1);
         if (last == null || last.stat != stat) {
             last = new BattleRecord.GuardGroup();
             last.stat = stat;
+            last.along = along;
             s.guards.add(last);
         }
         last.count++;
@@ -1124,6 +1126,9 @@ public final class RecordBuilder {
         donatedTactics.forEach((id, count) -> {
             TacticDef t = content.tactic(id);
             all.add(host(Goods.STRONGHOLD, t.unit, content.unit(t.unit).top(era), t.amounts.get(0) * count, 0, "", ""));
+            for (Content.CrewDef c : t.crew) {
+                all.add(host(Goods.STRONGHOLD, c.unit, content.unit(c.unit).top(era), c.count * count, 0, "", ""));
+            }
         });
         return all;
     }
@@ -1421,6 +1426,13 @@ public final class RecordBuilder {
                     UnitDef also = content.unit(def.also);
                     s.also = add(r, also, also.top(rules.era(attacker)), attacker.nation, power(also, attacker, edge, arms, ""), edge);
                     s.alsoCount = def.alsoCount;
+                }
+                for (Content.CrewDef c : def.crew) {
+                    UnitDef other = content.unit(c.unit);
+                    BattleRecord.CrewStat more = new BattleRecord.CrewStat();
+                    more.stat = add(r, other, c.level, attacker.nation, power(other, attacker, edge, arms, ""), edge);
+                    more.count = c.count;
+                    s.crew.add(more);
                 }
                 break;
             case "bar":

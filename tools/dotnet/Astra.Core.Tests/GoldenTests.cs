@@ -126,6 +126,12 @@ public class GoldenTests
         Assert.All(older, g => Assert.Equal(BattleRecord.OLDEST, g.record.simVersion));
         List<GoldenBattle> later = JsonConvert.DeserializeObject<List<GoldenBattle>>(File.ReadAllText(Path.Combine(Root, "golden/battles-7.json")))!;
         Assert.All(later, g => Assert.Equal(7, g.record.simVersion));
+        foreach (int version in new[] { 8, 9 })
+        {
+            List<GoldenBattle> last = JsonConvert.DeserializeObject<List<GoldenBattle>>(File.ReadAllText(Path.Combine(Root, $"golden/battles-{version}.json")))!;
+            Assert.All(last, g => Assert.Equal(version, g.record.simVersion));
+            later.AddRange(last);
+        }
         foreach (GoldenBattle g in Battles.Concat(older).Concat(later))
         {
             Battle b = new(g.record);

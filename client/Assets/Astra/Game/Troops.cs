@@ -26,15 +26,15 @@ namespace Astra.Game
             Hp = (int)VillageRules.More(l.hp + (skilled?[0] ?? 0), All("hp:") + Laden("hp"));
             Damage = (int)VillageRules.More(l.damage + (skilled?[1] ?? 0), 10 * rules.Bonus(v.nation, "damage") + All("damage:") + (u.heals ? rules.growth.Tenths(v, "healing", false) : 0) + Laden("damage"));
             Period = (own != null ? own.periodMs : u.PeriodAt(level)) * 1000 / (1000 + All("quick:") + Laden("quick"));
-            Range = (int)VillageRules.More(own != null ? own.range : u.RangeAt(level), All("reach:"));
+            Range = (int)VillageRules.More(own != null ? own.range : u.RangeAt(level), All("reach:")) + 100 * All("farther:");
             Speed = (int)VillageRules.More(u.speed, rules.growth.Tenths(v, "speed", false) + All("speed:"));
-            Splash = (int)VillageRules.More(u.splash, All("splash:"));
+            Splash = (int)VillageRules.More(u.splash, All("splash:")) + 100 * All("wider:");
             More = All("bonus:");
             Against = own?.against ?? u.AgainstAt(level);
         }
 
-        /// <summary>What a blow counts against this mark: whatever adds to it adds to what is more than usual.</summary>
-        public int Versus(string mark) => Against.Or(mark, 100) is var n && n > 100 ? n + More / 10 : n;
+        /// <summary>What a blow counts against this mark: whatever adds to it adds to what is more than usual, or to the only mark there is.</summary>
+        public int Versus(string mark) => !Against.TryGetValue(mark, out int n) ? 100 : n > 100 || Against.Count == 1 ? n + 10 * More : n;
 
         /// <summary>Damage or healing in one second, in percent of the usual where there is a bonus.</summary>
         public long Rate(int percent = 100) => Damage * 10L * percent / Period;

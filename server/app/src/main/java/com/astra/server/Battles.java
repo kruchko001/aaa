@@ -755,6 +755,26 @@ public class Battles {
         return true;
     }
 
+    /** What the nation, laws, councilors and others add to the loot. It comes on top: it takes nothing more from whoever was attacked, or from a target of the campaign. */
+    private void looted(Towns.Held me, Row b, Map<String, Long> carried, Map<String, Integer> looter, Map<String, Long> bonus, long now) {
+        carried.forEach((r, n) -> {
+            long more = rules.grant(me.village, r, n * looter.get(r) / 100);
+            if (more > 0) {
+                bonus.put(r, more);
+            }
+        });
+        rules.goods.collected(me.village, bonus);
+        towns.book(me.id, b.id, "loot-bonus", bonus, 1, now);
+    }
+
+    /** The town belongs to nobody any more, unless somebody else has found it since the time of this battle ran out. */
+    private static void free(Towns.Held town, Row b) {
+        if (town.heldBy == b.attacker) {
+            town.raidedUntil = 0;
+            town.heldBy = 0;
+        }
+    }
+
     /** As if it had never begun: the army and its tactics are home, the other side is free, and a Strike or an attack in the war is given back. Only a shield that ended with it is gone. */
     private void callOff(Row b, BattleRecord record, String state) {
         long now = clock.millis();
@@ -762,8 +782,7 @@ public class Battles {
         Towns.Held me = both[0];
         rules.settle(me.village, now);
         if (both[1] != null) {
-            both[1].raidedUntil = 0;
-            both[1].heldBy = 0;
+            free(both[1], b);
             towns.saveTheirs(both[1]);
         }
         if (!b.kind.equals(STRIKE) && !b.kind.equals(FRIENDLY)) {
@@ -779,7 +798,7 @@ public class Battles {
         }
         towns.save(me);
         if (b.kind.equals(WAR)) {
-            wars.takeBack(b.war, b.warSide, b.warPlace, b.warTarget);
+            wars.takeBack(b.war, b.warSide, b.warPlace, b.warTarget, b.deadline);
         }
         db.sql("UPDATE battle SET state = ?, settled_at = ? WHERE id = ?").params(state, now, b.id).update();
     }
@@ -859,8 +878,7 @@ public class Battles {
             theirs = result.stars == 0 ? theirs : -Math.min(theirs, Math.max(0, other.rating - content.rules.startRating));
             me.rating = Math.max(content.rules.startRating, me.rating + change);
             other.rating += theirs;
-            other.raidedUntil = 0;
-            other.heldBy = 0;
+            free(other, b);
             me.placed = true;
             for (Towns.Held h : both) {
                 h.village.most("medals", h.rating);
@@ -912,8 +930,9 @@ public class Battles {
                 rules.gift(me.village, firstClear);
                 towns.book(me.id, b.id, "first-clear", firstClear, 1, now);
             }
+            looted(me, b, carried, looter, bonus, now);
         } else if (b.kind.equals(WAR)) {
-            wars.book(b.war, b.warSide, b.warPlace, b.warTarget, me.name, result);
+            wars.book(b.war, b.warSide, b.warPlace, b.warTarget, b.deadline, me.name, result);
             warLoot.putAll(wars.keep(me.village, b.war, b.warSide, loot));
             towns.book(me.id, b.id, "war-loot", warLoot, 1, now);
             bounty(me, result.stars, wars.owner(b.war, b.warSide, b.warTarget).era(), true).forEach((r, n) -> bonus.put(r, rules.grant(me.village, r, n)));
@@ -941,9 +960,12 @@ public class Battles {
                 goods.forEach((good, n) -> bonus.merge(good, n, Long::sum));
             }
             towns.book(me.id, b.id, "league", bonus, 1, now);
+        } else if (!b.kind.equals(FRIENDLY)) { // no victory, but what was carried off counts like any other loot
+            looted(me, b, carried, looter, bonus, now);
         }
         if (result.stars > 0 && !b.kind.equals(MISSION) && !b.kind.equals(STRIKE) && !b.kind.equals(FRIENDLY)) { // raiders come home with something for the Museum
-            long found = VillageRules.portion(rules.museum.won(result.stars, rules.era(me.village), other == null ? rules.era(me.village) : rules.era(other.village)), 100 + grown(me, "won:fragments"));
+            int theirEra = b.kind.equals(WAR) ? wars.owner(b.war, b.warSide, b.warTarget).era() : rules.era(other == null ? me.village : other.village);
+            long found = VillageRules.portion(rules.museum.won(result.stars, rules.era(me.village), theirEra), 100 + grown(me, "won:fragments"));
             long fragments = rules.grant(me.village, Museum.FRAGMENTS, found);
             if (fragments > 0) {
                 bonus.put(Museum.FRAGMENTS, fragments);

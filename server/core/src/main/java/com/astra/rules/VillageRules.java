@@ -4,6 +4,7 @@ import com.astra.content.Content;
 import com.astra.content.Content.BuildingDef;
 import com.astra.content.Content.BuildingLevel;
 import com.astra.content.Content.TacticDef;
+import com.astra.content.Content.ThingDef;
 import com.astra.content.Content.NationDef;
 import com.astra.content.Content.CoalitionDef;
 import com.astra.content.Content.UnitDef;
@@ -687,6 +688,10 @@ public final class VillageRules {
         for (String hall : v.queues.keySet()) {
             used += quarters(hall).equals(quarters(facility)) ? queued(v, hall) : 0;
         }
+        for (Village.Thing t : v.things) { // armies that somebody has gone to hire
+            ThingDef d = t.errand == null ? null : content.thing(t.kind);
+            used += d != null && d.armies > 0 && quarters(facilityOf(d.army)).equals(quarters(facility)) ? land.armyRoom(d) : 0;
+        }
         return used;
     }
 
@@ -947,6 +952,9 @@ public final class VillageRules {
     private void finishJob(Village v, Village.Building b) {
         long at = b.job.endsAt;
         int before = era(v);
+        if (b.type.equals(Voyages.DOCK)) {
+            voyages.settle(v, at); // what ran out before the new level came is drawn for the old one, whether or not somebody looked
+        }
         if (content.building(b.type).group > 0 || b.type.equals(Laws.PARLIAMENT) || b.type.equals(Growth.MANUFACTORY)) { // these change what the whole town earns, or how much waits
             keeping(v, at, () -> b.level++);
         } else {
@@ -1362,8 +1370,11 @@ public final class VillageRules {
         if (def.is(Land.ROAD)) {
             return land.pave(v, now);
         }
-        if (b.job != null || def.id.equals(Voyages.DOCK) && voyages.busy(v)) {
+        if (b.job != null || def.id.equals(Voyages.DOCK) && voyages.busy(v) || def.id.equals(Growth.LIBRARY) && laws.lesson(v, Growth.LIBRARY) != null) {
             return BUSY;
+        }
+        if (def.id.equals(Growth.CASTLE) && voyages.anybody(v)) {
+            return GENERAL_AWAY;
         }
         if (b.level >= def.levels.size()) {
             return MAX_LEVEL;
@@ -1474,26 +1485,29 @@ public final class VillageRules {
         return taken;
     }
 
-    /** Sets a trap again, or with no building named all that can be paid for. */
+    /** Sets a trap again, or with no building named all of them, for one price. */
     private String rearm(Village v, Action a) {
-        String gate = NOTHING_THERE;
         boolean any = false;
         for (Village.Building b : v.buildings) {
-            if (b.sprung && (a.building == 0 || a.building == b.id)) {
-                String paid = pay(v, content.building(b.type).at(b.level).rearm, 1);
-                any = any || paid.equals(OK);
-                b.sprung = !paid.equals(OK);
-                gate = paid;
+            any = any || b.sprung && (a.building == 0 || a.building == b.id);
+        }
+        if (!any) {
+            return NOTHING_THERE;
+        }
+        String gate = pay(v, rearmPrice(v, a.building), 1);
+        if (gate.equals(OK)) {
+            for (Village.Building b : v.buildings) {
+                b.sprung = b.sprung && a.building != 0 && a.building != b.id;
             }
         }
-        return any ? OK : gate;
+        return gate;
     }
 
-    /** What it costs to set all traps again that have gone off. */
-    public TreeMap<String, Long> rearmPrice(Village v) {
+    /** What it costs to set this trap again that has gone off, or with 0 all of them. */
+    public TreeMap<String, Long> rearmPrice(Village v, int building) {
         TreeMap<String, Long> all = new TreeMap<>();
         for (Village.Building b : v.buildings) {
-            if (b.sprung) {
+            if (b.sprung && (building == 0 || building == b.id)) {
                 for (Map.Entry<String, Long> e : content.building(b.type).at(b.level).rearm.entrySet()) {
                     all.merge(e.getKey(), e.getValue(), Long::sum);
                 }

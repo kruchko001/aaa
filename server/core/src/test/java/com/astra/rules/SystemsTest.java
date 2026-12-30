@@ -231,9 +231,9 @@ class SystemsTest {
         assertEquals(T0 + CONTENT.help.waitHours.get(best - 1) * HOUR, LAWS.helpAgain(v, "building", T0 + HOUR));
         assertEquals(0, LAWS.helpAgain(v, "building", T0 + 24 * HOUR));
         long ends = hall.job.endsAt;
-        LAWS.shorten(v, "building", hall.id, 90 * 60_000, T0 + HOUR);
+        LAWS.shorten(v, "building", hall.id, "library", 90 * 60_000, T0 + HOUR);
         assertEquals(ends - 90 * 60_000, hall.job.endsAt);
-        LAWS.shorten(v, "building", hall.id, ends, T0 + 2 * HOUR);
+        LAWS.shorten(v, "building", hall.id, "library", ends, T0 + 2 * HOUR);
         assertEquals(T0 + 2 * HOUR, hall.job.endsAt, "it ends now, not yesterday");
         RULES.settle(v, T0 + 2 * HOUR);
         assertEquals(21, hall.level);
@@ -248,13 +248,13 @@ class SystemsTest {
             ok(run("learn", CONTENT.growth.subjects.stream().filter(s -> s.school.equals(school) && s.roots.isEmpty()).findFirst().orElseThrow().id, 0, 0, T0));
             ok(LAWS.helpGate(v, school, 0, T0));
             long ends = v.lessons.get(school).endsAt;
-            LAWS.shorten(v, school, 0, 1_000, T0);
+            LAWS.shorten(v, school, 0, v.lessons.get(school).subject, 1_000, T0);
             assertEquals(ends - 1_000, LAWS.workEnds(v, school, 0));
         }
-        LAWS.shorten(v, "library", 0, 365 * DAY, T0 + 1);
+        LAWS.shorten(v, "library", 0, v.lessons.get("library").subject, 365 * DAY, T0 + 1);
         RULES.settle(v, T0 + 1);
         assertEquals(1, v.learned.size());
-        LAWS.shorten(v, "library", 0, 1_000, T0 + 2); // over already: nothing happens
+        LAWS.shorten(v, "library", 0, "", 1_000, T0 + 2); // over already: nothing happens
     }
 
     // ---------------------------------------------------------------- expeditions

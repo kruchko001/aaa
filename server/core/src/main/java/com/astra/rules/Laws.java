@@ -191,8 +191,21 @@ public final class Laws {
             Village.Building b = v.at(building);
             return b == null || b.job == null ? 0 : b.job.endsAt;
         }
-        Village.Lesson l = v.lessons.get(kind);
+        Village.Lesson l = lesson(v, kind);
         return l == null ? 0 : l.endsAt;
+    }
+
+    /** The lesson that help is asked for: the one in that house or, if there is none, the one in its second place. */
+    public Village.Lesson lesson(Village v, String house) {
+        Village.Lesson l = v.lessons.get(house);
+        return l != null ? l : v.lessons.get(house + Haste.SECOND);
+    }
+
+    /** The same for a certain subject, whichever place it is in. */
+    private Village.Lesson lesson(Village v, String house, String subject) {
+        Village.Lesson l = v.lessons.get(house);
+        l = l != null && l.subject.equals(subject) ? l : v.lessons.get(house + Haste.SECOND);
+        return l != null && l.subject.equals(subject) ? l : null;
     }
 
     /** The same for a certain work: the building or the subject on its way to that level. 0 if it is done, called off, or another one by now. */
@@ -201,12 +214,12 @@ public final class Laws {
             Village.Building b = v.at(building);
             return b != null && b.type.equals(what) && b.level + 1 == level ? workEnds(v, kind, building) : 0;
         }
-        Village.Lesson l = v.lessons.get(kind);
-        return l != null && l.subject.equals(what) && v.learned.getOrDefault(what, 0) + 1 == level ? l.endsAt : 0;
+        Village.Lesson l = lesson(v, kind, what);
+        return l != null && v.learned.getOrDefault(what, 0) + 1 == level ? l.endsAt : 0;
     }
 
     /** An ally has helped: the work ends earlier, but never before now. */
-    public void shorten(Village v, String kind, int building, long ms, long now) {
+    public void shorten(Village v, String kind, int building, String what, long ms, long now) {
         if (kind.equals(BUILDING)) {
             Village.Building b = v.at(building);
             if (b != null && b.job != null) {
@@ -214,7 +227,7 @@ public final class Laws {
             }
             return;
         }
-        Village.Lesson l = v.lessons.get(kind);
+        Village.Lesson l = lesson(v, kind, what);
         if (l != null) {
             l.endsAt = Math.max(now, l.endsAt - ms);
         }

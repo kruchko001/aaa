@@ -543,7 +543,7 @@ namespace Astra.Game
                 Words(trap, Texts.Get("trap.sprung"), "", Kit.Bad);
                 Buy(trap, Texts.Get("trap.set"), def.At(b.level).rearm, () => app.Try(new PlayerAction { type = "rearm", building = id }), 200, 62, 0, true);
                 int gone = Village.buildings.Count(o => o.sprung);
-                if (gone > 1) Buy(trap, Texts.Get("trap.all", gone), Rules.RearmPrice(Village), () => app.Try(new PlayerAction { type = "rearm" }), 240, 62, 0, true);
+                if (gone > 1) Buy(trap, Texts.Get("trap.all", gone), Rules.RearmPrice(Village, 0), () => app.Try(new PlayerAction { type = "rearm" }), 240, 62, 0, true);
             }
             if ((def.group > 0 || def.Is(Land.YARD)) && b.job == null)
             {
@@ -605,6 +605,13 @@ namespace Astra.Game
         private IEnumerable<(string, string, string, string)> All(Content.BuildingDef def, Content.BuildingLevel next, int level) =>
             def.gives.Select(g => ("fact-gift", "", Texts.Gives(Content, g.kind, g.amount), (string)null)).Concat(Facts(def, def.At(level), next, level));
 
+        /// <summary>How far a building of this level shoots in this town, in thousandths of a tile.</summary>
+        internal long Reach(Content.BuildingDef def, Content.BuildingLevel level)
+        {
+            Growth.Shield shield = Rules.growth.ShieldOf(Village, false);
+            return level.range == 0 ? 0 : VillageRules.More(level.range, shield.About("reach:", def)) + 100 * shield.About("farther:", def);
+        }
+
         /// <summary>What a level has in this town: with everything the nation, the Library, the University and the others add, as in a battle. Each value has its sign.</summary>
         private IEnumerable<(string, string, string, string)> Facts(Content.BuildingDef def, Content.BuildingLevel a, Content.BuildingLevel b, int level)
         {
@@ -612,7 +619,8 @@ namespace Astra.Game
             (string, string, string, string) ByLevel(string sign, string key, Func<int, string> of) => (sign, Texts.Get("fact." + key), of(level), b == null ? null : of(level + 1));
             int Learned(string kind) => Rules.growth.Tenths(Village, kind, false);
             Growth.Shield shield = Rules.growth.ShieldOf(Village, false);
-            int extra = shield.About("guards:", def) / 10, sooner = shield.About("quick:", def), farther = shield.About("reach:", def), slower = shield.About("slow:", def);
+            int extra = shield.About("guards:", def) / 10, sooner = shield.About("quick:", def), slower = shield.About("slow:", def);
+            long Period(int ms) => Math.Max(Content.rules.tickMs, ms - 100 * shield.About("sooner:", def)) * 1000L / (1000 + sooner);
             if (!def.Is("trap") && !def.Is(Land.YARD)) yield return ByLevel("fact-health", "hp", n => Texts.Number(VillageRules.More(def.HpAt(n, Rules.Era(Village)), shield.Solid(def))));
             foreach (string id in Content.resources.Select(r => r.id).Append(Museum.FRAGMENTS))
                 if (a.stores.Or(id, 0) > 0 || (b != null && b.stores.Or(id, 0) > 0))
@@ -626,10 +634,11 @@ namespace Astra.Game
                 yield return ByLevel("fact-room", "holds", n => Texts.Number(Rules.Holds(Village, def, n)));
             }
             if (a.capacity > 0) yield return a.facility == Hired ? Fact("mercenary", "armies", l => Rules.Manned(Village, a.facility, l.capacity).ToString()) : Fact("fact-army", "capacity", l => Rules.Manned(Village, a.facility, l.capacity).ToString());
+            if (a.army > 0) yield return Fact("fact-army", "capacity", l => Texts.Number(Rules.With(Village, "capacity", l.army)));
             if (a.citizens > 0) yield return Fact("citizen", "citizens", l => l.citizens.ToString());
             if (a.damage > 0) yield return Fact("fact-damage", "damage", l => Texts.Number(VillageRules.More(l.damage, shield.Sharp(def))));
-            if (a.damage > 0 && a.periodMs > 0) yield return Fact("fact-time", "period", l => Texts.Tenths(l.periodMs * 1000L / (1000 + sooner)) + Texts.Get("time.s"));
-            if (a.range > 0) yield return Fact("fact-range", "range", l => Texts.Tenths(VillageRules.More(l.range, farther)));
+            if (a.damage > 0 && a.periodMs > 0) yield return Fact("fact-time", "period", l => Texts.Tenths(Period(l.periodMs)) + Texts.Get("time.s"));
+            if (a.range > 0) yield return Fact("fact-range", "range", l => Texts.Tenths(Reach(def, l)));
             if (a.damage > 0 && a.aims != "all") yield return Fact("fact-target", "aims", l => Texts.Get("fact.aims." + l.aims));
             if (a.guests > 0) yield return Fact("fact-guests", "guests", l => l.guests.ToString());
             if (a.warLoot > 0) yield return Fact("warloot", "warLoot", l => Texts.Number(VillageRules.More(l.warLoot, Learned("warRoom"))));

@@ -75,6 +75,16 @@ namespace Astra.Rules
             return false;
         }
 
+        /// <summary>Whether any general is at sea.</summary>
+        internal bool Anybody(Village v) {
+            foreach (Village.Voyage s in v.voyages) {
+                if (s.endsAt > 0 && !s.back && s.general != "") {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         /// <summary>Whether this general is at sea.</summary>
         public bool Has(Village v, string general) {
             foreach (Village.Voyage s in v.voyages) {
@@ -163,6 +173,9 @@ namespace Astra.Rules
                 if (g.restUntil > now) {
                     return VillageRules.GENERAL_AWAY;
                 }
+                if (rules.growth.BusyWith(v, a.target)) {
+                    return VillageRules.BUSY;
+                }
                 g.restUntil = until;
             }
             s.general = a.target;
@@ -203,29 +216,33 @@ namespace Astra.Rules
             return VillageRules.OK;
         }
 
-        /// <summary>What a general of this level has found in a port, by chance: the better the general, the more of it.</summary>
+        /// <summary>What a general of this level has found in a port, by chance: the better the general, the more of it. Troop tactics are only found if the Stronghold has room for them.</summary>
         private RewardDef Chest(Village v, PortDef port, int level) {
-            List<FindingDef> all = def.chests[port.dock - 1];
+            List<FindingDef> open = new();
             int weights = 0;
-            foreach (FindingDef f in all) {
-                weights += f.from <= level ? f.weight : 0;
+            foreach (FindingDef f in def.chests[port.dock - 1]) {
+                if (f.from <= level && rules.goods.Fits(v, Found(f, level))) {
+                    open.Add(f);
+                    weights += f.weight;
+                }
             }
             int at = rules.growth.Roll(v, weights);
-            RewardDef found = new RewardDef();
-            foreach (FindingDef f in all) {
-                if (f.from > level) {
-                    continue;
-                }
+            foreach (FindingDef f in open) {
                 if (at < f.weight) {
-                    int count = (f.plain + f.each * level) / 100;
-                    if (content.Item(f.what) != null) {
-                        found.items[f.what] = count;
-                    } else {
-                        found.loot[f.what] = (long)count;
-                    }
-                    return found;
+                    return Found(f, level);
                 }
                 at -= f.weight;
+            }
+            return new RewardDef();
+        }
+
+        private RewardDef Found(FindingDef f, int level) {
+            RewardDef found = new RewardDef();
+            int count = (f.plain + f.each * level) / 100;
+            if (content.Item(f.what) != null || content.Tactic(f.what) != null) {
+                found.items[f.what] = count;
+            } else {
+                found.loot[f.what] = (long)count;
             }
             return found;
         }

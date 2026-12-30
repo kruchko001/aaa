@@ -82,10 +82,12 @@ A battle is a function of two things: a frozen `BattleRecord` and a list of `Ord
 - Two shortcuts keep a step short: all towers and traps share one list of the attackers, and a way that was found is remembered until something falls. A shortcut may never change a result;
   the golden files prove it, step by step. With 726 people a step takes 0.3 ms on a desktop computer.
 - The record holds every input: stats, positions, loot, the seed and the rule version. Later balance changes do not touch it.
-- A record says which version of the rules it was made under. Versions that `BattleRecord.known` names play as they did then (`golden/battles-5.json`, `battles-7.json` and `battles-8.json` prove it); any other is refused. An old
+- A record says which version of the rules it was made under. Versions that `BattleRecord.known` names play as they did then (`golden/battles-5.json`, `battles-7.json`, `battles-8.json` and `battles-9.json` prove it); any other is refused. An old
   replay is never shown wrongly.
 - **Version 9 (2026-12-29)** follows the documentation of the research where the versions before had rules of Astra's own: who aims at whom, how planes fly, how walls are chosen and broken, when guards come out, what tactics and traps
   do. It also mends a fault: whoever healed in a circle healed the other side. In the first age a battle has no clock; the rules end it after 15 minutes. `DocumentedTest` holds each rule against the documentation.
+- **Version 10 (2026-12-30)** repairs four things: gunners who accompany a building come out on top of its defenders, troops that a tactic brings have the level of whoever trained them, shots with a blast hurt whoever stands
+  around the target, and troops that wait for room come out as soon as there is some. `AccompaniedTest` holds them.
 - After each step a hash of the whole state is formed. A difference is found at the step where it begins.
 
 `BattleView` reads the battle and draws the moment between two steps. It cannot write to it.
@@ -327,7 +329,7 @@ search looks at Medals and not at growth. Watch both in a test with people befor
 A day begins at midnight UTC, for everybody at once.
 
 - **Nine daily goals** from the Bronze Age on; which nine depends on the age. Where a goal asks for battles against other towns, barbarian towns count too.
-  A goal pays by itself as soon as it is reached and the stores have room. All nine open a chest. A new age pays every goal of the old one. When an
+  A goal pays by itself as soon as it is reached and the stores have room. All nine open a chest. A new age pays every goal of the old one that fits the stores. When an
   alliance has completed all laws, the goal to contribute counts as reached.
 - **Three Strikes a day** from the Gunpowder Age on, two more for Crowns. A Strike attacks a copy of a town of one's own age, so nobody is harmed: no troops are
   used up, no Medals move, there is no revenge. Its stars, up to 500, open the Strike Chest, 25 at a time, and it brings Sapphires: more for more stars, for more that is destroyed and for less time. If the copy held out, its owner can claim
@@ -1080,11 +1082,12 @@ while the window is open. The ready-made calls stay as *Quick words*: they appea
 ## Expeditions and coalitions (`Voyages`, `Goods`)
 
 - One citizen sails from the Dock, for nothing, for 6, 12, 24 or 48 hours, and cannot be called back. 75 destinations, five for each level of the Dock. The second slot opens with
-  level 4, the third with level 7. A General who comes along brings an extra chest and is away until the return.
+  level 4, the third with level 7. A General who comes along brings an extra chest and is away until the return: until then they learn nothing, and the Castle cannot be raised. A General who is
+  learning cannot sail.
 - An offer that nobody takes changes after 24 hours, or at once for 30 Crowns. The citizen is free when the time is up, before anything is claimed.
 - **Trade goods** pay for **War Coalitions** in the Embassy: ten peoples, five that join attacks and five that defend. A coalition is formed for one war.
-- **Blessings** and Peace Treaties wait in the Inventory until they are used. The same Blessing again lasts longer; it does not get stronger. Blessings do not act in a World War.
-- **Troop tactics** are not trained. They come from expeditions, events and trade, are kept in the Stronghold, and deploy a whole army with one order.
+- **Blessings** and Peace Treaties wait in the Inventory until they are used. The same Blessing cannot be used again while it works. Blessings do not act in a World War.
+- **Troop tactics** are not trained. They come from expeditions (only while the Stronghold has room), events and trade, are kept in the Stronghold, and deploy a whole army with one order.
 - **Marco Polo** comes every four days for two days and trades for Rubies, which are won in World Wars.
 
 Where the owner gave a number (times, slots, levels, days), it is that one. The rewards here are Astra's own.

@@ -391,7 +391,8 @@ namespace Astra.Game
                 app.Windows.Close();
                 Client.Hide(n.n);
             }, Kit.Plain), 200, 60);
-            if (Needs(CoLeader)) Kit.Size(Kit.Button(foot, Texts.Get("chat.delete"), () =>
+            int theirs = hall.members.Find(m => m.account == n.n)?.standing ?? -1;
+            if (Needs(CoLeader) && theirs < hall.standing) Kit.Size(Kit.Button(foot, Texts.Get("chat.delete"), () =>
             {
                 app.Windows.Close();
                 Do("unsay", new AllianceRequest { target = n.id });
@@ -480,6 +481,8 @@ namespace Astra.Game
                 if (m.standing >= hall.standing) continue;
                 AllianceRequest About() => new() { target = m.account };
                 if (m.standing + 1 < Leader) Kit.Size(Kit.Button(row, Texts.Get("membership.raise"), () => Do("raise", About()), Kit.Go, null, 16), 86, 50);
+                if (hall.standing == Leader && m.standing == CoLeader) Kit.Size(Kit.Button(row, Texts.Get("membership.handover"), () => app.Windows.Ask(m.name, Texts.Get("membership.handover.sure", m.name), Texts.Get("membership.handover"),
+                    () => Do("handover", About()), () => Open()), Kit.Go, null, 16), 86, 50);
                 if (m.standing > 0) Kit.Size(Kit.Button(row, Texts.Get("membership.lower"), () => Do("lower", About()), Kit.Plain, null, 16), 86, 50);
                 Kit.Size(Kit.Button(row, Texts.Get("membership.remove"), () => app.Windows.Ask(m.name, Texts.Get("membership.remove.sure", m.name), Texts.Get("membership.remove"),
                     () => Do("remove", About()), () => Open()), Kit.Warn, null, 16), 86, 50);

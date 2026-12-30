@@ -151,7 +151,7 @@ nation("japan", "Japanese", "They train at dusk, when the light is honest.",
        "soldier", "Heavy Infantry without one wasted step. Every strike goes deeper.",
        gifts=[gift("towncenter:cannon", 100, "Your Town Center shoots at attackers like a Tower.")])
 nation("england", "British", "They know the way to every harbor, and what lies in it.",
-       "loot", 15, "Won battles bring 15% more loot.",
+       "loot", 15, "Battles bring 15% more loot.",
        "archer", "Ranged Infantry with a long reach. Hits from further off than most towers expect.")
 nation("france", "French", "Always the first on the field, and always in good order.",
        "training", -20, "Training and preparing take 20% less time.",

@@ -8,13 +8,15 @@ namespace Astra.Sim
     /// nothing else: no live content, no live village, no clock (research C10 rule 6).</summary>
     public sealed class BattleRecord {
         /// <summary>Raise when any simulation rule changes. Records of a version that is not known are refused, never guessed at.</summary>
-        public const int SIM_VERSION = 9;
+        public const int SIM_VERSION = 10;
         /// <summary>Whoever walks stays on the way that was found, even if a wall falls somewhere else. Before, everybody looked for a new one.</summary>
         public const int KEEPS_WAY = 6;
         /// <summary>From this version on a general counts as returned only who never came onto the field.</summary>
         public const int TRAINED_GENERALS = 8;
         /// <summary>From this version on everything goes as the documentation of the research has it: see Battle.</summary>
         public const int DOCUMENTED = 9;
+        /// <summary>From this version on gunners get out of a carrier with every wave, and archers come with a wave only if there is one.</summary>
+        public const int ACCOMPANIED = 10;
         /// <summary>Records from this version on are still played as they were.</summary>
         public const int OLDEST = 5;
 
@@ -128,6 +130,8 @@ namespace Astra.Sim
             public int minRange;
             public int flight;
             public int splash;
+            /// <summary>Since version 10: a shot that hits one, but everybody else that near feels it as well.</summary>
+            public int near;
             public int scatter;
             /// <summary>It strikes everybody within its range at once.</summary>
             public bool pulses;
@@ -219,6 +223,8 @@ namespace Astra.Sim
             public int reach;
             public int first;
             public int every;
+            /// <summary>They come out with whoever is in front of them in the line, and take nobody's place.</summary>
+            public bool along;
         }
 
         public sealed class UnitStat {
@@ -424,6 +430,8 @@ namespace Astra.Sim
             /// <summary>Troops only: who else comes, as an index into unitStats, and how many.</summary>
             public int also = -1;
             public int alsoCount;
+            /// <summary>The other groups of an army that has more than one.</summary>
+            public List<CrewStat> crew = new();
             /// <summary>Of the time between two blows so many percent are left for whoever has changed sides.</summary>
             public int pace;
             /// <summary>How many steps shelter, a rush or the troops it calls last; 0 for ever.</summary>
@@ -440,6 +448,13 @@ namespace Astra.Sim
             public int resisted;
             public int pulses;
             public int every;
+            public int count;
+        }
+
+        /// <summary>So many of one kind who come with others.</summary>
+        public sealed class CrewStat {
+            /// <summary>Index into unitStats.</summary>
+            public int stat;
             public int count;
         }
 

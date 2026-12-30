@@ -248,6 +248,9 @@ namespace Astra.Rules
                 if (rules.growth.BusyWith(v, a.item)) {
                     return VillageRules.BUSY;
                 }
+                if (rules.voyages.Has(v, a.item)) {
+                    return VillageRules.GENERAL_AWAY;
+                }
                 int asked = Manuals(v.generals.Get(a.item).level + 1);
                 if (v.bag.Or(manual.id, 0) < asked) {
                     return VillageRules.NOTHING_THERE;

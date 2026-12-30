@@ -262,6 +262,7 @@ public class Live {
             }
             enter(e, account, era);
             Own own = own(e.id, account, true);
+            boolean first = own.counters.isEmpty();
             int before = reached(e.def, own.era, own.counters)[2];
             more.forEach((stat, n) -> own.counters.merge(stat, n, Long::sum));
             int[] after = reached(e.def, own.era, own.counters);
@@ -270,13 +271,13 @@ public class Live {
             if (!e.def.alliance) {
                 goals += after[2] - before;
             } else {
-                goals += together(e, own.alliance != null ? own.alliance : joined(e, account), more, now);
+                goals += together(e, own.alliance != null && !first ? own.alliance : joined(e, account), more, now);
             }
         }
         return goals;
     }
 
-    /** Whoever began without an alliance contributes to the first one they join. */
+    /** Counts for the alliance of the first contribution, wherever an Event Pass was bought. Whoever began without an alliance contributes to the first one they join. */
     private Long joined(Event e, long account) {
         Long alliance = allianceOf(account);
         db.sql("UPDATE live_player SET alliance_id = ? WHERE event_id = ? AND account_id = ?").params(alliance, e.id, account).update();
@@ -447,13 +448,19 @@ public class Live {
         return era < def.era ? List.of() : events(now).stream().filter(e -> e.phase(now).equals(ACTIVE) && (!e.def.alliance || allied)).toList();
     }
 
+    /** Whoever has done nothing for an event of alliances yet sees how far the one they are in has come. */
+    private Own belongs(Event e, Own own, long account) {
+        return !e.def.alliance || !own.counters.isEmpty() ? own
+                : new Own(allianceOf(account), own.era, own.pool, own.pass, own.counters, own.claimed, own.points, own.score, own.scoredAt);
+    }
+
     List<Api.LiveEvent> view(long account, int era, long now) {
         if (era < def.era) {
             return List.of();
         }
         return events(now).stream().map(e -> {
             Own mine = own(e.id, account, false);
-            Own own = mine != null ? mine : new Own(null, era, -1, false, new TreeMap<>(), new TreeSet<>(), 0, 0, 0);
+            Own own = belongs(e, mine != null ? mine : new Own(null, era, -1, false, new TreeMap<>(), new TreeSet<>(), 0, 0, 0), account);
             Shared s = e.def.alliance ? shared(e.id, own.alliance, false) : null;
             int asAge = e.def.alliance ? def.era : own.era;
             List<List<Long>> targets = e.def.stages.stream().map(x -> x.goals.stream().map(g -> target(g, asAge)).toList()).toList();
@@ -468,7 +475,8 @@ public class Live {
         Event e = event(event, now);
         Own own = own(e.id, account, false);
         if (e.def.alliance) {
-            long mine = own == null || own.alliance == null ? 0 : own.alliance;
+            Long at = own == null || own.counters.isEmpty() ? allianceOf(account) : own.alliance;
+            long mine = at == null ? 0 : at;
             return new Api.EventRanks(db.sql("SELECT name, score, alliance_id FROM live_alliance WHERE event_id = ? AND away = FALSE AND score > 0 ORDER BY score DESC, scored_at LIMIT ?")
                     .params(e.id, LISTED).query((r, n) -> new Api.Placed(n + 1, r.getString(1), r.getInt(2), r.getLong(3) == mine)).list(), List.of());
         }

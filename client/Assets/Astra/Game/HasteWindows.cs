@@ -303,12 +303,18 @@ namespace Astra.Game
             {
                 string id = g.Key;
                 RectTransform row = TownWindows.Shelf(column, Icons.Of("unit/" + id), 78);
-                TownWindows.Words(row, Content.Unit(id).name, Texts.Get("level", g.Value.level) + " > " + (g.Value.level + 1));
-                Kit.Size(Kit.Button(row, Texts.Get("bag.use"), () => app.Try(new PlayerAction { type = "use", target = manual, item = id }, () =>
+                string gate = Rules.growth.LessonGate(Village, id);
+                bool last = gate == VillageRules.MAX_LEVEL;
+                string why = last ? Texts.Get("building.highest") : gate != VillageRules.OK ? app.Growth.Hindrance(Growth.CASTLE, id, gate)
+                    : app.Growth.Taught(id) ? Texts.Reason(VillageRules.BUSY) : Rules.voyages.Has(Village, id) ? Texts.Reason(VillageRules.GENERAL_AWAY) : "";
+                TownWindows.Words(row, Content.Unit(id).name + "   " + Texts.Get("level", g.Value.level) + (last ? "" : " > " + (g.Value.level + 1)), why, last ? Kit.Gold : Kit.Bad);
+                if (last) continue;
+                int asks = Rules.haste.Manuals(g.Value.level + 1);
+                Kit.Size(Kit.Button(row, Texts.Get("hurry.use", asks), () => app.Try(new PlayerAction { type = "use", target = manual, item = id }, () =>
                 {
                     App.Sound.Play("done");
                     if (Village.bag.Or(manual, 0) == 0) app.Windows.Close();
-                }), Kit.Go), 130, 56);
+                }), Kit.Go), 130, 56).interactable = why.Length == 0 && Village.bag.Or(manual, 0) >= asks;
             }
         }
 

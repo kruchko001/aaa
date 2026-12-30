@@ -206,6 +206,8 @@ public final class Battle {
         public Aura[] auras = new Aura[2];
         /** Who has let it out, -1 for nobody; and hundredths of a step until it lets out others itself. */
         public int from = -1;
+        /** It got out beside them, as an escort. */
+        public boolean escorts;
         public int waveIn;
         /** The wall it has chosen + 1, 0 for none. */
         public int breaks;
@@ -300,6 +302,8 @@ public final class Battle {
         /** Percent on top, from whoever struck. */
         public int power;
         public int splash;
+        /** Everybody that near feels it as well. */
+        public int near;
         public int marks;
         /** Part of it has come back from a wall already. */
         public boolean pricked;
@@ -403,6 +407,7 @@ public final class Battle {
     private boolean raided;
     /** It goes by the rules as the documentation of the research has them. From here on: only then. */
     private final boolean exact;
+    private final boolean accompanied;
     /** Where defenders appear, and by how much the points of a way are moved. */
     private final Rng doors;
     private final Rng sways;
@@ -426,6 +431,7 @@ public final class Battle {
         }
         this.record = record;
         exact = record.simVersion >= BattleRecord.DOCUMENTED;
+        accompanied = record.simVersion >= BattleRecord.ACCOMPANIED;
         grid = new Grid(record.gridSize, record.wallCost, record.climbCost);
         scatter = new Rng(record.seed, 1);
         doors = new Rng(record.seed, 2);
@@ -754,7 +760,11 @@ public final class Battle {
         BattleRecord.TacticSlot stat = record.tactics.get(o.slot);
         if (stat.kind.equals("troops")) { // they come where troops may come, a little apart from each other
             boolean planes = flown(record.unitStats.get(stat.stat));
-            int[] at = planes ? new int[] {o.x, o.y} : spot(o.x, o.y);
+            boolean ground = !planes;
+            for (int i = 0; i < stat.crew.size(); i++) {
+                ground = ground || !flown(record.unitStats.get(stat.crew.get(i).stat));
+            }
+            int[] at = ground ? spot(o.x, o.y) : new int[] {o.x, o.y};
             if (at == null) {
                 return false;
             }
@@ -775,6 +785,7 @@ public final class Battle {
             for (int i = 0; i < stat.alsoCount; i++) { // those who strike from afar stand behind
                 spawn(record.unitStats.get(stat.also), ATTACKER, -1, inside(x + (i % 5 - 2) * 400), inside(y + (i / 5 + 1) * 400));
             }
+            crew(stat, x, y);
             if (stat.draws > 0) {
                 draw(x, y, stat.draws, stat.amount);
             }
@@ -789,6 +800,26 @@ public final class Battle {
             drive(stat, o.x, o.y);
         }
         return true;
+    }
+
+    /** The other groups of an army, one behind the other. */
+    private void crew(BattleRecord.TacticSlot stat, int x, int y) {
+        int before = stat.alsoCount;
+        for (int k = 0; k < stat.crew.size(); k++) {
+            BattleRecord.CrewStat c = stat.crew.get(k);
+            BattleRecord.UnitStat who = record.unitStats.get(c.stat);
+            landed = landed || !who.flies;
+            for (int i = 0; i < c.count; i++) {
+                int place = before + i;
+                if (flown(who)) {
+                    launch(who, -1, x, y);
+                } else {
+                    spawn(who, ATTACKER, -1, inside(x + (place % 5 - 2) * 400), inside(y + (place / 5 + 1) * 400));
+                }
+                units.get(units.size() - 1).leavesAt = stat.lasts == 0 ? 0 : tick + stat.lasts;
+            }
+            before += c.count;
+        }
     }
 
     private void cast(BattleRecord.TacticSlot stat, int x, int y, int start) {
@@ -998,9 +1029,16 @@ public final class Battle {
             return;
         }
         int room = stat.waveMost;
+        int gunners = accompanied ? u.extra.escortCount : 0;
         for (int i = 0; i < units.size(); i++) {
             Unit t = units.get(i);
-            room -= t.from == u.id && t.alive() ? 1 : 0;
+            if (t.from == u.id && t.alive()) {
+                if (t.escorts) {
+                    gunners--;
+                } else {
+                    room--;
+                }
+            }
         }
         if (room <= 0) {
             return;
@@ -1021,6 +1059,11 @@ public final class Battle {
         for (int i = Math.min(room, stat.wave) - 1; i >= 0; i--) {
             spawn(record.unitStats.get(stat.lets), u.side, -1, inside(x + (i % 3 - 1) * 250), inside(y + (i / 3 % 3 - 1) * 250));
             units.get(units.size() - 1).from = u.id;
+        }
+        for (; gunners > 0; gunners--) { // they take nobody's place, and one that has fallen comes again with the next wave
+            spawn(record.unitStats.get(u.extra.escort), u.side, -1, x, y);
+            units.get(units.size() - 1).from = u.id;
+            units.get(units.size() - 1).escorts = true;
         }
     }
 
@@ -1863,12 +1906,21 @@ public final class Battle {
         for (int i = 0; i < units.size(); i++) {
             room -= units.get(i).house == s.index && units.get(i).alive() ? 1 : 0;
         }
+        if (accompanied && room <= 0) { // nobody comes, so nobody comes along
+            return;
+        }
         for (int i = Math.min(room, Math.max(1, s.stat.guardWave) + (s.waves == 0 ? s.stat.guardFirstMore : 0)); i > 0; i--) {
             comeOut(s, s.stat.guards.get(s.group).stat, alarmed);
             units.get(units.size() - 1).house = s.index;
             s.inside--;
             if (s.inside <= 0) { // and round again
                 s.group = (s.group + 1) % s.stat.endless;
+                while (s.stat.guards.get(s.group).along) {
+                    for (int k = s.stat.guards.get(s.group).count; k > 0; k--) {
+                        comeOut(s, s.stat.guards.get(s.group).stat, alarmed);
+                    }
+                    s.group = (s.group + 1) % s.stat.endless;
+                }
                 s.inside = s.stat.guards.get(s.group).count;
             }
         }
@@ -2016,6 +2068,7 @@ public final class Battle {
         h.damage = s.stat.damage;
         h.power = power;
         h.follows = exact && !s.stat.pulses;
+        h.near = s.stat.near;
         hits.add(h);
     }
 
@@ -3077,8 +3130,13 @@ public final class Battle {
             }
         } else if (h.targetKind == UNIT && units.get(h.target).alive()) {
             Unit u = units.get(h.target);
+            int x = u.x;
+            int y = u.y;
             hurtUnit(u, h);
-            scatter(h, u.x, u.y);
+            scatter(h, x, y);
+            if (h.near > 0) {
+                around(h, x, y);
+            }
         }
     }
 
@@ -3147,6 +3205,26 @@ public final class Battle {
             parts *= WHOLE;
         }
         return (int) Math.min(MOST_BLOW, (up ? top + parts - 1 : top) / parts);
+    }
+
+    /** A shot of a building whose shots also burst: the one it was meant for has had all of it, all others get less the farther away they stand. */
+    private void around(Hit h, int x, int y) {
+        Hit part = new Hit();
+        part.side = h.side;
+        part.from = h.from;
+        part.damage = h.damage;
+        part.power = h.power;
+        part.splash = h.near;
+        part.fades = true;
+        String aims = structures.get(h.from).stat.aims;
+        int present = units.size(); // whoever gets out of a broken carrier is not hit by the same blow
+        for (int i = 0; i < present; i++) {
+            Unit u = units.get(i);
+            long d = squared(x, y, u.x, u.y);
+            if (i != h.target && u.alive() && u.side != h.side && canHit(aims, u) && d <= (long) h.near * h.near && shared(part, d, UNIT, i)) {
+                hurtUnit(u, part);
+            }
+        }
     }
 
     /** Part of the blow also hits whoever is close to the one it was meant for. */

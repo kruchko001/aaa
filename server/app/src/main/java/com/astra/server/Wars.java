@@ -440,20 +440,26 @@ public class Wars {
         bell.war(war);
     }
 
-    /** Books the result of an attack. */
-    void book(long war, int side, int place, int target, String by, BattleResult result) {
+    /** Books the result of an attack that had until {@code deadline}. */
+    void book(long war, int side, int place, int target, long deadline, String by, BattleResult result) {
+        int steps = result.stars == 0 && result.percent == 0 ? 0 : result.ticks; // whoever achieved nothing stands where nobody attacked
         db.sql("UPDATE war_member SET stars_won = stars_won + ? WHERE war_id = ? AND side = ? AND place = ?")
                 .params(result.stars, war, side, place).update();
         record Best(Score score, boolean none) {}
         Best best = db.sql("""
                 SELECT best_stars, best_percent, best_steps, best_by = '' FROM war_member WHERE war_id = ? AND side = ? AND place = ? FOR UPDATE""")
                 .params(war, 1 - side, target).query((r, n) -> new Best(new Score(r.getInt(1), r.getInt(2), r.getInt(3)), r.getBoolean(4))).single();
-        if (best.none || compare(new Score(result.stars, result.percent, result.ticks), best.score) > 0) {
+        if (best.none || compare(new Score(result.stars, result.percent, steps), best.score) > 0) {
             db.sql("UPDATE war_member SET best_stars = ?, best_percent = ?, best_steps = ?, best_by = ? WHERE war_id = ? AND side = ? AND place = ?")
-                    .params(result.stars, result.percent, result.ticks, by, war, 1 - side, target).update();
+                    .params(result.stars, result.percent, steps, by, war, 1 - side, target).update();
         }
-        db.sql("UPDATE war_member SET busy_until = 0 WHERE war_id = ? AND side = ? AND place = ?").params(war, 1 - side, target).update();
+        free(war, 1 - side, target, deadline);
         bell.war(war);
+    }
+
+    /** The place can be attacked again, unless somebody else has begun since the time of that attack ran out. */
+    private void free(long war, int side, int place, long deadline) {
+        db.sql("UPDATE war_member SET busy_until = 0 WHERE war_id = ? AND side = ? AND place = ? AND busy_until <= ?").params(war, side, place, deadline).update();
     }
 
     /** What an attack has carried off goes to the Command Post; more with the perks and the laws of the alliance. The village is locked by the caller. */
@@ -531,7 +537,7 @@ public class Wars {
         BattleResult result = Battle.run(record, orders);
         String name = db.sql("SELECT name FROM war_member WHERE war_id = ? AND side = 1 AND place = ?").params(d.war, d.place).query(String.class).single();
         db.sql("UPDATE war_member SET attacks_used = attacks_used + 1 WHERE war_id = ? AND side = 1 AND place = ?").params(d.war, d.place).update();
-        book(d.war, 1, d.place, target, name, result);
+        book(d.war, 1, d.place, target, now, name, result);
         Api.Outcome outcome = new Api.Outcome(result, Map.of(), Map.of(), 0, 0, Map.of(), Map.of(), 0, 0, null);
         db.sql("""
                 INSERT INTO battle (id, attacker_id, defender_id, request_id, kind, source, opponent, state, deadline, created_at, started_at, settled_at,
@@ -801,10 +807,10 @@ public class Wars {
     }
 
     /** An attack that was called off: it is given back, and the place it was aimed at is free again. */
-    void takeBack(long war, int side, int place, int target) {
+    void takeBack(long war, int side, int place, int target, long deadline) {
         db.sql("UPDATE war_member SET attacks_used = attacks_used - 1 WHERE war_id = ? AND side = ? AND place = ? AND attacks_used > 0")
                 .params(war, side, place).update();
-        db.sql("UPDATE war_member SET busy_until = 0 WHERE war_id = ? AND side = ? AND place = ?").params(war, 1 - side, target).update();
+        free(war, 1 - side, target, deadline);
     }
 
     boolean mayWatch(long account, long war) {

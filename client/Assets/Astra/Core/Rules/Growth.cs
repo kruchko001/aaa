@@ -286,6 +286,11 @@ namespace Astra.Rules
             return l;
         }
 
+        /// <summary>Nobody teaches this level: only General Upgrade Manuals bring a general to it.</summary>
+        public bool ByManuals(string what, int level) {
+            return level > 1 && Lesson(what, level).cost.Count == 0;
+        }
+
         /// <summary>The age this level belongs to.</summary>
         public int LessonEra(string what, int level) {
             return Lesson(what, level).era;
@@ -457,7 +462,7 @@ namespace Astra.Rules
                 return gate;
             }
             int next = LevelOf(v, a.target) + 1;
-            if (next > 1 && Lesson(a.target, next).cost.Count == 0) { // only manuals help this one on
+            if (ByManuals(a.target, next)) { // only manuals help this one on
                 return VillageRules.BAD_REQUEST;
             }
             bool atOnce = General(a.target) && Lesson(a.target, next).seconds == 0;
@@ -526,7 +531,7 @@ namespace Astra.Rules
                 } else if (content.Subject(l.subject) != null) {
                     Know(v, l.subject, l.endsAt);
                     v.Count(Strikes(l.subject) ? "practised" : "learned", 1);
-                    if (house == LIBRARY) {
+                    if (BuildingOf(house) == LIBRARY) {
                         v.Count(LIBRARY, 1);
                     }
                 } else if (Commander(l.subject)) {

@@ -545,6 +545,7 @@ class EffectsTest {
                     + all.get(k.id).entrySet().stream().map(e -> e.getKey() + " " + e.getValue()).collect(Collectors.joining(" ; "))));
         }
         Set<String> idle = new TreeSet<>(ON_THE_SERVER);
+        idle.add("gunners:castle"); // only with those who come out of the Castle: see AccompaniedTest
         idle.add("damage:recon"); // a munition says so of everybody it fits, but a Recon never shoots
         for (Content.KindDef k : kinds) {
             if (k.id.startsWith(JOINS)) {

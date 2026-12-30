@@ -677,6 +677,10 @@ namespace Astra.Rules
             foreach (string hall in v.queues.Keys) {
                 used += Quarters(hall) == Quarters(facility) ? Queued(v, hall) : 0;
             }
+            foreach (Village.Thing t in v.things) { // armies that somebody has gone to hire
+                ThingDef d = t.errand == null ? null : content.Thing(t.kind);
+                used += d != null && d.armies > 0 && Quarters(FacilityOf(d.army)) == Quarters(facility) ? land.ArmyRoom(d) : 0;
+            }
             return used;
         }
 
@@ -937,6 +941,9 @@ namespace Astra.Rules
         private void FinishJob(Village v, Village.Building b) {
             long at = b.job.endsAt;
             int before = Era(v);
+            if (b.type == Voyages.DOCK) {
+                voyages.Settle(v, at); // what ran out before the new level came is drawn for the old one, whether or not somebody looked
+            }
             if (content.Building(b.type).group > 0 || b.type == Laws.PARLIAMENT || b.type == Growth.MANUFACTORY) { // these change what the whole town earns, or how much waits
                 Keeping(v, at, () => b.level++);
             } else {
@@ -1352,8 +1359,11 @@ namespace Astra.Rules
             if (def.Is(Land.ROAD)) {
                 return land.Pave(v, now);
             }
-            if (b.job != null || def.id == Voyages.DOCK && voyages.Busy(v)) {
+            if (b.job != null || def.id == Voyages.DOCK && voyages.Busy(v) || def.id == Growth.LIBRARY && laws.Lesson(v, Growth.LIBRARY) != null) {
                 return BUSY;
+            }
+            if (def.id == Growth.CASTLE && voyages.Anybody(v)) {
+                return GENERAL_AWAY;
             }
             if (b.level >= def.levels.Count) {
                 return MAX_LEVEL;
@@ -1464,26 +1474,29 @@ namespace Astra.Rules
             return taken;
         }
 
-        /// <summary>Sets a trap again, or with no building named all that can be paid for.</summary>
+        /// <summary>Sets a trap again, or with no building named all of them, for one price.</summary>
         private string Rearm(Village v, PlayerAction a) {
-            string gate = NOTHING_THERE;
             bool any = false;
             foreach (Village.Building b in v.buildings) {
-                if (b.sprung && (a.building == 0 || a.building == b.id)) {
-                    string paid = Pay(v, content.Building(b.type).At(b.level).rearm, 1);
-                    any = any || paid == OK;
-                    b.sprung = paid != OK;
-                    gate = paid;
+                any = any || b.sprung && (a.building == 0 || a.building == b.id);
+            }
+            if (!any) {
+                return NOTHING_THERE;
+            }
+            string gate = Pay(v, RearmPrice(v, a.building), 1);
+            if (gate == OK) {
+                foreach (Village.Building b in v.buildings) {
+                    b.sprung = b.sprung && a.building != 0 && a.building != b.id;
                 }
             }
-            return any ? OK : gate;
+            return gate;
         }
 
-        /// <summary>What it costs to set all traps again that have gone off.</summary>
-        public Bag RearmPrice(Village v) {
+        /// <summary>What it costs to set this trap again that has gone off, or with 0 all of them.</summary>
+        public Bag RearmPrice(Village v, int building) {
             Bag all = new();
             foreach (Village.Building b in v.buildings) {
-                if (b.sprung) {
+                if (b.sprung && (building == 0 || building == b.id)) {
                     foreach (KeyValuePair<string, long> e in content.Building(b.type).At(b.level).rearm) {
                         all.Plus(e.Key, e.Value);
                     }

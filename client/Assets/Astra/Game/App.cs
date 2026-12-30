@@ -803,7 +803,7 @@ namespace Astra.Game
         }
 
         /// <summary>Somebody scouts or attacks the town just now: its gates stay shut until that is over.</summary>
-        private bool Raided => away == null && Client.RaidedUntil > Client.Now;
+        private bool Raided => (away == null || away is PlanView) && Client.RaidedUntil > Client.Now;
 
         /// <summary>The back button of a phone: one step out, never out of a running battle.</summary>
         private void Back()

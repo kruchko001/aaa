@@ -573,7 +573,6 @@ public final class Museum {
         if (!f.wing.isEmpty()) {
             rules.keeping(v, now, () -> f.wing = "");
         }
-        v.count("crafted", 1);
         return VillageRules.OK;
     }
 
@@ -582,6 +581,7 @@ public final class Museum {
             if (l.subject.equals("" + f.id)) {
                 f.rank++;
                 v.count("unlocked", 1);
+                v.count("crafted", 1); // not when it begins: that can still be called off for nothing
             }
         }
     }

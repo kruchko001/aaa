@@ -9,13 +9,15 @@ import java.util.List;
  */
 public final class BattleRecord {
     /** Raise when any simulation rule changes. Records of a version that is not known are refused, never guessed at. */
-    public static final int SIM_VERSION = 9;
+    public static final int SIM_VERSION = 10;
     /** Whoever walks stays on the way that was found, even if a wall falls somewhere else. Before, everybody looked for a new one. */
     public static final int KEEPS_WAY = 6;
     /** From this version on a general counts as returned only who never came onto the field. */
     public static final int TRAINED_GENERALS = 8;
     /** From this version on everything goes as the documentation of the research has it: see Battle. */
     public static final int DOCUMENTED = 9;
+    /** From this version on gunners get out of a carrier with every wave, and archers come with a wave only if there is one. */
+    public static final int ACCOMPANIED = 10;
     /** Records from this version on are still played as they were. */
     public static final int OLDEST = 5;
 
@@ -133,6 +135,8 @@ public final class BattleRecord {
         public int minRange;
         public int flight;
         public int splash;
+        /** Since version 10: a shot that hits one, but everybody else that near feels it as well. */
+        public int near;
         public int scatter;
         /** It strikes everybody within its range at once. */
         public boolean pulses;
@@ -224,6 +228,8 @@ public final class BattleRecord {
         public int reach;
         public int first;
         public int every;
+        /** They come out with whoever is in front of them in the line, and take nobody's place. */
+        public boolean along;
     }
 
     public static final class UnitStat {
@@ -431,6 +437,8 @@ public final class BattleRecord {
         /** Troops only: who else comes, as an index into unitStats, and how many. */
         public int also = -1;
         public int alsoCount;
+        /** The other groups of an army that has more than one. */
+        public List<CrewStat> crew = new ArrayList<>();
         /** Of the time between two blows so many percent are left for whoever has changed sides. */
         public int pace;
         /** How many steps shelter, a rush or the troops it calls last; 0 for ever. */
@@ -447,6 +455,13 @@ public final class BattleRecord {
         public int resisted;
         public int pulses;
         public int every;
+        public int count;
+    }
+
+    /** So many of one kind who come with others. */
+    public static final class CrewStat {
+        /** Index into unitStats. */
+        public int stat;
         public int count;
     }
 

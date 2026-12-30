@@ -513,7 +513,7 @@ namespace Astra.Game
                 name.text = Texts.Get(Client.Content.rules.closedLand.Contains(plot) ? "land.closed" : price == null ? "land.era" : "land.far");
                 return;
             }
-            name.text = Texts.Get("takes", Texts.Time(Client.Rules.LandMs(v))) + "   " + Texts.Get("xp.gain", Texts.Number(Client.Content.rules.landXp[Client.Rules.LandAdded(v)]));
+            name.text = Texts.Get("takes", Texts.Time(Client.Rules.LandMs(v))) + "   " + Texts.Get("xp.gain", Texts.Number(Client.Content.rules.landXp[Client.Rules.LandAdded(v) + v.clearings.Count]));
             Way(row, "land.clear", () => app.Try(new PlayerAction { type = "land", x = plot }, () => App.Sound.Play("chop")), price, Client.Rules.land.Clearers(v));
         }
 

@@ -82,6 +82,16 @@ public final class Voyages {
         return false;
     }
 
+    /** Whether any general is at sea. */
+    boolean anybody(Village v) {
+        for (Village.Voyage s : v.voyages) {
+            if (s.endsAt > 0 && !s.back && !s.general.equals("")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Whether this general is at sea. */
     public boolean has(Village v, String general) {
         for (Village.Voyage s : v.voyages) {
@@ -170,6 +180,9 @@ public final class Voyages {
             if (g.restUntil > now) {
                 return VillageRules.GENERAL_AWAY;
             }
+            if (rules.growth.busyWith(v, a.target)) {
+                return VillageRules.BUSY;
+            }
             g.restUntil = until;
         }
         s.general = a.target;
@@ -210,29 +223,33 @@ public final class Voyages {
         return VillageRules.OK;
     }
 
-    /** What a general of this level has found in a port, by chance: the better the general, the more of it. */
+    /** What a general of this level has found in a port, by chance: the better the general, the more of it. Troop tactics are only found if the Stronghold has room for them. */
     private RewardDef chest(Village v, PortDef port, int level) {
-        List<FindingDef> all = def.chests.get(port.dock - 1);
+        List<FindingDef> open = new ArrayList<>();
         int weights = 0;
-        for (FindingDef f : all) {
-            weights += f.from <= level ? f.weight : 0;
+        for (FindingDef f : def.chests.get(port.dock - 1)) {
+            if (f.from <= level && rules.goods.fits(v, found(f, level))) {
+                open.add(f);
+                weights += f.weight;
+            }
         }
         int at = rules.growth.roll(v, weights);
-        RewardDef found = new RewardDef();
-        for (FindingDef f : all) {
-            if (f.from > level) {
-                continue;
-            }
+        for (FindingDef f : open) {
             if (at < f.weight) {
-                int count = (f.plain + f.each * level) / 100;
-                if (content.item(f.what) != null) {
-                    found.items.put(f.what, count);
-                } else {
-                    found.loot.put(f.what, (long) count);
-                }
-                return found;
+                return found(f, level);
             }
             at -= f.weight;
+        }
+        return new RewardDef();
+    }
+
+    private RewardDef found(FindingDef f, int level) {
+        RewardDef found = new RewardDef();
+        int count = (f.plain + f.each * level) / 100;
+        if (content.item(f.what) != null || content.tactic(f.what) != null) {
+            found.items.put(f.what, count);
+        } else {
+            found.loot.put(f.what, (long) count);
         }
         return found;
     }

@@ -437,6 +437,38 @@ class RaidTest extends OnServer {
         assertEquals(stolen / 10, r[1].village().amount("food"));
     }
 
+    /** A battle that is settled late does not open the gates while somebody else is attacking. */
+    @Test
+    void aLateBattleFreesNobodyElse() {
+        Player[] r = duel();
+        JsonNode offer = offered(r[0]);
+        BattleRecord record = start(r[0], offer);
+        long later = clock.now + 600_000;
+        r[1].edit(h -> {
+            h.heldBy = r[1].id + 1_000_000;
+            h.raidedUntil = later;
+        });
+        finish(r[0], offer, assault(record));
+        assertEquals(later, hidden(r[1], "raided_until"));
+    }
+
+    /** Others look for the age of a town in a column of its own. Whoever only looks at the town has it written down as well. */
+    @Test
+    void whatOthersLookForIsWrittenDown() {
+        Player p = new Player();
+        p.edit(h -> {
+            Village.Building core = h.village.buildings.get(0);
+            core.level = 3;
+            core.job = new Village.Job();
+            core.job.startedAt = clock.now;
+            core.job.endsAt = clock.now + 1_000;
+        });
+        assertEquals(3, hidden(p, "era"));
+        clock.forward(2_000);
+        p.town();
+        assertEquals(4, hidden(p, "era"));
+    }
+
     // ------------------------------------------------------------------ rating, stars, and nothing at all
 
     @Test
@@ -613,6 +645,10 @@ class RaidTest extends OnServer {
         ok(membership(host, "withdraw"));
         assertEquals("CHALLENGE_OVER", ask(me, "challenge", challenge).code());
         assertEquals(0, standing(me).size());
+        assertEquals("TOO_FAST", membership(host, "challenge", "count", 0).code(), "taking it back does not shorten the pause");
+        clock.forward(601_000);
+        ok(membership(host, "challenge", "count", 0));
+        assertEquals(1, standing(me).size());
     }
 
     /** The challenges a member can take up. */

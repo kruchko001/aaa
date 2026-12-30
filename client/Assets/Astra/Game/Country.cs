@@ -24,6 +24,8 @@ namespace Astra.Game
             public int left;
             public bool working;
             public string good = "";
+            /// <summary>So much of that good was there before.</summary>
+            public long had;
             public bool Alive => def.group == Land.GAME;
         }
 
@@ -83,6 +85,7 @@ namespace Astra.Game
                 if (n.home != home) n.home = n.to = home; // something was built where it stood
                 n.working = t.errand != null;
                 n.good = t.errand?.good ?? "";
+                n.had = Village.Amount(n.good);
                 if (n.Alive) continue;
                 n.at = home;
                 n.body.transform.position = home;
@@ -150,7 +153,7 @@ namespace Astra.Game
             app.Effects.Fountain(ArtBook.Kind(n.def.id) switch { "tree" => "splinter", "rocks" or "ruins" or "statue" or "deposit" or "amphora" => "chip", _ => Effects.Bit(n.def.pays) }, up, 6);
             if (n.def.crowns > 0) app.Effects.Fountain("crown", up, 1);
             Bag what = Rules.land.Brings(Village, n.def, n.left <= 1);
-            if (n.good.Length > 0) what[n.good] = Math.Max(1, n.def.goods);
+            if (n.good.Length > 0) what[n.good] = Math.Clamp(Village.Amount(n.good) - n.had, 1, Math.Max(1, n.def.goods > 0 ? n.def.goods : n.def.more[Math.Min(Rules.Era(Village), n.def.more.Count) - 1]));
             if (what.Count > 0) app.Overlay.Rise(n.at + Vector3.up * 1.2f, "+" + Texts.Amounts(app.Client.Content, what), Kit.Gold, 24);
             else if (n.def.armies > 0) app.Overlay.Rise(n.at + Vector3.up * 1.2f, Texts.Get("thing.armies", n.def.armies), Kit.Gold, 24);
         }

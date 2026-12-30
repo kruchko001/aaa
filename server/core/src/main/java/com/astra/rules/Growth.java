@@ -300,6 +300,11 @@ public final class Growth {
         return l;
     }
 
+    /** Nobody teaches this level: only General Upgrade Manuals bring a general to it. */
+    public boolean byManuals(String what, int level) {
+        return level > 1 && lesson(what, level).cost.isEmpty();
+    }
+
     /** The age this level belongs to. */
     public int lessonEra(String what, int level) {
         return lesson(what, level).era;
@@ -471,7 +476,7 @@ public final class Growth {
             return gate;
         }
         int next = levelOf(v, a.target) + 1;
-        if (next > 1 && lesson(a.target, next).cost.isEmpty()) { // only manuals help this one on
+        if (byManuals(a.target, next)) { // only manuals help this one on
             return VillageRules.BAD_REQUEST;
         }
         boolean atOnce = general(a.target) && lesson(a.target, next).seconds == 0;
@@ -540,7 +545,7 @@ public final class Growth {
             } else if (content.subject(l.subject) != null) {
                 know(v, l.subject, l.endsAt);
                 v.count(strikes(l.subject) ? "practised" : "learned", 1);
-                if (house.equals(LIBRARY)) {
+                if (buildingOf(house).equals(LIBRARY)) {
                     v.count(LIBRARY, 1);
                 }
             } else if (commander(l.subject)) {

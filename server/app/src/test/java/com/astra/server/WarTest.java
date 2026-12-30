@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.astra.rules.Barbarians;
+import com.astra.rules.Museum;
 import com.astra.rules.Village;
 import com.astra.rules.VillageRules;
 import com.astra.sim.Battle;
@@ -186,6 +187,13 @@ class WarTest extends OnServer {
         db.sql("UPDATE session SET seen_at = ? WHERE account_id = ?").params(away, us.get(2).id).update();
         ok(us.get(1).get("/v1/alliance"));
         assertEquals(List.of(0, 0, 3), standings(us.get(2), us.get(0), us.get(1)));
+
+        // a Co-Leader who has been away as long as the leader is no help
+        db.sql("UPDATE alliance_member SET standing = 2 WHERE account_id = ?").param(us.get(0).id).update();
+        db.sql("UPDATE session SET seen_at = ? WHERE account_id = ?").params(away, us.get(1).id).update();
+        db.sql("UPDATE session SET seen_at = ? WHERE account_id = ?").params(clock.now - 1_000, us.get(2).id).update();
+        ok(us.get(2).get("/v1/alliance"));
+        assertEquals(List.of(3, 2, 0), standings(us.get(2), us.get(0), us.get(1)));
     }
 
     private List<Integer> standings(Player... of) {
@@ -234,6 +242,21 @@ class WarTest extends OnServer {
         Player stranger = lord();
         found(stranger);
         assertEquals("CAPACITY", membership(stranger, "send", "target", taker.id, "unit", "soldier", "count", 1).code());
+    }
+
+    /** Leaving and joining again is no way round the time between two requests for troops. */
+    @Test
+    void aRequestForTroopsIsNotForgotten() {
+        List<Player> us = alliance(2);
+        Player taker = us.get(1);
+        long id = taker.town().get("membership").get("id").asLong();
+        ok(membership(taker, "call"));
+        ok(membership(taker, "leave"));
+        clock.forward(1_000);
+        ok(membership(taker, "join", "target", id));
+        assertEquals("TOO_FAST", membership(taker, "call").code());
+        clock.forward(content.alliances.askMinutes * 60_000L);
+        ok(membership(taker, "call"));
     }
 
     /** One member gives so much for one request and no more; what is refused costs nothing. The next request begins anew. */
@@ -666,6 +689,48 @@ class WarTest extends OnServer {
         me.army();
         assertEquals("NO_ATTACKS_LEFT", attack(me, 1).code());
         assertTrue(List.of("OFFER_LAPSED", "SAME_TARGET", "NOTHING_THERE").contains(me.post("/v1/battles/" + older.get("battleId").asLong() + "/start", null).code()));
+        clock.forward(settings.war().battleMs());
+        all(wars::endOne);
+    }
+
+    /** An attack that achieves nothing leaves the other side where it was, and one that is settled late lets nobody in beside whoever attacks by now. */
+    @Test
+    void nothingAchievedIsNoWorseThanNoAttack() {
+        List<List<Player>> sides = war(1);
+        Player me = sides.get(0).get(0);
+        Player host = sides.get(1).get(0);
+        clock.forward(settings.war().planningMs());
+        all(wars::beginOne);
+        me.army();
+        JsonNode offer = attack(me, 1).body();
+        start(me, offer);
+        long later = clock.now + 10 * 60_000L;
+        String base = " FROM war_member m WHERE m.account_id = " + host.id + " ORDER BY m.war_id DESC LIMIT 1";
+        db.sql("UPDATE war_member SET busy_until = ? WHERE account_id = ?").params(later, host.id).update();
+        clock.forward(190_000);
+        ok(me.post("/v1/battles/" + offer.get("battleId").asLong() + "/finish", new Api.OrderBatch(0, List.of(), null)));
+        assertEquals(0, db.sql("SELECT m.best_stars + m.best_percent + m.best_steps" + base).query(Integer.class).single());
+        assertEquals(later, db.sql("SELECT m.busy_until" + base).query(Long.class).single());
+        clock.forward(settings.war().battleMs());
+        all(wars::endOne);
+    }
+
+    /** What the raiders bring for the Museum goes by the age of the base they have beaten, not by their own. */
+    @Test
+    void fragmentsGoByTheAgeOfTheBase() {
+        List<List<Player>> sides = war(1);
+        Player me = sides.get(0).get(0);
+        clock.forward(settings.war().planningMs());
+        all(wars::beginOne);
+        me.edit(h -> {
+            h.village.buildings.get(0).level = 5;
+            house(h.village, Museum.HOUSE, 1);
+        });
+        JsonNode outcome = fight(me, 1).get("outcome");
+        int stars = outcome.get("result").get("stars").asInt();
+        assertTrue(stars > 0);
+        assertTrue(rules.museum.won(stars, 5, 4) != rules.museum.won(stars, 5, 5));
+        assertEquals(rules.museum.won(stars, 5, 4), outcome.get("bonus").get(Museum.FRAGMENTS).asLong());
         clock.forward(settings.war().battleMs());
         all(wars::endOne);
     }

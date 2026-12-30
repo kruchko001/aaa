@@ -138,7 +138,7 @@ public class Parliament {
         int id = (int) Math.max(0, Math.min(Integer.MAX_VALUE, building));
         check(rules.laws.helpGate(v, String.valueOf(kind), id, now));
         boolean builds = kind.equals(Laws.BUILDING);
-        String what = builds ? v.at(id).type : v.lessons.get(kind).subject;
+        String what = builds ? v.at(id).type : rules.laws.lesson(v, kind).subject;
         int level = rules.laws.helpLevel(v, kind);
         v.helpAt.put(kind, now);
         towns.save(h);
@@ -161,7 +161,9 @@ public class Parliament {
         Towns.Held low = towns.lock(Math.min(account, o.account));
         Towns.Held high = towns.lock(Math.max(account, o.account));
         Towns.Held other = low.id == account ? high : low;
-        if (!rules.standing((low.id == account ? low : high).village, Laws.PARLIAMENT)) {
+        Village mine = (low.id == account ? low : high).village;
+        rules.settle(mine, now); // it may have been finished since the town was written down
+        if (!rules.standing(mine, Laws.PARLIAMENT)) {
             throw ApiException.conflict("FACILITY_REQUIRED");
         }
         if (db.sql("INSERT IGNORE INTO help_given (help_id, account_id) VALUES (?, ?)").params(request, account).update() == 0) {
@@ -171,8 +173,8 @@ public class Parliament {
         if (rules.laws.endOf(other.village, o.kind, o.building, o.what, o.level) <= now) { // called off or hurried on at this very moment
             throw ApiException.conflict("NOTHING_THERE");
         }
-        rules.laws.shorten(other.village, o.kind, o.building, o.minutes * MINUTE, now);
-        long ends = rules.laws.workEnds(other.village, o.kind, o.building);
+        rules.laws.shorten(other.village, o.kind, o.building, o.what, o.minutes * MINUTE, now);
+        long ends = rules.laws.endOf(other.village, o.kind, o.building, o.what, o.level);
         towns.saveTheirs(other);
         if (o.helpers == 1 || ends <= now) {
             db.sql("DELETE FROM help WHERE id = ?").param(request).update();

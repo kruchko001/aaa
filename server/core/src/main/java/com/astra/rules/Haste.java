@@ -256,6 +256,9 @@ public final class Haste {
             if (rules.growth.busyWith(v, a.item)) {
                 return VillageRules.BUSY;
             }
+            if (rules.voyages.has(v, a.item)) {
+                return VillageRules.GENERAL_AWAY;
+            }
             int asked = manuals(v.generals.get(a.item).level + 1);
             if (v.bag.getOrDefault(manual.id, 0) < asked) {
                 return VillageRules.NOTHING_THERE;

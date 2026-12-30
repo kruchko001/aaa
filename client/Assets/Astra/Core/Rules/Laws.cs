@@ -184,8 +184,21 @@ namespace Astra.Rules
                 Village.Building b = v.At(building);
                 return b == null || b.job == null ? 0 : b.job.endsAt;
             }
-            Village.Lesson l = v.lessons.Get(kind);
+            Village.Lesson l = Lesson(v, kind);
             return l == null ? 0 : l.endsAt;
+        }
+
+        /// <summary>The lesson that help is asked for: the one in that house or, if there is none, the one in its second place.</summary>
+        public Village.Lesson Lesson(Village v, string house) {
+            Village.Lesson l = v.lessons.Get(house);
+            return l != null ? l : v.lessons.Get(house + Haste.SECOND);
+        }
+
+        /// <summary>The same for a certain subject, whichever place it is in.</summary>
+        private Village.Lesson Lesson(Village v, string house, string subject) {
+            Village.Lesson l = v.lessons.Get(house);
+            l = l != null && l.subject == subject ? l : v.lessons.Get(house + Haste.SECOND);
+            return l != null && l.subject == subject ? l : null;
         }
 
         /// <summary>The same for a certain work: the building or the subject on its way to that level. 0 if it is done, called off, or another one by now.</summary>
@@ -194,12 +207,12 @@ namespace Astra.Rules
                 Village.Building b = v.At(building);
                 return b != null && b.type == what && b.level + 1 == level ? WorkEnds(v, kind, building) : 0;
             }
-            Village.Lesson l = v.lessons.Get(kind);
-            return l != null && l.subject == what && v.learned.Or(what, 0) + 1 == level ? l.endsAt : 0;
+            Village.Lesson l = Lesson(v, kind, what);
+            return l != null && v.learned.Or(what, 0) + 1 == level ? l.endsAt : 0;
         }
 
         /// <summary>An ally has helped: the work ends earlier, but never before now.</summary>
-        public void Shorten(Village v, string kind, int building, long ms, long now) {
+        public void Shorten(Village v, string kind, int building, string what, long ms, long now) {
             if (kind == BUILDING) {
                 Village.Building b = v.At(building);
                 if (b != null && b.job != null) {
@@ -207,7 +220,7 @@ namespace Astra.Rules
                 }
                 return;
             }
-            Village.Lesson l = v.lessons.Get(kind);
+            Village.Lesson l = Lesson(v, kind, what);
             if (l != null) {
                 l.endsAt = Math.Max(now, l.endsAt - ms);
             }

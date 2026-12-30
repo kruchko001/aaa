@@ -291,7 +291,7 @@ public final class Council {
     /** {@code target} is the way, {@code count} one councilor or, for Crowns, as many as come at once. */
     String invite(Village v, Action a, long now) {
         InviteDef r = way(a.target);
-        if (r == null || a.count != 1 && a.count != r.many) {
+        if (r == null || a.count < 1 || a.count != 1 && a.count != r.many) {
             return VillageRules.BAD_REQUEST;
         }
         if (rules.growth.seats(v, HOUSE) == 0) {

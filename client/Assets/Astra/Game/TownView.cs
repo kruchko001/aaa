@@ -444,7 +444,7 @@ namespace Astra.Game
             mark.transform.SetParent(transform, false);
             Vector3 at = Centre(b.type, b.x, b.y);
             Marks.Plate(mark.transform, at, def.size + 0.15f, new Color(1f, 0.9f, 0.45f, 0.45f));
-            AddReach(mark.transform, at, def.At(Math.Max(1, b.level)));
+            AddReach(mark.transform, at, def, def.At(Math.Max(1, b.level)));
         }
 
         /// <summary>While a road is chosen or in the hand, those shine that lead to the Town Center.</summary>
@@ -463,9 +463,9 @@ namespace Astra.Game
             }
         }
 
-        private static void AddReach(Transform parent, Vector3 at, Content.BuildingLevel level)
+        private void AddReach(Transform parent, Vector3 at, Content.BuildingDef def, Content.BuildingLevel level)
         {
-            if (level.range > 0) Marks.Ring(parent, at, level.range / 1000f, new Color(1f, 0.95f, 0.75f));
+            if (level.range > 0) Marks.Ring(parent, at, app.TownWindows.Reach(def, level) / 1000f, new Color(1f, 0.95f, 0.75f));
             if (level.minRange > 0) Marks.Ring(parent, at, level.minRange / 1000f, new Color(1f, 0.55f, 0.45f));
         }
 
@@ -508,7 +508,7 @@ namespace Astra.Game
                 carry.body = Nations.PutBuilding(Client.Shown.nation, def, def.Is(Land.ROAD) ? Client.Shown.paved : 1, turn, transform, at);
                 carry.body.Lift = InHand;
                 carry.ghost = carry.body.gameObject;
-                AddReach(carry.ghost.transform, Vector3.zero, def.At(1));
+                AddReach(carry.ghost.transform, Vector3.zero, def, def.At(1));
             }
             else
             {
