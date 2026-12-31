@@ -1166,7 +1166,9 @@ namespace Astra.Rules
         private void GiveBack(Village v, Bag paid) {
             int back = Bonus(v.nation, BACK);
             foreach (Content.NamedDef r in content.resources) {
-                Grant(v, r.id, paid.Or(r.id, 0) * back / 100);
+                long amount = paid.Or(r.id, 0) * back / 100;
+                Grant(v, r.id, amount);
+                v.Count("got:" + r.id, content.Common(r.id) ? amount : 0); // counts as collected, even where there is no room for it
             }
         }
 
@@ -1194,7 +1196,9 @@ namespace Astra.Rules
             Bag lacks = v.lacking;
             if (a.crowns && code == NOT_ENOUGH && haste.TopUp(v, lacks, a.agreed, a.type == "train")) {
                 code = Act(v, a, now);
-                if (code != OK) {
+                if (code == OK) {
+                    goods.Collected(v, lacks); // what Crowns made up for counts as collected
+                } else {
                     haste.GiveBack(v, lacks);
                 }
             }

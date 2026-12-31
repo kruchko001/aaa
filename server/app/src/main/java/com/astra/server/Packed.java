@@ -18,6 +18,8 @@ final class Packed {
     /** Shorter texts stay as they are. */
     private static final int SHORT = 200;
     private static final int HEAD = 4;
+    /** zlib makes no text shorter than a thousandth. */
+    private static final long MOST = 1100;
 
     private Packed() {}
 
@@ -63,6 +65,9 @@ final class Packed {
         int length = 0;
         for (int i = 0; i < HEAD; i++) {
             length |= (packed[i] & 0xFF) << 8 * i;
+        }
+        if (length < 0 || length > packed.length * MOST) { // otherwise one damaged row could ask for all the memory there is
+            throw new IllegalStateException("a packed text cannot have " + length + " bytes");
         }
         Inflater zip = new Inflater();
         try {

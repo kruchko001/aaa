@@ -41,11 +41,12 @@ import java.util.zip.Inflater;
  *
  * With speed 5 everybody does in a second what a player does in five, so 2,000 lines ask as much as 10,000 players. Of all players, seven in ten are in an
  * alliance; each does something in the town about every twenty seconds, writes to the alliance every five minutes and fights every ten, for a minute.
+ * -Dbattle=60 lets everybody fight again after a minute instead of ten; the towns need armies for it, which "found" does not give them.
  * -Dcalm=20 waits so many seconds after the last sign-in before it measures.
  * What is written says when: "news" is how long it takes until an ally has it.
  */
 public class Load {
-    static final String PROTOCOL = System.getProperty("protocol", "18");
+    static final String PROTOCOL = System.getProperty("protocol", "19");
     /** What usually stands in requests and answers (Wire.java): with it both travel packed, as those of the app do. Without the file they travel as they are. */
     static final byte[] USUAL = usual(Path.of(System.getProperty("wire", "golden/wire.json")));
     static final boolean LINE = Boolean.getBoolean("line");
@@ -53,12 +54,13 @@ public class Load {
     static final int SAFE = 90_000;
     static final LongAdder RINGS = new LongAdder(), LINE_BYTES = new LongAdder(), HTTP_BYTES = new LongAdder();
     static final AtomicInteger wired = new AtomicInteger();
-    static final int LOOK = 30_000, ALONE = 60_000, BOARD = 30_000, DEED = 20_000, BATTLE = 600_000, TALK = 300_000, FIGHT = 60_000, ORDERS = 10_000;
+    static final int LOOK = 30_000, ALONE = 60_000, BOARD = 30_000, DEED = 20_000, BATTLE = 1_000 * Integer.getInteger("battle", 600), TALK = 300_000, FIGHT = 60_000, ORDERS = 10_000;
     static final Pattern TOKEN = Pattern.compile("\"token\":\"([^\"]+)\""),
             MARK = Pattern.compile("\"mark\":\"([^\"]+)\""), BATTLE_ID = Pattern.compile("\"battleId\":(\\d+)"), ACCOUNT = Pattern.compile("\"accountId\":(\\d+)"),
             SAID = Pattern.compile("\"id\":(\\d+)[^{}]*\"words\":\"at (\\d+)\""),
             NEWEST = Pattern.compile("\"news\":\\[\\{\"id\":(\\d+)"),
-            SECRET = Pattern.compile("\"secret\":\"([^\"]+)\""), CODE = Pattern.compile("\"code\":\"([A-Z_]+)\"");
+            SECRET = Pattern.compile("\"secret\":\"([^\"]+)\""), CODE = Pattern.compile("\"code\":\"([A-Z_]+)\""),
+            COUNT = Pattern.compile("\"count\":(\\d+)");
 
     static final class Times {
         final LongAdder count = new LongAdder(), bytes = new LongAdder();
@@ -603,14 +605,24 @@ public class Load {
         if (line.ask("start", "POST", battle + "/start", "{\"change\":true}").status != 200) {
             return;
         }
+        // whoever is in the army comes from the edge of the ground, half a second after the other, as steps since the battle began: so the server has a real battle to compute
+        List<Integer> army = new ArrayList<>();
+        int begins = offer.text.indexOf("\"army\":[");
+        Matcher slots = COUNT.matcher(begins < 0 ? "" : offer.text.substring(begins, offer.text.indexOf(']', begins)));
+        for (int slot = 0; slots.find(); slot++) {
+            for (int i = Integer.parseInt(slots.group(1)); i > 0; i--) {
+                army.add(slot);
+            }
+        }
         int sent = 0;
         for (int t = 0; t < FIGHT - 5_000; t += ORDERS) {
             rest(ORDERS, speed);
-            if (sent < 10) { // from the edge of the open ground, one kind of troops after the other
-                String brief = (sent * 5 + 1) + ",0," + sent % 4 + "," + (1_500 + 4_000 * sent) + ",1500,5,0," + (sent + 1) % 4 + "," + (5_500 + 4_000 * sent) + ",1500";
-                line.ask("orders", "POST", battle + "/orders", "{\"from\":" + sent + ",\"brief\":[" + brief + "]}");
-                sent += 2;
+            StringBuilder brief = new StringBuilder();
+            int from = sent;
+            for (; sent < army.size() && sent < from + 15; sent++) {
+                brief.append(brief.isEmpty() ? "" : ",").append(sent == from ? 10 + 4 * sent : 4).append(",0,").append(army.get(sent)).append(",500,").append(4_000 + sent * 7_919 % 50_000);
             }
+            line.ask("orders", "POST", battle + "/orders", "{\"from\":" + from + ",\"brief\":[" + brief + "]}");
         }
         line.ask("finish", "POST", battle + "/finish", "{\"from\":" + sent + ",\"brief\":[]}");
     }

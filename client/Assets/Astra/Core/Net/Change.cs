@@ -66,6 +66,7 @@ namespace Astra.Net
         {
             if (reader.TokenType == JsonToken.Null) return null;
             JObject sent = JObject.Load(reader);
+            if (sent["serverTime"] is not JValue { Type: JTokenType.Integer }) throw new JsonSerializationException("not from our server");
             Town head = new() { serverTime = (long)Taken(sent, "serverTime"), revision = (long)Taken(sent, "revision"), mark = (string)Taken(sent, "mark") };
             JObject change = (JObject)Taken(sent, "change");
             string sum = (string)Taken(sent, "sum");

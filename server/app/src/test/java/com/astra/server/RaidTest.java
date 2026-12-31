@@ -92,7 +92,7 @@ class RaidTest extends OnServer {
             attackersIndexes("INVISIBLE"); // which way MySQL takes depends on its statistics: here it is always the one along the states
             tx.executeWithoutResult(t -> {
                 db.sql("SELECT id FROM battle WHERE id IN (:ids) FOR UPDATE").param("ids", others).query(Long.class).list();
-                java.util.concurrent.CompletableFuture.supplyAsync(() -> Battles.dropOffers(db, me.id, 0)).orTimeout(4, java.util.concurrent.TimeUnit.SECONDS).join();
+                java.util.concurrent.CompletableFuture.supplyAsync(() -> Battles.dropOffers(db, me.id, true, 0)).orTimeout(4, java.util.concurrent.TimeUnit.SECONDS).join();
             });
         } finally {
             attackersIndexes("VISIBLE");

@@ -9,7 +9,7 @@ import java.util.List;
  */
 public final class BattleRecord {
     /** Raise when any simulation rule changes. Records of a version that is not known are refused, never guessed at: raise the protocol too. */
-    public static final int SIM_VERSION = 11;
+    public static final int SIM_VERSION = 12;
     /** Whoever walks stays on the way that was found, even if a wall falls somewhere else. Before, everybody looked for a new one. */
     public static final int KEEPS_WAY = 6;
     /** From this version on a general counts as returned only who never came onto the field. */
@@ -20,6 +20,8 @@ public final class BattleRecord {
     public static final int ACCOMPANIED = 10;
     /** From this version on whoever is there takes part: guards come out where there is a way for them, planes are repaired while they wait, and given ones do what others do who were given. */
     public static final int TAKING_PART = 11;
+    /** From this version on nobody is hidden by the gate or the wall he stands on, Barbed Wire gives back a part of what a wall has lost, and trade goods that have fallen out stay out. */
+    public static final int IN_THE_GATE = 12;
     /** Records from this version on are still played as they were. */
     public static final int OLDEST = 5;
 

@@ -45,6 +45,18 @@ class KeepTest extends OnServer {
         }
     }
 
+    /** A row whose first bytes are damaged says any length: it must not cost the server its memory. */
+    @Test
+    void aDamagedTextAsksForNoMemory() {
+        byte[] kept = Packed.pack("Astra ".repeat(50_000).getBytes(StandardCharsets.UTF_8));
+        assertEquals(300_000, Packed.unpack(kept).length);
+        for (int first : new int[] {0x7F, 0xFF, 0x40}) {
+            byte[] damaged = kept.clone();
+            damaged[3] = (byte) first;
+            assertTrue(assertThrows(IllegalStateException.class, () -> Packed.unpack(damaged)).getMessage().contains("cannot have"));
+        }
+    }
+
     /** Battles of a World War that is still being fought are never in danger. */
     @Test
     void nothingIsKeptForLessThanAWeek() {

@@ -467,6 +467,31 @@ class ServerTest extends OnServer {
         assertEquals(gold - 4 * fee, p.village().amount("gold"), "that one had cost nothing");
     }
 
+    /** The answer to a search was lost, and before the next try the player has looked at a mission. The repeat brings the same opponent for the same fee; the next search costs one again. */
+    @Test
+    void aSearchIsPaidOnceWithAMissionInBetween() {
+        Player p = new Player();
+        p.army();
+        p.raider();
+        long fee = content.rules.searchCost.get(2);
+        long gold = p.village().amount("gold");
+        long found = p.post("/v1/battles", Map.of("requestId", "a")).body().get("battleId").asLong();
+        long mission = p.offer("fertile-crescent").get("battleId").asLong();
+        Reply again = p.post("/v1/battles", Map.of("requestId", "a"));
+        ok(again);
+        assertEquals(found, again.body().get("battleId").asLong());
+        assertEquals(gold - fee, p.village().amount("gold"));
+        clock.forward(31_000);
+        Reply instead = p.post("/v1/battles", Map.of("requestId", "b", "unseen", found));
+        ok(instead);
+        assertEquals(gold - fee, p.village().amount("gold"), "nobody has seen it in time");
+        assertEquals("NOTHING_THERE", p.post("/v1/battles/" + mission + "/start", null).code(), "a search leaves everything else");
+        long next = p.offer("fertile-crescent").get("battleId").asLong();
+        ok(p.post("/v1/battles/" + instead.body().get("battleId").asLong() + "/start", null));
+        assertEquals("BATTLE_RUNNING", p.post("/v1/battles/" + next + "/start", null).code(), "one at a time");
+        assertEquals(gold - fee, p.village().amount("gold"));
+    }
+
     /** An app with an offer on the screen hears only what is different in the next one, and at the start only what scouts could not see. */
     @Test
     void aBattleIsToldInParts() throws Exception {

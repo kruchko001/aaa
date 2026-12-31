@@ -145,6 +145,8 @@ namespace Astra.Sim
             public bool harmless;
             /// <summary>Since version 9: what has been taken out of it; how many of each group that comes once are out, how long until the next one, and whether it has seen anybody.</summary>
             public long[] taken = new long[3];
+            /// <summary>The fewest hitpoints it ever had: since version 12 trade goods that have fallen out of it stay out, even if somebody mends it.</summary>
+            public int least;
             public int[] sent;
             public int[] wait;
             public bool[] awake;
@@ -485,6 +487,7 @@ namespace Astra.Sim
         private readonly bool exact;
         private readonly bool accompanied;
         private readonly bool takingPart;
+        private readonly bool inTheGate;
         /// <summary>Where defenders appear, and by how much the points of a way are moved.</summary>
         private readonly Rng doors;
         private readonly Rng sways;
@@ -503,6 +506,8 @@ namespace Astra.Sim
         private readonly int[] fresh;
         private bool ended;
         private long hash;
+        /// <summary>Whether hash tells the state of now. It is only worked out for whoever asks, and at the end: that would be a third of the work of a whole battle otherwise.</summary>
+        private bool hashed;
 
         public Battle(BattleRecord record) {
             if (!BattleRecord.Known(record.simVersion)) {
@@ -512,6 +517,7 @@ namespace Astra.Sim
             exact = record.simVersion >= BattleRecord.DOCUMENTED;
             accompanied = record.simVersion >= BattleRecord.ACCOMPANIED;
             takingPart = record.simVersion >= BattleRecord.TAKING_PART;
+            inTheGate = record.simVersion >= BattleRecord.IN_THE_GATE;
             grid = new Grid(record.gridSize, record.wallCost, record.climbCost);
             scatter = new Rng(record.seed, 1);
             doors = new Rng(record.seed, 2);
@@ -537,6 +543,7 @@ namespace Astra.Sim
                 s.index = i;
                 s.stat = stat;
                 s.hp = stat.hp;
+                s.least = stat.hp;
                 s.inside = stat.guards.Count == 0 ? 0 : stat.guards[0].count;
                 if (stat.kind != "trap") {
                     grid.Block(stat.x, stat.y, stat.size, stat.court, i, stat.kind == "wall", stat.opens);
@@ -638,6 +645,9 @@ namespace Astra.Sim
         }
 
         public long Hash() {
+            if (!hashed) {
+                Rehash();
+            }
             return hash;
         }
 
@@ -1441,7 +1451,10 @@ namespace Astra.Sim
             } else {
                 ended = tick >= record.maxTicks || DestroyedWeight() == totalWeight || !AttackCanGoOn();
             }
-            Rehash();
+            hashed = false;
+            if (ended) {
+                Rehash();
+            }
         }
 
         private bool Defended() {
@@ -2937,13 +2950,13 @@ namespace Astra.Sim
         /// <summary>Nothing stands between two points but the building that is meant. The own people see through gates.</summary>
         private bool Sees(int fromX, int fromY, int toX, int toY, int goal, bool own) {
             int here = grid.CellAt(fromX, fromY);
-            int there = takingPart && goal < 0 ? grid.CellAt(toX, toY) : here; // since version 11 somebody can stand at the edge of a house
+            int there = takingPart && goal < 0 ? grid.CellAt(toX, toY) : here; // since version 11 somebody can stand at the edge of a house; a gate he stands in, or a wall onto which a shell has thrown him, hides him no longer since version 12
             int parts = Root(Squared(fromX, fromY, toX, toY)) / 250 + 1;
             for (int i = 1; i <= parts; i++) {
                 int cell = grid.CellAt(fromX + (int)((long)(toX - fromX) * i / parts), fromY + (int)((long)(toY - fromY) * i / parts));
                 int building = grid.BuildingOn(cell);
                 int wall = grid.WallOn(cell);
-                if (cell != here && (building >= 0 && building != goal && cell != there || wall >= 0 && wall != goal && !(own && grid.GateOn(cell)))) {
+                if (cell != here && (building >= 0 && building != goal && cell != there || wall >= 0 && wall != goal && !(inTheGate && cell == there) && !(own && grid.GateOn(cell)))) {
                     return false;
                 }
             }
@@ -4300,7 +4313,7 @@ namespace Astra.Sim
                     Hit back = new Hit();
                     back.side = GUARD;
                     back.source = -1;
-                    back.damage = (int)(Dealt(damage, h.power + h.grown / 10, LEAST_BLOW) * h.times / ALL * thorns / 100);
+                    back.damage = (int)(Dealt(damage, h.power + h.grown / 10, LEAST_BLOW) * h.times / ALL * (inTheGate ? h.share : WHOLE) / WHOLE * thorns / 100);
                     HurtUnit(u, back);
                 }
             }
@@ -4323,6 +4336,7 @@ namespace Astra.Sim
                 s.taken[k] = Math.Min(s.stat.loot[k], s.taken[k] + (s.stat.loot[k] * lost + s.stat.hp - 1) / s.stat.hp);
             }
             s.hp = Math.Max(0, s.hp - damage);
+            s.least = Math.Min(s.least, s.hp);
             if (watched) {
                 events.Add(new BattleEvent(s.hp == 0 ? BattleEventKind.STRUCTURE_DOWN : BattleEventKind.STRUCTURE_HIT, s.index, CentreX(s), CentreY(s), 0, 0, 0, damage, s.stat.type));
             }
@@ -4684,7 +4698,7 @@ namespace Astra.Sim
                 for (int k = 0; k < 3; k++) { // partial success pays: loot follows the damage done
                     r.loot[k] += Taken(s, k);
                 }
-                r.wares += (int)((long)s.stat.wares * (s.stat.hp - s.hp) / s.stat.hp);
+                r.wares += (int)((long)s.stat.wares * (s.stat.hp - (inTheGate ? s.least : s.hp)) / s.stat.hp);
             }
             r.coreFelled = CoreFelled();
             r.stars = Stars(r.percent);
@@ -4714,7 +4728,7 @@ namespace Astra.Sim
                 r.flown = r.flown || record.simVersion >= BattleRecord.TRAINED_GENERALS && drones[i].house < 0 && drones[i].readyAt > 0;
             }
             r.tacticsLeft = Arrays.copyOf(tacticsLeft, tacticsLeft.Length);
-            r.hash = Hex(hash);
+            r.hash = Hex(Hash());
             return r;
         }
 
@@ -4862,6 +4876,7 @@ namespace Astra.Sim
 
         /// <summary>Everything that can influence a later step goes in; the golden battles compare it step by step.</summary>
         private void Rehash() {
+            hashed = true;
             hash = 0x6A09E667F3BCC909L;
             Mix(tick);
             Mix(ended ? 1 : 0);

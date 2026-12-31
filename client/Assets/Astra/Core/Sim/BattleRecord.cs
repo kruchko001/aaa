@@ -8,7 +8,7 @@ namespace Astra.Sim
     /// nothing else: no live content, no live village, no clock (research C10 rule 6).</summary>
     public sealed class BattleRecord {
         /// <summary>Raise when any simulation rule changes. Records of a version that is not known are refused, never guessed at: raise the protocol too.</summary>
-        public const int SIM_VERSION = 11;
+        public const int SIM_VERSION = 12;
         /// <summary>Whoever walks stays on the way that was found, even if a wall falls somewhere else. Before, everybody looked for a new one.</summary>
         public const int KEEPS_WAY = 6;
         /// <summary>From this version on a general counts as returned only who never came onto the field.</summary>
@@ -19,6 +19,8 @@ namespace Astra.Sim
         public const int ACCOMPANIED = 10;
         /// <summary>From this version on whoever is there takes part: guards come out where there is a way for them, planes are repaired while they wait, and given ones do what others do who were given.</summary>
         public const int TAKING_PART = 11;
+        /// <summary>From this version on nobody is hidden by the gate or the wall he stands on, Barbed Wire gives back a part of what a wall has lost, and trade goods that have fallen out stay out.</summary>
+        public const int IN_THE_GATE = 12;
         /// <summary>Records from this version on are still played as they were.</summary>
         public const int OLDEST = 5;
 

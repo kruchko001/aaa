@@ -57,7 +57,7 @@ namespace Astra.Net
     /// </summary>
     public sealed class GameClient
     {
-        public const int Protocol = 18;
+        public const int Protocol = 19;
         /// <summary>Under this name the store keeps the key to the town. It must never get lost.</summary>
         public const string AccountKey = "account";
         private const string UnsentKey = "unsent", OwedKey = "owed";
@@ -647,7 +647,7 @@ namespace Astra.Net
                 return RequestFailed.NoAnswer;
             if (Peace && Rules.goods.Signs(a)) return VillageRules.TREATY_RUNS; // the town itself does not know of its peace
             long now = Now;
-            Rules.Settle(Shown, now);
+            Forward(Shown, now);
             int first = Shown.nextId;
             a.made = a.more = 0;
             string code = Rules.Apply(Shown, a, now);
@@ -886,7 +886,7 @@ namespace Astra.Net
         {
             if (Shown == null) return false;
             string before = Shown.Digest();
-            Rules.Settle(Shown, Now);
+            Forward(Shown, Now);
             int claims = Rules.StudiesDone(Shown, Now); // that changes nothing in the town yet, but what there is to do
             if (before == Shown.Digest() && claims == claimed) return false;
             claimed = claims;
@@ -1149,6 +1149,13 @@ namespace Astra.Net
             return true;
         }
 
+        /// <summary>Brings a town up to that moment. With the last day of a season its ranks are gone, and all they gave: the phone knows when that is and need not wait until the server is asked again.</summary>
+        private void Forward(Village v, long at)
+        {
+            Rules.Settle(v, at);
+            if ((v.rank > 0 || v.allianceRank > 0) && confirmed?.season is { phase: "claim" } s && s.until <= at) Rules.Keeping(v, at, () => v.rank = v.allianceRank = 0);
+        }
+
         private void Rebuild()
         {
             Village v = confirmed.all["village"].ToObject<Village>();
@@ -1157,8 +1164,12 @@ namespace Astra.Net
             {
                 long at = Math.Min(Now, confirmed.serverTime);
                 foreach (PlayerAction a in unsent) // one that no longer fits is answered by the server soon
-                    Rules.Apply(v, a, at = Math.Max(at, Now - (clock.Milliseconds - doneAt) - a.ago));
-                Rules.Settle(v, Now);
+                {
+                    at = Math.Max(at, Now - (clock.Milliseconds - doneAt) - a.ago);
+                    Forward(v, at);
+                    Rules.Apply(v, a, at);
+                }
+                Forward(v, Now);
             }
             catch (Exception e)
             {
@@ -1562,7 +1573,7 @@ namespace Astra.Net
             string text = await Ask(method, path, body, had?.mark);
             try
             {
-                if (JsonConvert.DeserializeObject<T>(text, new JsonSerializerSettings { Converters = { new TownReader(had) }, DateParseHandling = DateParseHandling.None }) is T answer) return answer;
+                if (JsonConvert.DeserializeObject<T>(text, new JsonSerializerSettings { Converters = { new TownReader(had) }, DateParseHandling = DateParseHandling.None }) is T answer && answer is not (Started { town: null } or Settled { town: null })) return answer;
             }
             catch (JsonException) // the page of a hotel, for example, that wants a password first
             {

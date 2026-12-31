@@ -398,7 +398,7 @@ public class Towns {
             known.putAll(known(h.id, actions));
             if (before != null) {
                 List<Object[]> lines = new ArrayList<>();
-                before.codes.forEach((id, code) -> lines.add(new Object[] {h.id, id, code.isEmpty() ? VillageRules.OK : code, h.row.at()}));
+                before.codes.forEach((id, code) -> lines.add(new Object[] {h.id, id, code.isEmpty() ? VillageRules.OK : code, now}));
                 Many.insert(db, "INSERT IGNORE INTO action_log (account_id, action_id, code, at) VALUES ", lines);
             }
         }
@@ -499,6 +499,7 @@ public class Towns {
         TreeMap<String, Long> came = rules.haste.missing(h.village, price, 1);
         long had = h.village.amount(Goods.CROWNS);
         if (agreed > 0 && rules.haste.topUp(h.village, came, agreed, held)) {
+            rules.goods.collected(h.village, came);
             came.put(Goods.CROWNS, h.village.amount(Goods.CROWNS) - had);
             book(h.id, null, "top-up", came, 1, now);
         }
@@ -532,7 +533,7 @@ public class Towns {
     List<Api.Rank> best() {
         return boards.get("players", () -> db.sql("""
                 SELECT a.name, v.rating, v.era, v.nation, a.id FROM village v JOIN account a ON a.id = v.account_id
-                WHERE v.placed ORDER BY v.rating DESC, v.account_id LIMIT 50""")
+                WHERE v.placed = TRUE ORDER BY v.rating DESC, v.account_id LIMIT 50""")
                 .query((r, n) -> new Api.Rank(n + 1, r.getLong(5), r.getString(1), r.getInt(2), r.getInt(3), r.getString(4))).list());
     }
 
@@ -541,7 +542,7 @@ public class Towns {
         record Mine(String name, int rating, int era, String nation, boolean placed) {}
         Mine me = db.sql("SELECT a.name, v.rating, v.era, v.nation, v.placed FROM village v JOIN account a ON a.id = v.account_id WHERE v.account_id = ?").param(account)
                 .query((r, n) -> new Mine(r.getString(1), r.getInt(2), r.getInt(3), r.getString(4), r.getBoolean(5))).single();
-        int place = !me.placed ? 0 : Boards.place(db, "SELECT 1 FROM village WHERE placed AND (rating > ? OR rating = ? AND account_id < ?)", me.rating, me.rating, account);
+        int place = !me.placed ? 0 : Boards.place(db, "SELECT 1 FROM village WHERE placed = TRUE AND (rating > ? OR rating = ? AND account_id < ?)", me.rating, me.rating, account);
         return new Api.Ranking(crowd.players(best()), new Api.Rank(crowd.place(place, me.rating), account, me.name, me.rating, me.era, me.nation));
     }
 }

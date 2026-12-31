@@ -148,6 +148,8 @@ public final class Battle {
         public boolean harmless;
         /** Since version 9: what has been taken out of it; how many of each group that comes once are out, how long until the next one, and whether it has seen anybody. */
         public long[] taken = new long[3];
+        /** The fewest hitpoints it ever had: since version 12 trade goods that have fallen out of it stay out, even if somebody mends it. */
+        public int least;
         public int[] sent;
         public int[] wait;
         public boolean[] awake;
@@ -488,6 +490,7 @@ public final class Battle {
     private final boolean exact;
     private final boolean accompanied;
     private final boolean takingPart;
+    private final boolean inTheGate;
     /** Where defenders appear, and by how much the points of a way are moved. */
     private final Rng doors;
     private final Rng sways;
@@ -506,6 +509,8 @@ public final class Battle {
     private final int[] fresh;
     private boolean ended;
     private long hash;
+    /** Whether hash tells the state of now. It is only worked out for whoever asks, and at the end: that would be a third of the work of a whole battle otherwise. */
+    private boolean hashed;
 
     public Battle(BattleRecord record) {
         if (!BattleRecord.known(record.simVersion)) {
@@ -515,6 +520,7 @@ public final class Battle {
         exact = record.simVersion >= BattleRecord.DOCUMENTED;
         accompanied = record.simVersion >= BattleRecord.ACCOMPANIED;
         takingPart = record.simVersion >= BattleRecord.TAKING_PART;
+        inTheGate = record.simVersion >= BattleRecord.IN_THE_GATE;
         grid = new Grid(record.gridSize, record.wallCost, record.climbCost);
         scatter = new Rng(record.seed, 1);
         doors = new Rng(record.seed, 2);
@@ -540,6 +546,7 @@ public final class Battle {
             s.index = i;
             s.stat = stat;
             s.hp = stat.hp;
+            s.least = stat.hp;
             s.inside = stat.guards.isEmpty() ? 0 : stat.guards.get(0).count;
             if (!stat.kind.equals("trap")) {
                 grid.block(stat.x, stat.y, stat.size, stat.court, i, stat.kind.equals("wall"), stat.opens);
@@ -641,6 +648,9 @@ public final class Battle {
     }
 
     public long hash() {
+        if (!hashed) {
+            rehash();
+        }
         return hash;
     }
 
@@ -1446,7 +1456,10 @@ public final class Battle {
         } else {
             ended = tick >= record.maxTicks || destroyedWeight() == totalWeight || !attackCanGoOn();
         }
-        rehash();
+        hashed = false;
+        if (ended) {
+            rehash();
+        }
     }
 
     private boolean defended() {
@@ -2948,13 +2961,13 @@ public final class Battle {
     /** Nothing stands between two points but the building that is meant. The own people see through gates. */
     private boolean sees(int fromX, int fromY, int toX, int toY, int goal, boolean own) {
         int here = grid.cellAt(fromX, fromY);
-        int there = takingPart && goal < 0 ? grid.cellAt(toX, toY) : here; // since version 11 somebody can stand at the edge of a house
+        int there = takingPart && goal < 0 ? grid.cellAt(toX, toY) : here; // since version 11 somebody can stand at the edge of a house; a gate he stands in, or a wall onto which a shell has thrown him, hides him no longer since version 12
         int parts = root(squared(fromX, fromY, toX, toY)) / 250 + 1;
         for (int i = 1; i <= parts; i++) {
             int cell = grid.cellAt(fromX + (int) ((long) (toX - fromX) * i / parts), fromY + (int) ((long) (toY - fromY) * i / parts));
             int building = grid.buildingOn(cell);
             int wall = grid.wallOn(cell);
-            if (cell != here && (building >= 0 && building != goal && cell != there || wall >= 0 && wall != goal && !(own && grid.gateOn(cell)))) {
+            if (cell != here && (building >= 0 && building != goal && cell != there || wall >= 0 && wall != goal && !(inTheGate && cell == there) && !(own && grid.gateOn(cell)))) {
                 return false;
             }
         }
@@ -4323,7 +4336,7 @@ public final class Battle {
                 Hit back = new Hit();
                 back.side = GUARD;
                 back.source = -1;
-                back.damage = (int) (dealt(damage, h.power + h.grown / 10, LEAST_BLOW) * h.times / ALL * thorns / 100);
+                back.damage = (int) (dealt(damage, h.power + h.grown / 10, LEAST_BLOW) * h.times / ALL * (inTheGate ? h.share : WHOLE) / WHOLE * thorns / 100);
                 hurtUnit(u, back);
             }
         }
@@ -4346,6 +4359,7 @@ public final class Battle {
             s.taken[k] = Math.min(s.stat.loot[k], s.taken[k] + (s.stat.loot[k] * lost + s.stat.hp - 1) / s.stat.hp);
         }
         s.hp = Math.max(0, s.hp - damage);
+        s.least = Math.min(s.least, s.hp);
         if (watched) {
             events.add(new BattleEvent(s.hp == 0 ? BattleEventKind.STRUCTURE_DOWN : BattleEventKind.STRUCTURE_HIT, s.index, centreX(s), centreY(s), 0, 0, 0, damage, s.stat.type));
         }
@@ -4709,7 +4723,7 @@ public final class Battle {
             for (int k = 0; k < 3; k++) { // partial success pays: loot follows the damage done
                 r.loot[k] += taken(s, k);
             }
-            r.wares += (int) ((long) s.stat.wares * (s.stat.hp - s.hp) / s.stat.hp);
+            r.wares += (int) ((long) s.stat.wares * (s.stat.hp - (inTheGate ? s.least : s.hp)) / s.stat.hp);
         }
         r.coreFelled = coreFelled();
         r.stars = stars(r.percent);
@@ -4739,7 +4753,7 @@ public final class Battle {
             r.flown = r.flown || record.simVersion >= BattleRecord.TRAINED_GENERALS && drones.get(i).house < 0 && drones.get(i).readyAt > 0;
         }
         r.tacticsLeft = Arrays.copyOf(tacticsLeft, tacticsLeft.length);
-        r.hash = hex(hash);
+        r.hash = hex(hash());
         return r;
     }
 
@@ -4812,7 +4826,8 @@ public final class Battle {
             }
         }
         for (Unit u : units) {
-            if (u.side == GUARD && !u.alive()) {
+            int from = u.turnedUntil > 0 ? 1 - u.side : u.side;
+            if (from == GUARD && u.hp <= 0) { // whoever has flown home has not fallen
                 count.merge("guards", 1, Integer::sum);
             }
         }
@@ -4911,6 +4926,7 @@ public final class Battle {
 
     /** Everything that can influence a later step goes in; the golden battles compare it step by step. */
     private void rehash() {
+        hashed = true;
         hash = 0x6A09E667F3BCC909L;
         mix(tick);
         mix(ended ? 1 : 0);

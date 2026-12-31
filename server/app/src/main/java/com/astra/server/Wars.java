@@ -669,7 +669,7 @@ public class Wars {
                 news(alliance, now, "war-" + result, "", "", scores[side].stars);
             }
         }
-        db.sql("UPDATE war SET state = 'over', over_at = ? WHERE id = ?").params(now, war).update();
+        db.sql("UPDATE war SET state = 'over', over_at = ?, owes = TRUE WHERE id = ?").params(now, war).update();
         return true;
     }
 
@@ -689,15 +689,19 @@ public class Wars {
         return won && stars.size() >= all ? "war-conqueror" : good >= all ? "war-combatant" : good > 0 ? "war-cadet" : "";
     }
 
-    /** The reward for the outcome, for everybody who attacked at least once. One town at a time. */
+    /** The reward for the outcome, for everybody who attacked at least once. One town at a time, looked for only in the wars that still owe something ({@code owes}). */
     @Transactional
     public boolean payOne() {
         record Owed(long war, int side, int place, long account, int used) {}
         Owed o = db.sql("""
-                SELECT m.war_id, m.side, m.place, m.account_id, m.attacks_used FROM war_member m JOIN war w ON w.id = m.war_id
-                WHERE m.paid = FALSE AND w.state = 'over' AND m.account_id IS NOT NULL LIMIT 1 FOR UPDATE OF m SKIP LOCKED""")
+                SELECT STRAIGHT_JOIN m.war_id, m.side, m.place, m.account_id, m.attacks_used FROM war w JOIN war_member m ON m.war_id = w.id
+                WHERE w.owes = TRUE AND m.paid = FALSE AND m.account_id IS NOT NULL LIMIT 1 FOR UPDATE OF m SKIP LOCKED""")
                 .query((r, n) -> new Owed(r.getLong(1), r.getInt(2), r.getInt(3), r.getLong(4), r.getInt(5))).optional().orElse(null);
-        if (o == null) {
+        if (o == null) { // whoever another server is paying at this moment still counts as unpaid, and that war is looked at again
+            for (long war : db.sql("SELECT w.id FROM war w WHERE w.owes = TRUE AND NOT EXISTS (SELECT 1 FROM war_member m WHERE m.war_id = w.id AND m.paid = FALSE AND m.account_id IS NOT NULL)")
+                    .query(Long.class).list()) {
+                db.sql("UPDATE war SET owes = FALSE WHERE id = ?").param(war).update();
+            }
             return false;
         }
         if (o.used > 0) {

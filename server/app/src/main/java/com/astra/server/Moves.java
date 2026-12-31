@@ -134,7 +134,7 @@ class Moves {
         if (is("SELECT 1 FROM war_member WHERE account_id = ? AND paid = FALSE", account)) { // the end of that war still brings something
             throw ApiException.conflict("BUSY_WITH_WAR");
         }
-        Battles.dropOffers(db, account, 0);
+        Battles.dropOffers(db, account, true, 0);
         Map<String, List<Map<String, Object>>> parts = new LinkedHashMap<>();
         for (Part p : PARTS) {
             parts.put(p.table, read(p.ours, account));

@@ -51,7 +51,7 @@ import org.testcontainers.containers.MySQLContainer;
         properties = {"astra.sweep-ms=3600000", "astra.limit.per-second=0"}) // while the clock stands still, nobody would be allowed another request
 @Import(OnServer.Setup.class)
 abstract class OnServer {
-    static final String PROTOCOL = "18";
+    static final String PROTOCOL = "19";
 
     static final class HandClock extends Clock {
         volatile long now = 1_800_000_000_000L;

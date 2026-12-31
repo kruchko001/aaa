@@ -12,7 +12,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -27,6 +30,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  */
 @Service
 class Stored {
+    private static final Logger LOG = LoggerFactory.getLogger(Stored.class);
     private static final int LANES = 4;
     /** A change up to this length is always written as one, and a longer one as long as it is less than this part of the town. */
     private static final int SHORT = 400;
@@ -101,8 +105,23 @@ class Stored {
         return row;
     }
 
-    /** Nobody else can change it until the end of the transaction. */
+    /**
+     * Nobody else can change it until the end of the transaction; or null: it is not here. Under a heavy load MySQL has said that, about once in thousands of times, of towns that were
+     * there and that somebody else was just writing. So whoever gets nothing asks again before he tells a player that the town has moved away.
+     */
     Row lock(long account) {
+        Row row = locked(account);
+        if (row == null && db.sql("SELECT COUNT(*) FROM village WHERE account_id = ?").param(account).query(Integer.class).single() > 0) {
+            row = locked(account);
+            LOG.warn("town {} was there, but not found at first; the second time: {}", account, row != null);
+            if (row == null) {
+                throw new PessimisticLockingFailureException("town " + account); // the app comes again
+            }
+        }
+        return row;
+    }
+
+    private Row locked(long account) {
         return read(List.of(new Asked(account, known.get(account))), " FOR UPDATE OF v, t").get(0);
     }
 

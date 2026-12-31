@@ -1183,7 +1183,9 @@ public final class VillageRules {
     private void giveBack(Village v, Map<String, Long> paid) {
         int back = bonus(v.nation, BACK);
         for (Content.NamedDef r : content.resources) {
-            grant(v, r.id, paid.getOrDefault(r.id, 0L) * back / 100);
+            long amount = paid.getOrDefault(r.id, 0L) * back / 100;
+            grant(v, r.id, amount);
+            v.count("got:" + r.id, content.common(r.id) ? amount : 0); // counts as collected, even where there is no room for it
         }
     }
 
@@ -1211,7 +1213,9 @@ public final class VillageRules {
         TreeMap<String, Long> lacks = v.lacking;
         if (a.crowns && code.equals(NOT_ENOUGH) && haste.topUp(v, lacks, a.agreed, a.type.equals("train"))) {
             code = act(v, a, now);
-            if (!code.equals(OK)) {
+            if (code.equals(OK)) {
+                goods.collected(v, lacks); // what Crowns made up for counts as collected
+            } else {
                 haste.giveBack(v, lacks);
             }
         }

@@ -1184,7 +1184,7 @@ public class VillageRulesTest {
     }
 
     /** Two upgrades at once, and a general who still recovers: whoever does not want to wait for them pays. */
-    private static Village impatient(Village v) {
+    static Village impatient(Village v) {
         v.desks.add(VillageRules.BLACKSMITH);
         v.study = upgrade("soldier", 12);
         v.secondStudy = upgrade("archer", 20);
@@ -1220,7 +1220,7 @@ public class VillageRulesTest {
     }
 
     /** Roads, trees, game, blessings, shipments, the Vault, and Crowns for everything. */
-    private static Action onTheLand(Village v, Random random) {
+    static Action onTheLand(Village v, Random random) {
         Village.Building b = any(random, v.buildings);
         List<String> works = new ArrayList<>(List.of("building", "land", "paving", "study", "study+", "queue:barracks", "queue:waracademy"));
         v.generals.keySet().forEach(g -> works.add("rest:" + g));
@@ -1290,11 +1290,11 @@ public class VillageRulesTest {
         }
     }
 
-    private static <T> T any(Random random, List<T> list) {
+    static <T> T any(Random random, List<T> list) {
         return list.get(random.nextInt(list.size()));
     }
 
-    private static Action growing(Village v, Random random) {
+    static Action growing(Village v, Random random) {
         int find = v.finds.isEmpty() ? 0 : any(random, v.finds).id;
         String wing = random.nextInt(4) == 0 ? "" : random.nextBoolean() ? "home" : "war";
         List<Village.Find> rare = v.finds.stream().filter(f -> f.until > 0).toList();
@@ -1374,7 +1374,7 @@ public class VillageRulesTest {
     }
 
     /** In the Manufactory: materials, components, munitions and who carries them. */
-    private static Action making(Village v, Random random) {
+    static Action making(Village v, Random random) {
         Content.ManufactoryDef m = CONTENT.manufactory;
         Village.Piece piece = v.pieces.isEmpty() ? null : any(random, v.pieces);
         int one = piece == null ? 0 : piece.id;
@@ -1405,7 +1405,7 @@ public class VillageRulesTest {
     }
 
     /** With what events left behind: puts a building up, fetches something from it, hurries it, takes it down. */
-    private static Action given(Village v, Random random) {
+    static Action given(Village v, Random random) {
         Village.Building b = RULES.eventBuildings.standing(v);
         int dice = random.nextInt(20);
         if (b == null || dice == 0) {
@@ -1415,7 +1415,7 @@ public class VillageRulesTest {
     }
 
     /** Beyond the walls: expeditions, trade, coalitions, blessings, layouts. */
-    private static Action abroad(Village v, Random random) {
+    static Action abroad(Village v, Random random) {
         String plan = WarBase.nameOf(random.nextInt(8));
         String general = v.generals.isEmpty() || random.nextInt(3) == 0 ? "" : any(random, new ArrayList<>(v.generals.keySet()));
         switch (random.nextInt(27)) {

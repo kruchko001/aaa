@@ -131,7 +131,7 @@ A battle is a function of two things: a frozen `BattleRecord` and a list of `Ord
 - **Interceptors**, since version 11: all of a GCI Radar come at once from the edge for the one it has heard, fire one missile each from ten tiles away and are gone half a second later; nobody can touch them. The
   attacker's drone has hitpoints (`DroneStat.hp`), and only these missiles take any.
 - The record holds every input: stats, positions, loot, the seed and the rule version. Later balance changes do not touch it.
-- A record says which version of the rules it was made under. Versions that `BattleRecord.known` names play as they did then (`golden/battles-5.json`, `battles-7.json`, `battles-8.json`, `battles-9.json` and `battles-10.json` prove it); any other is refused. An old
+- A record says which version of the rules it was made under. Versions that `BattleRecord.known` names play as they did then (`golden/battles-5.json`, `battles-7.json`, `battles-8.json`, `battles-9.json`, `battles-10.json` and `battles-11.json` prove it); any other is refused. An old
   replay is never shown wrongly.
 - **Version 9 (2026-12-29)** follows the documentation of the research where the versions before had rules of Astra's own: who aims at whom, how planes fly, how walls are chosen and broken, when guards come out, what tactics and traps
   do. It also mends a fault: whoever healed in a circle healed the other side. In the first age a battle has no clock; the rules end it after 15 minutes. `DocumentedTest` holds each rule against the documentation.
@@ -148,7 +148,10 @@ A battle is a function of two things: a frozen `BattleRecord` and a list of `Ord
   cannon beside its flames when it attacks, also on its way, with a clock of its own. Sun Tzu can do something that only he can do, and others get down from a Tactical Helicopter, see below.
   Whoever looks around for defenders does so with the first step, and what makes troops strike harder or more often for a while reaches neither planes nor decoys.
   `TakingPartTest` holds them.
-- After each step a hash of the whole state is formed. A difference is found at the step where it begins.
+- **Version 12 (2026-12-31)** repairs three things. A gate hides nobody who stands in it any more, nor does a wall onto which a shell has thrown somebody: before, whoever has to see what he shoots at stood before him
+  and never fired. Barbed Wire gives back its part of what a wall has really lost, also at the edge of a blast. Trade goods that have fallen out of a building stay out, even if somebody mends it. `InTheGateTest` holds them,
+  and `EveryStepTest` holds what must be true after every step of any battle: the dead stay dead, nobody stands about, what has been won is not lost again.
+- After each step a hash of the whole state can be asked for (`Battle.hash`), and the tests ask each time: a difference is found at the step where it begins. It is worked out only for whoever asks, and at the end.
 - **Ways, since version 11** (`Grid.over`, `Battle.march`), with the prices of the documentation (chapter 14, table 5). A tile aslant costs 1.14 times as much as one straight ahead, land that the
   town has not cleared twice as much, for defenders and whoever is made to break walls three times. Houses are no obstacle: their outermost tiles cost no more than open ground (five times as much for
   the Eradicator, who alone is two tiles wide), what lies further in ten times, for defenders fifty times. So people go over the edge and never through the middle. A wall costs attackers
@@ -728,7 +731,7 @@ For a second crossed swords hang over the first target that each attacker has ch
   ahead by months, that would stay for years: then stop all servers, set `clock` in that table to 0 and start them again. What was written meanwhile lies in the future then, so do it soon or not at all.
 - Town documents carry `SCHEMA` 11. Older ones are read and brought up to date: `OldNames` knows how everything was called up to schema 4, and pays back what a newer
   version has taken away. With schema 11 the first level of new troops is studied, Commanders come with the Castle, and the XP of a Wonder are spread over its stages: older towns keep all troops their Blacksmith has opened
-  and all XP of their Wonders, and a lesson for the first level of a Commander is paid back (`Json.firstLevels`, `wondersOfOld`). **Protocols 17 and 18 (2026-12-30)** came because battles play by version 10 and then by version 11, which an older app cannot show: it is asked to update instead. A new `SIM_VERSION` always needs a new
+  and all XP of their Wonders, and a lesson for the first level of a Commander is paid back (`Json.firstLevels`, `wondersOfOld`). **Protocols 17, 18 (2026-12-30) and 19 (2026-12-31)** came because battles play by version 10, then by version 11 and then by version 12, which an older app cannot show: it is asked to update instead. A new `SIM_VERSION` always needs a new
   protocol number, and a test compares the two. **Protocol 16 (2026-12-29)** came with the documentation of the research: buildings have their real sizes, prices are the
   normal ones and not those of a sale, and battles play by version 9. When an older town is read for the first time, `NewSizes` puts every building whose place has become too small onto a free one nearby, in the town, in its
   War Base and in its plans; nothing is lost. Migration `V17__war_as_documented.sql` came with it. With protocol 15 the ground grew to 60 tiles, Generals and the drone are trained for every attack (whoever would have gone with the next one still goes for nothing), and four
@@ -758,6 +761,8 @@ For a second crossed swords hang over the first target that each attacker has ch
   copy: then it counts, and the app goes on from there (`GameClient.BroughtBackMs`).
 - **A search is paid once.** If its answer comes when the time to look around is over, the app asks for somebody else and names the opponent nobody saw (`unseen`): that costs nothing, but only once for each fee. A copy of a search that was
   stuck on the line and arrives when the player has long looked further finds nothing, costs nothing and takes no opponent away: the server remembers the last eight requests of an account for a battle, in its working memory only (`Battles.searched`).
+  What a search has found stays written down until the next search, also if a mission, a Strike or an attack in a war comes in between; the town that was found is free at once all the same.
+- **If the server was away**, nobody's battle is settled in the first minute after it is back (`Battles.BACK_MS`): the phones have fought on meanwhile and hand in the rest.
 - To begin the game, to look for an opponent and to begin a battle, a connection is needed. If only the answer to the beginning is lost, the battle may have begun all the same: the app stays with the opponent and
   asks again every few seconds, and gets the battle as it is. Whoever goes home instead has it brought to its end from there (`GameClient.SettleWhatHangs`), so the army is not away until its time is up.
 
@@ -965,6 +970,9 @@ When all 12,000 sign in within 20 seconds, the server is short of processor time
 
 In this table most of the towns had hardly any troops, so there were few battles. **With a full army in every town**, measured again on the same day without old battles: about 16 battles began in a second on average, no search was refused for want of an army, and the server
 made no errors. MySQL used 0.59 cores and the server 1.70.
+
+**Lists of the best and payments (2026-12-31)**, with 300,000 towns in one event and the wars of a month: a list of the best comes from an index in just its order (`V22`), so 40 looks at once take 0.1 seconds and not five. A war that is over
+says itself that it still owes something (`war.owes`): to find the next player to be paid takes a millisecond at most, and took half a second.
 
 **What is kept, and for how long.** Whatever is written down leaves again one day (`Sweeper`), so the database stops growing. It goes in portions, so that nobody waits for it:
 
@@ -1500,7 +1508,8 @@ and the edge that keeps its shape when the client stretches it. `Kit` puts the p
   99,999 mean that the configuration of the Manufactory calls its storage: the researched program never looks at that number.
 - **The Pentagon.** One choice says which General stands there, at home and in the War Base; the research keeps one for each. After a rest they are back at their post by themselves.
 - **The Rocket Arsenal** opens with the last lesson of Selassie: that is what the researched program looks at, while the documentation speaks of a book of the Library.
-- **What counts as collected** for the goals of the day: harvests, tolls, hunting, shipments when they are opened, loot (that of the campaign too), Expeditions, Wonders and Marco Polo, all of it as far as there was room. Rewards of goals and of the campaign do not, as in the research.
+- **What counts as collected** for the goals of the day: harvests, tolls, hunting, shipments when they are opened, loot (that of the campaign too), Expeditions, Wonders and Marco Polo, all of it as far as there was room; what Crowns make up for when something is missing, and what
+  Greece gets back when a building stands, in full. Rewards of goals and of the campaign do not, as in the research.
 
 ## Numbers the research does not give
 

@@ -57,6 +57,7 @@ public sealed class FakeServer : ITransport
     public (long id, string hash) over;
     /// <summary>Nobody had been sent into that battle.</summary>
     public bool withdrawn;
+    public SeasonSign? season;
     /// <summary>Until then there is peace, and until then somebody attacks the town.</summary>
     public long shieldUntil, raidedUntil;
     /// <summary>The player's alliance, its board and its war.</summary>
@@ -104,7 +105,7 @@ public sealed class FakeServer : ITransport
         return new Town
         {
             serverTime = Now, revision = revision, name = "Test", village = village, openBattle = openBattle, membership = membership,
-            shieldUntil = shieldUntil, raidedUntil = raidedUntil,
+            shieldUntil = shieldUntil, raidedUntil = raidedUntil, season = season,
         };
     }
 
@@ -583,6 +584,24 @@ public class ClientTests
     }
 
     // ---------------------------------------------------------------- peace, and attacks by others
+
+    /// <summary>The rank of a season gives something until its last day is over, also on a phone that is open at that moment and has asked nobody.</summary>
+    [Fact]
+    public async Task TheRankEndsWithItsSeason()
+    {
+        server.village.rank = 7;
+        server.village.allianceRank = 3;
+        server.season = new() { phase = "claim", until = server.Now + 20_000, rank = 7 };
+        GameClient c = NewClient();
+        await c.Connect();
+        Assert.Equal((7, 3), (c.Shown.rank, c.Shown.allianceRank));
+        clock.Milliseconds += 19_000;
+        c.Settle();
+        Assert.Equal((7, 3), (c.Shown.rank, c.Shown.allianceRank));
+        clock.Milliseconds += 1_500;
+        c.Settle();
+        Assert.Equal((0, 0), (c.Shown.rank, c.Shown.allianceRank));
+    }
 
     /// <summary>The town does not know that it is at peace, only the server does. A second treaty is refused before Crowns are paid for it.</summary>
     [Fact]
@@ -1937,6 +1956,29 @@ public class ClientTests
         Pass(c, 31_000);
         Assert.Equal(Connection.Online, c.State);
         Assert.Equal(Begun + 1, server.village.buildings.Count);
+    }
+
+    /// <summary>The same page at the beginning and the end of a battle, and in answer to what the alliance does: it is no answer, and what was asked is asked again.</summary>
+    [Theory]
+    [InlineData("<html>Welcome!</html>")]
+    [InlineData("{}")]
+    [InlineData("{\"status\":\"login\"}")]
+    public async Task SomebodyElseAnswersOnce(string page)
+    {
+        GameClient c = NewClient();
+        await c.Connect();
+        foreach (string where in new[] { "/start", "/finish", "/v1/alliance/say" })
+        {
+            int left = 1;
+            server.instead = path => path.EndsWith(where) && left-- > 0 ? (200, page) : path.EndsWith(where) ? (409, "{\"code\":\"HEARD\"}") : null;
+            Exception said = await Assert.ThrowsAnyAsync<Exception>(() => where switch
+            {
+                "/start" => c.BeginBattle(new Offer { battleId = 7 }),
+                "/finish" => c.FinishBattle(7, 0, new(), "x"),
+                _ => c.AllianceDo("say", new() { count = 1 }),
+            });
+            Assert.Equal("HEARD", Assert.IsType<RequestFailed>(said).code); // the second time it was our server
+        }
     }
 
     /// <summary>The key to a town is never thrown away without asking.</summary>

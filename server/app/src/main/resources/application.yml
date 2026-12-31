@@ -41,7 +41,7 @@ server:
 management.endpoints.web.exposure.include: health
 astra:
   # Oldest client protocol that may still write. Older ones are refused before they touch a save.
-  min-protocol: 18
+  min-protocol: 19
   # An order may not come from a step the battle cannot have reached yet. Only automated tests switch this off.
   pace-check: ${ASTRA_PACE_CHECK:true}
   sweep-ms: 15000

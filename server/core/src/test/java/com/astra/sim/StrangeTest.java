@@ -256,7 +256,7 @@ class StrangeTest {
         g.record = RECORDS.build(attacker, layout, nation, loot, seed, edge);
         g.record.contentVersion = "golden";
         if (one(r, 6)) {
-            g.record.simVersion = 9 + r.nextInt(2); // the versions before know most of it as well
+            g.record.simVersion = 9 + r.nextInt(3); // the versions before know most of it as well
         }
         g.orders = new ArrayList<>(Barbarians.orders(g.record, seed));
         if (one(r, 4)) {

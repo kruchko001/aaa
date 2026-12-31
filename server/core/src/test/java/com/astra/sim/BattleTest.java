@@ -431,6 +431,12 @@ class BattleTest {
             assertEquals(10, g.record.simVersion);
         }
         same(accompanied);
+        GoldenBattle[] takingPart = Golden.JSON.readValue(Golden.dir().resolve("battles-11.json").toFile(), GoldenBattle[].class);
+        assertTrue(takingPart.length >= 51);
+        for (GoldenBattle g : takingPart) {
+            assertEquals(11, g.record.simVersion);
+        }
+        same(takingPart);
         for (GoldenBattle g : all) {
             assertEquals(BattleRecord.OLDEST, g.record.simVersion);
         }

@@ -417,4 +417,38 @@ class StepTest extends OnServer {
         assertFalse(Web.Failures.databaseAway(new RuntimeException(new java.sql.SQLException("twice", "23000", 1062))));
         assertFalse(Web.Failures.databaseAway(new IllegalStateException(new java.sql.SQLException())));
     }
+
+    /** The answer to the last step was lost, and the app comes back after more than two weeks. Its first answer is lost as well. */
+    @Test
+    void anAnswerIsKeptFromTheDayItIsPutAway() {
+        Player p = new Player();
+        p.edit(h -> {
+            h.village.resources.replaceAll((r, n) -> 100_000L);
+            Village.Building b = new Village.Building();
+            b.id = h.village.nextId++;
+            b.type = "barracks";
+            b.level = 1;
+            b.x = 9;
+            b.y = 9;
+            b.since = clock.now;
+            h.village.buildings.add(b);
+        });
+        Action train = p.action("train", "soldier", 0, 0, 0, 1);
+        assertEquals("OK", p.act(train));
+        long trained = trained(p);
+        clock.forward(15 * 86_400_000L);
+        for (int start = 0; start < 3; start++) {
+            p.signIn();
+            train.seq = ++p.seq;
+            assertEquals("OK", p.act(train));
+            battles.tidyAnswers();
+            clock.forward(60_000);
+            assertEquals(trained, trained(p));
+        }
+    }
+
+    private long trained(Player p) {
+        Village v = p.village();
+        return v.stock.getOrDefault("soldier", 0) + v.queues.values().stream().flatMap(q -> q.batches.stream()).mapToInt(b -> b.count).sum();
+    }
 }

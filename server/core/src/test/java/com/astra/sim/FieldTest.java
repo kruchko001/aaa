@@ -844,7 +844,8 @@ class FieldTest {
                 assertTrue(b.structures.get(1).hp < MANY, "it has struck");
                 long walls = kind.equals("wall") ? b.structures.stream().filter(s -> s.hp < MANY).count() : 0;
                 assertEquals(kind.equals("other") ? 0 : splash == 2_000 || splash < 0 ? 3 : 1, walls);
-                assertEquals(splash < 0 ? 30 * Math.min(1, walls) : 30 * walls, MANY - b.units.get(0).hp, "every wall that is hit pays back its part");
+                long lost = kind.equals("wall") ? b.structures.stream().mapToLong(s -> s.stat.hp - s.hp).sum() : 0;
+                assertEquals(splash < 0 ? 30 * Math.min(1, walls) : 30 * lost / 100.0, MANY - b.units.get(0).hp, splash < 0 ? 0 : walls, "every wall that is hit pays back its part of what it has lost");
             }
         }
     }

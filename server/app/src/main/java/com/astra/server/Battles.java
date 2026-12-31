@@ -15,6 +15,7 @@ import com.astra.sim.BattleRecord;
 import com.astra.sim.BattleResult;
 import com.astra.sim.Order;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
@@ -58,7 +59,8 @@ public class Battles {
     /** The app hands its orders in every ten seconds. What comes so much later has been held back, or had no connection. */
     private static final long HELD_MS = 30_000;
     private static final long DAY_MS = 86_400_000L;
-    /** So long a battle can be watched again. */
+    /** If no server was there, whoever has fought on meanwhile gets so long after its start to hand in the rest of the battle. */
+    static final long BACK_MS = 60_000;
     private static final String MISSION = "mission";
     private static final String RAID = "raid";
     private static final String BARBARIAN = "barbarian";
@@ -70,6 +72,8 @@ public class Battles {
     /** So many searches of an account are remembered. */
     private static final int SEARCHED = 8;
     private static final long REMEMBERED_BYTES = 4L << 20;
+    /** What a search with a fee has found. */
+    private static final String PAID = "(kind = 'barbarian' OR kind = 'raid' AND source = '')";
     /** Remembered beside them: with its number after this, an offer that took the place of one nobody saw. */
     private static final String REPLACES = "+";
 
@@ -100,6 +104,7 @@ public class Battles {
     private final AstraServer.Settings settings;
     private final TransactionTemplate together;
     private final Numbers numbers;
+    private final long began;
     /** The ids of the last searches that were answered. */
     private final Memory<List<String>> searched = new Memory<>(REMEMBERED_BYTES, ids -> 100 + 60 * ids.size());
 
@@ -123,6 +128,7 @@ public class Battles {
         this.settings = settings;
         this.together = together;
         this.numbers = numbers;
+        this.began = clock.millis();
     }
 
     // ------------------------------------------------------------------ offer
@@ -152,8 +158,8 @@ public class Battles {
         Row shown = request.after() > 0 ? one("id = ? AND attacker_id = ? AND state = 'offered'", false, request.after(), account) : null;
         // the answer took so long that the time to look around was over: another one for the same fee, but only once, or looking around would cost nothing
         boolean paid = request.unseen() > 0 && !known.contains(REPLACES + request.unseen())
-                && is("id = ? AND attacker_id = ? AND state = 'offered' AND deadline <= ? AND (kind = 'barbarian' OR kind = 'raid' AND source = '')", request.unseen(), account, now);
-        lookElsewhere(account, now);
+                && is("id = ? AND attacker_id = ? AND state = 'offered' AND deadline <= ? AND " + PAID, request.unseen(), account, now);
+        lookElsewhere(account, search(request), now);
         Api.Offer next = nextOffer(me, request, paid, now);
         if (paid) {
             known.add(REPLACES + next.battleId());
@@ -252,21 +258,31 @@ public class Battles {
         return now + content.rules.raid.scoutSeconds * 1000L + START_SLACK_MS;
     }
 
-    /** Whoever looks for another opponent leaves the last one alone: somebody else can find that town now, and its owner can go in. */
-    private void lookElsewhere(long account, long now) {
-        for (long town : dropOffers(db, account, now - START_SLACK_MS)) {
+    /** A search for an opponent, which costs a fee. */
+    private static boolean search(Api.BattleRequest q) {
+        return q.warPlace() <= 0 && q.revenge() <= 0 && q.challenge() <= 0 && !q.strike() && (q.mission() == null || q.mission().isEmpty());
+    }
+
+    /**
+     * Whoever looks for another opponent leaves the last one alone: somebody else can find that town now, and its owner can go in. What a search has found stays written down until the next
+     * search all the same: if its answer was lost and the player has looked at a mission meanwhile, the repeat still brings it, and no second fee is due.
+     */
+    private void lookElsewhere(long account, boolean search, long now) {
+        for (long town : dropOffers(db, account, search, now - START_SLACK_MS)) {
             towns.release(town, account);
         }
     }
 
     /**
      * Deletes the offers of whoever has their town locked, and says which towns still waited for one of them. They are looked up first and deleted by their numbers, for the same reason as in
-     * {@link #tidy}: a DELETE that goes along the index of the states holds the offers of everybody else.
+     * {@link #tidy}: a DELETE that goes along the index of the states holds the offers of everybody else. Without {@code paid} those stay that have cost a fee; their towns are free all the same.
      */
-    static List<Long> dropOffers(JdbcClient db, long account, long since) {
+    static List<Long> dropOffers(JdbcClient db, long account, boolean paid, long since) {
         List<Long> ids = new ArrayList<>(), towns = new ArrayList<>();
-        db.sql("SELECT id, defender_id, deadline FROM battle WHERE attacker_id = ? AND state = 'offered'").param(account).query(r -> {
-            ids.add(r.getLong(1));
+        db.sql("SELECT id, defender_id, deadline, " + PAID + " FROM battle WHERE attacker_id = ? AND state = 'offered'").param(account).query(r -> {
+            if (paid || !r.getBoolean(4)) {
+                ids.add(r.getLong(1));
+            }
             long town = r.getLong(2);
             if (town != 0 && r.getLong(3) > since) {
                 towns.add(town);
@@ -485,7 +501,11 @@ public class Battles {
         Row b = together.execute(s -> begin(account, battleId));
         Api.Town town = towns.view(account);
         BattleRecord record = recordOf(b);
-        return onlyChange ? new Api.Started(town, null, Change.between(json.tree(scouted(recordOf(b))), json.tree(record))) : new Api.Started(town, record, null);
+        if (!onlyChange) {
+            return new Api.Started(town, record, null);
+        }
+        JsonNode whole = json.tree(record); // before it is made into what the offer has shown
+        return new Api.Started(town, null, Change.between(json.tree(scouted(record)), whole));
     }
 
     private Row begin(long account, long battleId) {
@@ -507,6 +527,9 @@ public class Battles {
         Towns.Held[] both = lockBoth(b);
         Towns.Held me = both[0];
         Towns.Held other = both[1];
+        if (is("attacker_id = ? AND state = 'active'", account)) { // once more under the lock: there can be a second offer, and both may be begun at the same moment
+            throw ApiException.conflict("BATTLE_RUNNING");
+        }
         long deadline = now + record.maxTicks * (long) record.tickMs + content.rules.battleGraceSeconds * 1000L;
         if (other != null) {
             if (other.shieldUntil > now || other.raidedUntil > now && other.heldBy != account) {
@@ -782,6 +805,9 @@ public class Battles {
     @Transactional
     public boolean settleOneAbandoned() {
         long now = clock.millis();
+        if (now - began < BACK_MS) {
+            return false;
+        }
         Long id = db.sql("SELECT id FROM battle WHERE state = 'active' AND deadline < ? ORDER BY deadline LIMIT 1 FOR UPDATE SKIP LOCKED")
                 .param(now).query(Long.class).optional().orElse(null);
         if (id == null) {

@@ -65,7 +65,7 @@ class Crowd {
     Report report(List<Api.Rank> players, List<Api.AllianceRow> medals, List<Api.AllianceRow> glory) {
         return boards.get("report", () -> {
             TreeMap<Integer, Integer> ratings = new TreeMap<>();
-            db.sql("SELECT rating, COUNT(*) FROM (SELECT rating FROM village WHERE placed ORDER BY rating DESC LIMIT " + Boards.FURTHEST + ") best GROUP BY rating").query(r -> {
+            db.sql("SELECT rating, COUNT(*) FROM (SELECT rating FROM village WHERE placed = TRUE ORDER BY rating DESC LIMIT " + Boards.FURTHEST + ") best GROUP BY rating").query(r -> {
                 ratings.put(r.getInt(1), r.getInt(2));
             });
             List<Happening> events = units.own() != Units.FIRST ? List.of() : db.sql("SELECT id, lane, turn, event, starts_at, ends_at, claim_until FROM live_event WHERE claim_until > ?")
