@@ -324,6 +324,8 @@ namespace Astra.Game
             Sound.Play("no");
             if (code == VillageRules.NOT_ENOUGH && Haste.Offer(a, then)) return false;
             if (code == VillageRules.NO_CITIZEN && Haste.Relieve(a, then)) return false;
+            // Too few manuals: the wall or the general is there, only not enough of them.
+            if (code == VillageRules.NOTHING_THERE && a.type == "use" && Client.Content.items.Exists(i => i.id == a.target && i.manual.Length > 0)) code = VillageRules.NOT_ENOUGH;
             Overlay.Notice(Texts.Reason(code), true);
             return false;
         }

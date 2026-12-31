@@ -608,13 +608,17 @@ namespace Astra.Game
         private void Hurry(RectTransform row, string what, int building)
         {
             RectTransform cell = (RectTransform)Way(row, app.Haste.Word(what, building), () => app.Haste.Finish(what, building)).transform.parent;
-            Text price = Below(cell, new() { (Icons.Of("sign/" + Goods.CROWNS), 0, true) });
+            Text price = Below(cell, new() { (Icons.Of("sign/" + Goods.CROWNS), app.Haste.Price(what, building), true) });
+            RectTransform line = (RectTransform)price.transform.parent;
             GameObject crown = price.transform.parent.GetChild(1).gameObject;
             live.Add(() =>
             {
                 long n = app.Haste.Price(what, building);
-                price.text = n == 0 ? Texts.Get("free") : Texts.Number(n);
+                string says = n == 0 ? Texts.Get("free") : Texts.Number(n);
                 if (crown.activeSelf != n > 0) crown.SetActive(n > 0);
+                if (price.text == says) return;
+                price.text = says;
+                line.sizeDelta = new Vector2(price.preferredWidth + (n > 0 ? 30 : 0), line.sizeDelta.y); // stays centred below its button
             });
         }
 
